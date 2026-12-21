@@ -85,7 +85,19 @@ jobs:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
         run: bash hack/check-release.sh --publish
+      - name: Check for an approved, attested draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: python3 hack/release-draft.py prepare
+      - name: Check both image tags before building
+        if: steps.draft.outputs.resume == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash hack/verify-release-images.sh --check-unused
       - run: make package-chart
+        if: steps.draft.outputs.resume == 'false'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -93,6 +105,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the images and attach the chart and manifests to a draft release
+        if: steps.draft.outputs.resume == 'false'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.6
@@ -101,12 +114,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify the release files and identify the pushed image index
         id: image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RESUME: ${{ steps.draft.outputs.resume }}
         run: |
-          make verify-release-files
-          digest=$(awk -v ref="ghcr.io/qumine/operator:$VERSION" '$2 == ref {print "sha256:" $1}' dist/digests.txt)
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          if [[ "$RESUME" == true ]]; then
+            bash hack/verify-release-images.sh --resume
+          else
+            make verify-release-files
+            python3 hack/release-draft.py record
+            bash hack/verify-release-images.sh --built
+          fi
       - name: Attest the chart archive, Kubernetes manifests and checksums
+        if: steps.draft.outputs.resume == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
@@ -115,6 +136,7 @@ jobs:
             dist/qumine-install.yaml
             dist/checksums.txt
       - name: Attest the multi-platform image
+        if: steps.draft.outputs.resume == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/qumine/operator
@@ -125,18 +147,7 @@ jobs:
         id: chart
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          file="qumine-operator-$VERSION.tgz"
-          helm push "dist/$file" oci://ghcr.io/qumine/charts 2>&1 | tee "$RUNNER_TEMP/push.log"
-          helm pull oci://ghcr.io/qumine/charts/qumine-operator --version "$VERSION" --destination "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/pull.log"
-          cmp "dist/$file" "$RUNNER_TEMP/$file"
-          # Helm's OCI manifest digest differs from the archive checksum.
-          digest=$(awk '$1 == "Digest:" {print $2}' "$RUNNER_TEMP/push.log")
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          test "$digest" = "$(awk '$1 == "Digest:" {print $2}' "$RUNNER_TEMP/pull.log")"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        run: bash hack/release-chart.sh
       - name: Attest the Helm OCI manifest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -148,17 +159,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          CHART_DIGEST: ${{ steps.chart.outputs.digest }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
         run: |
-          # A patch for an older series must not move the stable channel backwards.
-          stable=$(helm show chart oci://ghcr.io/qumine/charts/qumine-operator | awk '$1 == "version:" {print $2}')
+          stable=$(bash hack/release-chart.sh stable)
+          bash hack/verify-release-images.sh --check
+          python3 hack/release-draft.py check
           test -n "$stable"
           latest=false
           if [[ "$VERSION" == "$stable" ]]; then
             image="ghcr.io/qumine/operator@$IMAGE_DIGEST"
             docker buildx imagetools create --tag ghcr.io/qumine/operator:latest "$image"
+            test "$(docker buildx imagetools inspect ghcr.io/qumine/operator:latest --format '{{.Manifest.Digest}}')" = "$IMAGE_DIGEST"
             latest=true
           fi
-          gh release edit "$GITHUB_REF_NAME" --verify-tag --draft=false --latest="$latest"
+          python3 hack/release-draft.py publish "$latest"
 
   announce:
     needs: publish

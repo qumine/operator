@@ -83,9 +83,13 @@ helm show chart oci://ghcr.io/qumine/charts/qumine-operator
 
 Download the [release assets](https://github.com/qumine/operator/releases/latest) to an empty directory and check the SHA-256 sums with `shasum -a 256 -c checksums.txt`. Confirm both image platforms and the [registry access instructions](../helm.md#registry-access). Test the published chart in a disposable cluster.
 
-If a step failed after publishing an artifact, inspect the registry and release first. Reuse an already built chart when retrying its upload. For a change to the released contents, use a new version and leave previous tags and digests intact.
+## Retry an interrupted publication
 
-For draft 491809188 only, review the recovery commit and dispatch **Recover v0.2.0** on `main` with the full signed release commit as `approved_commit`. The workflow verifies the original tag, assets and image, restores the missing chart tag and compares the downloaded archive before attesting its OCI manifest. It checks the draft and stable channel again before publication. Afterward, follow the [v0.2.0 verification steps](../releases.md).
+Inspect the failed run, draft and registry before repeating the same approval on the signed tag. Helm retries temporary failures and checks GHCR before each push. If the tag exists, the manifest layer and downloaded archive must match the release chart.
+
+After file and image attestations succeed, another approved run can resume without rebuilding. It verifies the four uploaded assets and both image tags against the original workflow, signed tag and approved commit. It rechecks the draft, tag and registry before promotion. A published release, conflicting artifacts, incomplete draft or missing provenance blocks recovery. With no draft, both the version and short commit image tags must be unused. Investigate conflicts and use a new version for corrections. Leave existing artifacts intact.
+
+The one-time v0.2.0 workflow has retired. Follow the [historical verification steps](../releases.md) for its chart provenance.
 
 ## Discord announcements
 

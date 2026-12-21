@@ -91,6 +91,10 @@ jobs:
           args: check
       - name: Test signed release tags with temporary SSH keys
         run: bash hack/check-release-test.sh
+      - name: Test release recovery and registry conflicts
+        run: |
+          bash hack/release-registry-test.sh
+          python3 hack/release-draft-test.py
 
       - name: Save the default-branch cache
         if: >-
