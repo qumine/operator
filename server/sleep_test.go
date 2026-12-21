@@ -285,3 +285,22 @@ func TestIdleSleepWithDirectPlayers(t *testing.T) {
 		}
 	})
 }
+
+// A join during a requested drain must still go through sleep, even if
+// the Pod is ready and a backup delays scale-down.
+func TestJoinCannotCancelRequestedDrain(t *testing.T) {
+	c := newSleepCase("now-1")
+	c.obs.sts.Spec.Replicas = new(int32(1))
+	c.obs.sts.Annotations = c.decide(false).annotations
+	c.route.Spec.Drain = true
+	c.route.Status.WakeRequests++
+	c.obs.sts.Annotations[AnnotationDrainStarted] = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	d := c.decide(true)
+	if !drains(d) || d.replicas != 1 || d.wake != nil {
+		t.Fatalf("expected the drain to wait for capture: %+v", d)
+	}
+	c.obs.sts.Annotations = d.annotations
+	if d = c.decide(false); !d.sleeping || d.replicas != 0 || d.wake != nil {
+		t.Fatalf("expected sleep before acknowledging the wake: %+v", d)
+	}
+}
