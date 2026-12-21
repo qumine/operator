@@ -33,6 +33,7 @@ func newSleepCase(token string) sleepCase {
 	now := metav1.Now()
 	route := &gatewayv1alpha1.MinecraftRoute{UID: "route-1", Generation: 2,
 		Status: gatewayv1alpha1.MinecraftRouteStatus{WakeRequests: 4}}
+	route.Spec.ParentRefs = append(route.Spec.ParentRefs, optest.Class().Spec.Exposure.Gateway.ParentRef)
 	pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning,
 		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: now}},
 		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", Ready: true,
@@ -216,13 +217,33 @@ func TestIdleSleepNeedsFreshGatewayReport(t *testing.T) {
 	if d := decide(); d.replicas != 1 || drains(d) || d.persistWakeFirst {
 		t.Fatalf("stale report after restart drained server: %+v", d)
 	}
-	r.mem.with(c.srv.UID, func(m *serverMemory) { m.reportChange = old.Time })
+	r.mem.with(c.srv.UID, func(m *serverMemory) {
+		for key, h := range m.reports {
+			h.changed = old.Time
+			m.reports[key] = h
+		}
+	})
 	if d := decide(); d.replicas != 1 || d.degraded != v1alpha1.ServerReasonGatewayNotReporting || drains(d) {
 		t.Fatalf("gateway outage must keep the server up: %+v", d)
 	}
 	c.route.Status.Activity.ReportSequence++
 	if d := decide(); !drains(d) || d.degraded != "" {
 		t.Fatalf("fresh report must restore normal idle behavior: %+v", d)
+	}
+	c.route.Spec.ParentRefs[0].Name = "replacement"
+	if d := decide(); drains(d) || d.persistWakeFirst {
+		t.Fatal("reused heartbeat after parent change")
+	}
+	c.route.Status.Activity.ReportSequence++
+	if !drains(decide()) {
+		t.Fatal("new parent never confirmed idle")
+	}
+	c.route.UID = "route-2"
+	c.srv.Status.Activity.RouteUID = "route-2"
+	c.srv.Status.Wake.RouteUID = "route-2"
+	c.route.Status.Activity.ReportSequence++
+	if d := decide(); drains(d) || d.persistWakeFirst {
+		t.Fatal("reused heartbeat after route replacement")
 	}
 }
 

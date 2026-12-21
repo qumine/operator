@@ -926,7 +926,7 @@ func TestSeparateBedrockGateway(t *testing.T) {
 	}
 }
 
-func TestSplitActivityCannotProveIdle(t *testing.T) {
+func TestSplitIdleRequiresBothGateways(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := scenario(t)
 		c.Fixtures("split", false)
@@ -950,5 +950,70 @@ func TestSplitActivityCannotProveIdle(t *testing.T) {
 		if len(route.Spec.ParentRefs) != 2 || route.Spec.Drain || *c.StatefulSet("cross").Spec.Replicas != 1 {
 			t.Fatal("a single route-wide heartbeat cannot confirm idleness across Gateways")
 		}
+		report := func(java, mobile int64, drain bool) {
+			t.Helper()
+			a := &gatewayv1alpha1.RouteActivity{ReportSequence: max(java, mobile)}
+			for i, seq := range []int64{java, mobile} {
+				if seq == 0 {
+					continue
+				}
+				key := gatewayKey(&route.Spec.ParentRefs[i])
+				a.GatewayReports = append(a.GatewayReports, gatewayv1alpha1.GatewayReport{Namespace: key.Namespace, Name: key.Name, ReportSequence: seq})
+			}
+			route.Status.Activity = a
+			if err := c.Status().Update(t.Context(), route); err != nil {
+				t.Fatal(err)
+			}
+			c.Settle()
+			c.Read(route)
+			if route.Spec.Drain != drain {
+				t.Fatalf("reports %v drain=%v, want %v", a, route.Spec.Drain, drain)
+			}
+		}
+		report(2, 3, false)
+		report(4, 3, false)
+		time.Sleep(41 * time.Minute)
+		report(4, 5, false) // Java is stale.
+		report(6, 0, false) // The mobile report disappeared.
+		report(6, 7, false)
+		report(1, 8, false) // Java reset.
+		report(9, 8, true)
 	})
+}
+
+func TestManagedBedrockJoins(t *testing.T) {
+	class := optest.Class()
+	gw := class.Spec.Exposure.Gateway
+	gw.BedrockSectionName = "bedrock"
+	srv := withBedrock()
+	render := func(opts RouteOptions) *gatewayv1alpha1.UnavailableResponse {
+		return Route(srv, class, []string{"play.example.com"}, gatewayv1alpha1.ProxyProtocolNone, opts).Spec.Unavailable
+	}
+	sleep := RouteOptions{State: RouteSleeping, WakeOnJoin: true, Drain: true}
+	if u := render(sleep); u.BedrockWakePolicy != "" || u.BedrockJoinWaitTimeout != nil {
+		t.Fatal("default route overrode Gateway settings")
+	}
+	gw.BedrockWakePolicy = "OnJoin"
+	gw.BedrockJoinWaitTimeout = &metav1.Duration{Duration: 8 * time.Second}
+	for _, native := range []bool{false, true} {
+		if native {
+			srv.Spec.Bedrock = nil
+			srv.Spec.Software.Type = v1alpha1.SoftwareBedrock
+		}
+		for _, opts := range []RouteOptions{sleep, {State: RouteProvisioning}, {State: RouteStarting}, {State: RouteUpdating}} {
+			u := render(opts)
+			if u.WakeOnJoin != opts.WakeOnJoin || u.BedrockWakePolicy != "OnJoin" || u.BedrockJoinWaitTimeout == nil || u.BedrockJoinWaitTimeout.Duration != 8*time.Second {
+				t.Fatalf("native=%v state=%s response=%+v", native, opts.State, u)
+			}
+		}
+		for _, state := range []RouteState{RouteStopped, RouteRestoring, RouteFailed} {
+			if u := render(RouteOptions{State: state, Drain: true}); u.BedrockJoinWaitTimeout != nil || u.WakeOnJoin {
+				t.Fatalf("native=%v kept join open on %s", native, state)
+			}
+		}
+	}
+	srv = optest.Server()
+	if u := render(sleep); u.BedrockWakePolicy != "" || u.BedrockJoinWaitTimeout != nil {
+		t.Fatal("Java-only route received Bedrock settings")
+	}
 }

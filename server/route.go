@@ -134,6 +134,10 @@ func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 		WakeOnJoin:        opts.WakeOnJoin,
 		HoldTimeout:       routeHoldTimeout(opts),
 	}
+	if gw := resolve.Gateway(class); bedrock && gw != nil && acceptsJoins(opts) {
+		u.BedrockWakePolicy = gw.BedrockWakePolicy
+		u.BedrockJoinWaitTimeout = gw.BedrockJoinWaitTimeout
+	}
 	var defaults *v1alpha1.ServerList
 	if class != nil {
 		defaults = class.Spec.ServerList
@@ -155,8 +159,12 @@ func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 	return u
 }
 
+func acceptsJoins(opts RouteOptions) bool {
+	return opts.State != RouteStopped && opts.State != RouteFailed && opts.State != RouteRestoring
+}
+
 func routeHoldTimeout(opts RouteOptions) *metav1.Duration {
-	if opts.State == RouteStopped || opts.State == RouteFailed || opts.State == RouteRestoring || opts.HoldTimeout <= 0 {
+	if !acceptsJoins(opts) || opts.HoldTimeout <= 0 {
 		return nil
 	}
 	return &metav1.Duration{Duration: opts.HoldTimeout}
