@@ -6,8 +6,8 @@ icon: https://operator.qumine.io/images/logo.png
 sources:
   - https://github.com/qumine/operator
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 kubeVersion: ">=1.35.0-0"
 annotations:
   org.opencontainers.image.source: https://github.com/qumine/operator

@@ -4,13 +4,22 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.2.0 · 2026-12-21
+
+### Changed
+
+- New Java servers default to [adaptive heap sizing](docs/software.md#java-heap-sizing) when no heap percentage is set.
+
+### Fixed
+
 - A join during automatic idle sleep keeps a ready world running if Gateway reports the wake before scale-down. The [idle timeout](docs/lifecycle.md) starts again.
-
 - OnDemand worlds stay awake when the current game session recently reported players online, even if Gateway sees no traffic. [Idle sleep](docs/lifecycle.md#control-a-world) still requires fresh Gateway reports.
+- Gateway addresses now require current programming on the matching listener. With Gateway v0.2 or later, [Java and Bedrock addresses](docs/bedrock.md#publication-conditions) can remain visible when another port fails if the listener confirms its own ports resolve. Drained routes still require `ResolvedRefs=True`.
 
-- New Java servers default to [adaptive heap sizing](docs/software.md#java-heap-sizing). [Upgrade the MinecraftServer CRD and controller](docs/upgrades.md) and use a compatible Server image. Stored percentages stay fixed, including the former default of 75%. Older agents use 75% when no percentage is set.
+### Upgrade notes
 
-- Gateway addresses now require current programming on the matching listener. With Gateway v0.2, [Java and Bedrock addresses](docs/bedrock.md#publication-conditions) can remain visible when another port fails if the listener confirms its own ports resolve. Drained routes still require `ResolvedRefs=True`.
+- [Upgrade the MinecraftServer CRD before the controller](docs/upgrades.md) and use a compatible Server image for adaptive heap sizing. Stored percentages stay fixed, including the former default of 75%. Older agents use 75% when no percentage is set.
+- Existing worlds reuse their volumes. Standalone installations still need no Gateway or Gateway permissions.
 
 ## 0.1.0 · 2026-12-21
 
