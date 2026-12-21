@@ -1,18 +1,23 @@
 package server
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
+	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/resolve"
+	"github.com/qumine/operator/workload"
 )
 
 // sleepCase is an awake OnDemand server that is not idle: it was active a
@@ -219,4 +224,64 @@ func TestIdleSleepNeedsFreshGatewayReport(t *testing.T) {
 	if d := decide(); !drains(d) || d.degraded != "" {
 		t.Fatalf("fresh report must restore normal idle behavior: %+v", d)
 	}
+}
+
+// A direct connection can leave the gateway idle while the game is occupied.
+func TestIdleSleepWithDirectPlayers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newSleepCase("")
+		c.obs.pod.UID = "pod"
+		old := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+		c.srv.Status.Activity.ChangeTime = old
+		c.obs.pod.Status.Conditions[0].LastTransitionTime = old
+		c.route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 1}
+		r := &Reconciler{}
+		r.poller = newPoller(&countingAgents{calls: map[string]int{}}, r.tickUsage)
+		decide := func() runDecision { return r.decideRun(c.srv, c.obs, c.p, 2*time.Minute, false) }
+		decide()
+		c.route.Status.Activity.ReportSequence++
+		c.srv.Status.Players = &v1alpha1.PlayersStatus{Online: 2}
+		if d := decide(); !drains(d) {
+			t.Fatalf("stored count alone blocked idle sleep: %+v", d)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		target := pollTarget{
+			server: client.ObjectKeyFromObject(c.srv), uid: c.srv.UID,
+			session: workload.Session(c.obs.pod), endpoint: agent.Endpoint{Address: "game"},
+		}
+		r.poller.publish(ctx, target.server, 0, agentReading{session: target.session})
+		if d := decide(); !drains(d) {
+			t.Fatalf("zero players blocked idle sleep: %+v", d)
+		}
+		go r.poller.poll(ctx, target, 0)
+		<-r.poller.changed
+		time.Sleep(3 * playersPollPeriod)
+		synctest.Wait()
+		cancel()
+		if d := decide(); d.replicas != 1 || drains(d) || d.persistWakeFirst {
+			t.Fatalf("steady positive polls did not keep the game awake: %+v", d)
+		}
+		c.srv.Spec.SleepRequest = "now"
+		if d := decide(); !drains(d) {
+			t.Fatalf("players blocked explicit sleep: %+v", d)
+		}
+		c.srv.Spec.SleepRequest = ""
+		cs := workload.ServerContainer(c.obs.pod)
+		cs.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{FinishedAt: metav1.Now()}
+		if d := decide(); !drains(d) {
+			t.Fatalf("players blocked clean exit: %+v", d)
+		}
+		cs.LastTerminationState.Terminated = nil
+		cs.RestartCount++
+		if d := decide(); !drains(d) {
+			t.Fatalf("previous session blocked idle sleep: %+v", d)
+		}
+		cs.RestartCount--
+		time.Sleep(2*playersPollPeriod + time.Second)
+		c.route.Status.Activity.ReportSequence++
+		if d := decide(); !drains(d) {
+			t.Fatalf("stale reading blocked idle sleep: %+v", d)
+		}
+	})
 }

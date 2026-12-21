@@ -59,7 +59,7 @@ A warm start reports `cache: verified`, `source: cache` and zero `downloads` and
 
 ## Trust
 
-The agent shares its Pod with plugin and mod code, so these numbers are for display only, like everything the agent reports. Never bill or decide anything from them.
+The agent shares its Pod with plugin and mod code, so treat these stats as untrusted and never use them for billing. The operator separately polls the agent for [players who can delay idle sleep](lifecycle.md#control-a-world).
 
 Every request costs a TokenReview and a SubjectAccessReview. A tool that samples many servers should bound its concurrency and cache what several viewers ask for.
 
