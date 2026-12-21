@@ -4,12 +4,21 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.3.0 · 2026-12-21
+
 ### Added
 
 - [Shared voice](docs/voice.md) reports `VoiceChatReady` separately from game readiness. Upgrade the Operator CRDs to select a different listener with class field `spec.exposure.gateway.voiceSectionName`. Existing classes keep `voice`.
 - Gateway routes show [lifecycle messages](docs/gateway.md#customize-lifecycle-messages) and release held joins on startup failure. Update Operator CRDs before setting new class or world messages.
 - Gateway-backed worlds can customize [Java icons, displayed capacity and Bedrock hints](docs/gateway.md#customize-the-server-list) per class or world. Update the Operator CRDs and Gateway to v0.3.1 with its route CRD before using these settings.
-- Classes can select a [separate Bedrock Gateway](docs/bedrock.md#connecting-through-gateway) with `spec.exposure.gateway.bedrockParentRef`. Update the MinecraftServerClass CRD and Operator first. Cross-play can sleep automatically when both Gateways report fresh activity. Upgrade Gateway and its route CRD for per-Gateway reports and optional class settings `bedrockWakePolicy` and `bedrockJoinWaitTimeout`.
+- Classes can select a [separate Bedrock Gateway](docs/bedrock.md#connecting-through-gateway) with `spec.exposure.gateway.bedrockParentRef`. Update the MinecraftServerClass CRD and Operator first. Cross-play can sleep automatically when both Gateways report fresh activity. Upgrade Gateway to v0.4.0 with its route CRD for per-Gateway reports and optional class settings `bedrockWakePolicy` and `bedrockJoinWaitTimeout`.
+
+### Upgrade notes
+
+- [Upgrade the Operator CRDs before the controller](docs/upgrades.md). Existing classes and worlds need no edits, and world volumes are reused. Standalone installations still need no Gateway or Gateway permissions.
+- Upgrade Gateway before Operator to use the new Gateway features. With older Gateways, worlds split across two Gateways stay awake until you put them to sleep.
+- Gateway routes now show separate built-in messages while a world is provisioning, updating, restoring or failed. Set [`spec.messages`](docs/gateway.md#customize-lifecycle-messages) to change them.
+- Server v0.3.0 stops [live backups](docs/backups.md#upload) after 30 minutes. Operator cannot change this limit yet. Check how long your largest world takes before adopting that runtime.
 
 ## 0.2.0 · 2026-12-21
 
