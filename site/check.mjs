@@ -7,6 +7,12 @@ import { site } from './url.mjs';
 const anchors = new Map();
 const links = [];
 function inspect(node, page) {
+  if (node.tagName === 'meta') {
+    const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
+    if (attrs.property === 'og:image' || attrs.name === 'twitter:image') {
+      links.push([page, new URL(attrs.content).href]);
+    }
+  }
   for (const { name, value } of node.attrs ?? []) {
     if (name === 'id') anchors.get(page).add(value);
     if (name === 'href' || name === 'src') links.push([page, value]);

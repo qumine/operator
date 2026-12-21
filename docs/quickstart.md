@@ -2,21 +2,31 @@
 
 Run a Paper server on Kubernetes and connect from Minecraft Java Edition. This example keeps the game inside the cluster. You can join through a local port without configuring DNS or installing QuMine Gateway.
 
-Use a Kubernetes 1.35+ cluster with a default StorageClass, Helm 3.8+ and kubectl. You need permission to install cluster-wide resources. Check the target cluster before installing.
+This example creates the cluster-wide class `local` and a server named `survival` in `default`. Check for existing resources with those names first. Use a Kubernetes 1.35+ cluster with a default StorageClass, Helm 3.8+ and kubectl. You need permission to install cluster-wide resources. Check the target cluster before installing.
 
 ```sh
 kubectl config current-context
 kubectl get storageclass
 ```
 
+## How the components fit together
+
+- **Operator** creates a StatefulSet, a persistent volume claim and a Service for each world.
+- **[Server](https://server.qumine.io/docs/)** provides the runtime images. You do not need to install its standalone chart.
+- **[Gateway](https://gateway.qumine.io/docs/)** is optional. Add it for shared hostnames and wake-on-join.
+
 ## 1. Install the operator
 
-Choose one installation method per cluster.
+Install one operator per cluster. For the latest stable release, run the following command.
 
-- **From source** — [Build and install the local image](../CONTRIBUTING.md#local-images) with Docker and the chart in this repository.
-- **From a release** — [Install the OCI chart with Helm](helm.md#install-on-its-own). Helm selects the latest stable chart and its matching operator image.
+```sh
+helm install manager oci://ghcr.io/qumine/charts/qumine-operator \
+  -n qumine-system --create-namespace --wait
+```
 
-Both examples install the controller in `qumine-system`. Check that the deployment reaches **2/2** ready.
+See [Helm settings](helm.md) to pin a version or configure registry access. You can also [install the verified manifests](manifests.md) or [build from source](../CONTRIBUTING.md#local-images).
+
+The example installs the controller in `qumine-system`. Check that the deployment reaches **2/2** ready.
 
 ```sh
 kubectl -n qumine-system rollout status deployment/qumine-operator
@@ -84,3 +94,17 @@ kubectl -n default port-forward \
 Keep the terminal open. In a **Minecraft Java Edition** client that matches that version, choose **Direct Connection** and enter **`localhost:25565`**. If startup stalls, run `kubectl -n default describe minecraftserver survival` to see the reason.
 
 Stopping the port forward closes your local connection. The server keeps running. See [server lifecycle](lifecycle.md) to manage it or [Gateway integration](helm.md#pair-with-qumine-gateway) to let other players join by hostname.
+
+## Stop and restart the world
+
+Stop the port forward with Ctrl+C. To stop the game and keep the world, run the first command. Use the second when you want to play again.
+
+```sh
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"runStrategy":"Stopped"}}'
+```
+
+```sh
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"runStrategy":"Always"}}'
+```
+
+Wait for `Running` and reconnect through the port forward. Before deleting a server, check its storage policy and [back up the world](restore.md).

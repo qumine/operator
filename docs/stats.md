@@ -53,7 +53,7 @@ The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `sta
 
 `installation` is optional and describes the current boot. During startup, use `phase` and `phaseStartedAt` to distinguish content checks, cache verification, downloads, installation and starting the game. Once the first ping succeeds the phase stays `Ready`. Check `state` for current server health.
 
-A warm start reports `cache: verified`, `source: cache` and zero `downloads` and `downloadBytes`. Cold starts distinguish direct and mirrored transfers. The counters cover only verified game files the agent downloads. They omit image pulls, mods and third-party installer traffic. Mirror hits and misses require an explicit cache response header. See [all fields and timing boundaries](https://github.com/qumine/server/blob/main/docs/reference.md#installation-diagnostics).
+A warm start reports `cache: verified`, `source: cache` and zero `downloads` and `downloadBytes`. Cold starts distinguish direct and mirrored transfers. The counters cover only verified game files the agent downloads. They omit image pulls, mods and third-party installer traffic. Mirror hits and misses require an explicit cache response header. See [all fields and timing boundaries](https://github.com/qumine/server/blob/main/docs/status.md#installation-diagnostics).
 
 ## Trust
 

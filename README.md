@@ -22,7 +22,7 @@
 
 ## Quickstart
 
-[**Create your first Minecraft server →**](docs/quickstart.md)
+[**Create your first Minecraft server →**](https://operator.qumine.io/docs/)
 
 Install the operator, choose a runtime catalog and join a Paper server on your local cluster. The world stays on a persistent volume when the server stops.
 
@@ -32,12 +32,12 @@ For a single world without a controller, see [QuMine Server](https://github.com/
 
 | I want to… | Guide |
 | --- | --- |
-| Choose a Minecraft version or mod loader | [Runtime catalogs](https://operator.qumine.io/docs/reference/#flexible-java-catalogs) |
-| Import a server ZIP or update a modpack | [Server packs](https://operator.qumine.io/docs/reference/#server-zip-imports) · [Content upgrades](https://operator.qumine.io/docs/reference/#content-upgrades) |
-| Run a dedicated Bedrock world | [Native Bedrock](https://operator.qumine.io/docs/reference/#native-bedrock) |
+| Choose a Minecraft version or mod loader | [Runtime catalogs](https://operator.qumine.io/docs/software/#flexible-java-catalogs) |
+| Import a server ZIP or update a modpack | [Server packs](https://operator.qumine.io/docs/software/#server-zip-imports) · [Content upgrades](https://operator.qumine.io/docs/software/#content-upgrades) |
+| Run a dedicated Bedrock world | [Native Bedrock](https://operator.qumine.io/docs/bedrock/#native-bedrock) |
 | Find out why a server is waiting | [Lifecycle](https://operator.qumine.io/docs/lifecycle/) · [Installation progress](https://operator.qumine.io/docs/stats/#installation-progress) |
 | Check players, tick performance and resource use | [Live stats](https://operator.qumine.io/docs/stats/) · [Player access](https://operator.qumine.io/docs/access/) |
-| Back up a world or roll back an update | [Backups](https://operator.qumine.io/docs/backups/) · [Recovery](https://operator.qumine.io/docs/lifecycle/#versioned-recovery) |
+| Back up a world or roll back an update | [Backups](https://operator.qumine.io/docs/restore/) · [Recovery](https://operator.qumine.io/docs/lifecycle/#versioned-recovery) |
 | Let idle servers sleep and wake when players join | [Gateway integration](https://operator.qumine.io/docs/helm/#pair-with-qumine-gateway) |
 
 [API](https://operator.qumine.io/docs/api/) · [Chart values](https://operator.qumine.io/docs/values/) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

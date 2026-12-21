@@ -1,28 +1,35 @@
 // Keep the Markdown readable on GitHub. Only these sources ship to Pages.
 import { readFile } from 'node:fs/promises';
 import { posix as path } from 'node:path';
+import { valuesGuide } from './values.mjs';
 import { docSlug } from './url.mjs';
 
 const repo = 'https://github.com/qumine/operator';
 const pages = {
-  'docs/quickstart.md': ['quickstart', 'Quickstart'],
-  'docs/helm.md': ['helm', 'Helm installation'],
-  'docs/lifecycle.md': ['lifecycle', 'Start, sleep and recover'],
-  'docs/access.md': ['access', 'Player access'],
-  'docs/backups.md': ['backups', 'Backup storage'],
-  'docs/stats.md': ['stats', 'Live server stats'],
-  'docs/monitoring.md': ['monitoring', 'Logs and metrics'],
-  'docs/troubleshooting.md': ['troubleshooting', 'Troubleshooting'],
-  'api/README.md': ['api', 'Kubernetes API'],
-  'api/contracts.md': ['contracts', 'API ownership'],
-  'docs/csi-test.md': ['csi-test', 'Snapshot tests'],
-  'docs/reference.md': ['reference', 'Operator reference'],
-  'charts/operator/values.yaml': ['values', 'Helm values'],
-  'CHANGELOG.md': ['changelog', 'Changelog'],
-  'CONTRIBUTING.md': ['contributing', 'Contributing'],
-  'docs/ci.md': ['ci', 'CI and merge queue'],
-  'docs/releases.md': ['releases', 'Releases'],
-  'SECURITY.md': ['security', 'Report a security issue'],
+  'docs/quickstart.md': ['quickstart', 'Your first server', 'Create a Paper world and join through a local port forward.'],
+  'docs/helm.md': ['helm', 'Helm installation', 'Choose a runtime catalog, connect a Gateway or expose a Service directly.'],
+  'docs/software.md': ['software', 'Versions and server packs', 'Select a runtime, verify a server ZIP and check software upgrades before switching.'],
+  'docs/bedrock.md': ['bedrock', 'Bedrock and cross-play', 'Choose a native Bedrock world or run Geyser alongside Java.'],
+  'docs/access.md': ['access', 'Player access', 'Review in-game changes to operators and allowlists.'],
+  'docs/lifecycle.md': ['lifecycle', 'Start, sleep and recover', 'Stop a server safely, diagnose volume holds and recover a previous version.'],
+  'docs/restore.md': ['restore', 'Back up and restore', 'Create a MinecraftBackup and restore a verified backup to a new volume.'],
+  'docs/stats.md': ['stats', 'Live server stats', 'Read player counts, tick times, memory use and installation progress.'],
+  'docs/monitoring.md': ['monitoring', 'Logs and metrics', 'Collect controller logs and scrape game metrics with Prometheus or VictoriaMetrics.'],
+  'docs/troubleshooting.md': ['troubleshooting', 'Troubleshooting', 'Find why a server is waiting or a player cannot join.'],
+  'docs/upgrades.md': ['upgrades', 'Operator upgrades', 'Update CRDs and the controller while preserving access to existing worlds.'],
+  'docs/reference.md': ['reference', 'Operator reference', 'Find server resources, runtime settings, controller flags and operational limits.'],
+  'charts/operator/values.yaml': ['values', 'Helm values', 'Look up every Operator chart setting, its type and its default.'],
+  'api/README.md': ['api', 'Kubernetes API', 'Check server fields, update rules and status ownership.'],
+  'docs/controllers.md': ['controllers', 'Controllers and storage', 'Understand controller identity, reconciliation and the objects created for each world.'],
+  'docs/backups.md': ['backups', 'Backup storage', 'Configure archive retention, upload verification and terrain resets.'],
+  'docs/proxy.md': ['proxy', 'Management proxy', 'Check access to HTTP services, files, stats and the console.'],
+  'docs/flags.md': ['flags', 'Controller flags', 'Configure operator ports, network policy and runtime downloads.'],
+  'docs/manifests.md': ['manifests', 'Kubernetes manifests', 'Install the CRDs and controller without Helm.'],
+  'CHANGELOG.md': ['changelog', 'Changelog', 'Review Operator releases and migration steps.'],
+  'docs/releases.md': ['releases', 'Verify a release', 'Check the provenance of release files, images and charts.'],
+  'SECURITY.md': ['security', 'Report a security issue', 'Report security concerns privately.'],
+  'CONTRIBUTING.md': ['contributing', 'Contributing', 'Build and test QuMine Operator and prepare a signed-off contribution.'],
+  'docs/ci.md': ['ci', 'Pull request checks', 'Understand the CI and merge queue checks.'],
 };
 
 export const assets = [
@@ -32,7 +39,7 @@ export const assets = [
 ];
 
 function link(source, href) {
-  if (/^(?:https?:|mailto:|#)/.test(href)) return href;
+  if (/^(?:https?:|mailto:|#|\/)/.test(href)) return href;
   const [file, fragment] = href.split('#');
   const name = path.normalize(path.join(path.dirname(source), file));
   const hash = fragment ? '#' + fragment : '';
@@ -45,23 +52,22 @@ function link(source, href) {
 
 // Keep links relative on GitHub and resolve them for Pages only at render time.
 export async function loadGuides({ config, parseData, renderMarkdown, store }) {
-  for (const [source, [slug, label]] of Object.entries(pages)) {
+  for (const [source, [slug, label, description]] of Object.entries(pages)) {
     const filePath = '../' + source;
     const fileURL = new URL(filePath, config.root);
     const id = docSlug(slug);
     const text = await readFile(fileURL, 'utf8');
     const title = slug === 'values' ? label : text.match(/^# (.+)/)?.[1];
     if (!title) throw new Error('Missing top-level heading in ' + source);
-    const body = slug === 'values'
-      ? 'These defaults ship with the chart. [Download values.yaml](/downloads/values.yaml)\n\n```yaml\n' +
-        text.trimEnd() + '\n```\n'
-      : text.replace(/^# [^\n]+\n/, '')
-        .replace(/\]\(([^)\s]+)\)/g, (_, href) => '](' + link(source, href) + ')')
-        .replace(/^```promql$/gm, '```text'); // Expressive Code has no PromQL grammar.
+    // Generated help uses the same relative links as the Markdown guides.
+    const linkBase = slug === 'values' ? 'docs/values.md' : source;
+    const body = (slug === 'values' ? valuesGuide(text) : text.replace(/^# [^\n]+\n/, ''))
+      .replace(/\]\(([^)\s]+)\)/g, (_, href) => '](' + link(linkBase, href) + ')')
+      .replace(/^```promql$/gm, '```text'); // Expressive Code has no PromQL grammar.
     const data = await parseData({
       id,
       filePath,
-      data: { title, editUrl: repo + '/edit/main/' + source, sidebar: { label } },
+      data: { title, description, editUrl: repo + '/edit/main/' + source, sidebar: { label } },
     });
     const rendered = await renderMarkdown(body, { fileURL });
     store.set({ id, body, data, rendered, filePath });

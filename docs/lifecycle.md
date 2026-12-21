@@ -8,6 +8,8 @@ Read `MinecraftServer.status.phase` for a short label. Read the conditions for d
 | Join an idle server or request a wake | Sleeping → Provisioning → Starting → Running |
 | Start a stopped server | Stopped → Provisioning → Starting → Running |
 
+See [how to stop and restart a server](quickstart.md#stop-and-restart-the-world) or [recover a saved world](restore.md).
+
 ## What the phases mean
 
 - **Pending** covers a blocked initial configuration or a pending bootstrap restore. Check Accepted and DataInitialized. A valid creation can go straight to Provisioning.

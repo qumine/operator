@@ -2,6 +2,8 @@
 
 The API (`MinecraftBackupLocation`, `MinecraftBackup`) states the guarantees. This note describes how the operator meets them on S3-compatible stores. None of it is part of the API contract, so it can change per store.
 
+For the kubectl commands to take a backup and recover a world, follow [Back up and restore](restore.md).
+
 ## Keys
 
 | Purpose | Key |
