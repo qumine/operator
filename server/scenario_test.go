@@ -224,6 +224,7 @@ func TestSleepRequestSleeps(t *testing.T) {
 	}
 
 	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{{
+		ParentRef: route.Spec.ParentRefs[0], ControllerName: gatewayv1alpha1.ControllerName,
 		Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue,
 			Reason: "Programmed", ObservedGeneration: route.Generation, LastTransitionTime: metav1.Now()}}}}
 	if err := c.Status().Update(t.Context(), route); err != nil {
@@ -864,6 +865,7 @@ func TestJoinCancelsIdleDrain(t *testing.T) {
 		}
 		route.Status.WakeRequests++
 		route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{{
+			ParentRef: route.Spec.ParentRefs[0], ControllerName: gatewayv1alpha1.ControllerName,
 			Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue,
 				Reason: "Programmed", ObservedGeneration: route.Generation, LastTransitionTime: metav1.Now()}}}}
 		// Reconcile once after a controller restart. Settling first could

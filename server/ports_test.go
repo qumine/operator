@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -870,4 +871,84 @@ func TestBedrockGatewaySleepWake(t *testing.T) {
 	if *c.StatefulSet("native").Spec.Replicas != 1 || c.Server("native").Status.Phase != v1alpha1.ServerProvisioning {
 		t.Fatal("native join did not start provisioning")
 	}
+}
+
+func TestSeparateBedrockGateway(t *testing.T) {
+	class := optest.Class()
+	ref := gwapiv1.ParentReference{Name: "mobile", Namespace: new(gwapiv1.Namespace("edge")), SectionName: new(gwapiv1.SectionName("java"))}
+	class.Spec.Exposure.Gateway.BedrockParentRef = &ref
+	srv := withBedrock()
+	edge := &gwapiv1.Gateway{Namespace: "edge", Name: "mobile", Spec: gwapiv1.GatewaySpec{Listeners: []gwapiv1.Listener{{Name: "java", Port: 19135}}}}
+	r := &Reconciler{Client: optest.Builder(Indexes, class, srv, edge).Build()}
+	if got := r.serversOfGateway(t.Context(), edge); len(got) != 1 || got[0].Name != srv.Name {
+		t.Fatalf("watch requests = %v", got)
+	}
+	java, bed, err := r.listenerPorts(t.Context(), class)
+	if err != nil || java != 0 || bed != 19135 {
+		t.Fatalf("listener ports = %d, %d, %v", java, bed, err)
+	}
+	hosts := []string{"play.example.com"}
+	route := Route(srv, class, hosts, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{Drain: true})
+	if len(route.Spec.ParentRefs) != 2 || !matchesListener(route.Spec.ParentRefs[1], ref) {
+		t.Fatal(route.Spec.ParentRefs)
+	}
+	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("java", true)}
+	if programmed(route) {
+		t.Fatal("Java alone acknowledged both parents")
+	}
+	mobile := parentStatus("java", true)
+	mobile.ParentRef = ref
+	route.Status.Parents = append(route.Status.Parents, mobile)
+	if !programmed(route) {
+		t.Fatal("both Gateway parents acknowledged the drain")
+	}
+	st := newStatusBuilder(srv, &observed{class: class, route: route}, time.Now())
+	st.routable(hosts, java)
+	st.bedrock(hosts, bed)
+	if len(st.next.Addresses) != 0 || len(st.next.BedrockAddresses) != 1 || st.next.BedrockAddresses[0].Port != bed {
+		t.Fatalf("addresses = %v / %v", st.next.Addresses, st.next.BedrockAddresses)
+	}
+	rules := NetworkPolicy(srv, class, optest.Network).Spec.Ingress
+	if len(rules) != 3 || len(rules[0].Ports) != 1 || rules[0].Ports[0].Port.IntVal != 25565 ||
+		rules[0].From[0].PodSelector.MatchLabels[gatewayNameLabel] != "minecraft" ||
+		len(rules[1].Ports) != 2 || rules[1].From[0].PodSelector.MatchLabels[gatewayNameLabel] != "mobile" ||
+		!reflect.DeepEqual(rules[1].From[0].NamespaceSelector, sandbox.NamespaceSelector("edge")) {
+		t.Fatalf("cross-play ingress = %v", rules)
+	}
+	srv.Spec.Bedrock = nil
+	srv.Spec.Software.Type = v1alpha1.SoftwareBedrock
+	native := Route(srv, class, hosts, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{})
+	if len(native.Spec.ParentRefs) != 1 || !matchesListener(native.Spec.ParentRefs[0], ref) {
+		t.Fatal(native.Spec.ParentRefs)
+	}
+	if in := NetworkPolicy(srv, class, optest.Network).Spec.Ingress; len(in) != 2 || !reflect.DeepEqual(in[0], rules[1]) {
+		t.Fatalf("native ingress = %v", in)
+	}
+}
+
+func TestSplitActivityCannotProveIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := scenario(t)
+		c.Fixtures("split", false)
+		optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "split"}, func(cl *v1alpha1.MinecraftServerClass) {
+			cl.Spec.Exposure.Gateway.BedrockParentRef = &gwapiv1.ParentReference{Name: "mobile", Namespace: new(gwapiv1.Namespace("edge")), SectionName: new(gwapiv1.SectionName("bedrock"))}
+		})
+		c.RunningServer("cross", "split", func(s *v1alpha1.MinecraftServer) {
+			s.Spec.Bedrock = &v1alpha1.Bedrock{}
+			s.Spec.RunStrategy = v1alpha1.RunOnDemand
+			s.Spec.IdleTimeout = &metav1.Duration{Duration: time.Hour}
+		})
+		time.Sleep(2 * time.Hour)
+		route := &gatewayv1alpha1.MinecraftRoute{Name: "cross", Namespace: "games"}
+		c.Read(route)
+		route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 1}
+		if err := c.Status().Update(t.Context(), route); err != nil {
+			t.Fatal(err)
+		}
+		c.Settle()
+		c.Read(route)
+		if len(route.Spec.ParentRefs) != 2 || route.Spec.Drain || *c.StatefulSet("cross").Spec.Replicas != 1 {
+			t.Fatal("a single route-wide heartbeat cannot confirm idleness across Gateways")
+		}
+	})
 }

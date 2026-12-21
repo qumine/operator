@@ -186,8 +186,10 @@ type ExposurePorts struct {
 
 // ExposureGateway selects the gateway servers are published on.
 // +kubebuilder:validation:XValidation:rule=`!has(self.bedrockSectionName) || !has(self.parentRef.sectionName) || self.bedrockSectionName != self.parentRef.sectionName`,message="bedrockSectionName must differ from parentRef.sectionName"
+// +kubebuilder:validation:XValidation:rule=`!has(self.bedrockParentRef) || !has(self.bedrockSectionName)`,message="choose only one of bedrockParentRef and bedrockSectionName"
+// +kubebuilder:validation:XValidation:rule=`!has(self.bedrockParentRef) || self.bedrockParentRef.name != self.parentRef.name || self.bedrockParentRef.__namespace__ != self.parentRef.__namespace__ || self.bedrockParentRef.sectionName != self.parentRef.sectionName`,message="bedrockParentRef must select a different listener"
 type ExposureGateway struct {
-	// parentRef is the Gateway listener every server's MinecraftRoute
+	// parentRef is the Java Gateway listener a Java server's MinecraftRoute
 	// attaches to: group gateway.networking.k8s.io, kind Gateway, with
 	// namespace and sectionName, so each hostname has one address and one
 	// conflict outcome. Only Pods in the Gateway's namespace labelled
@@ -200,11 +202,21 @@ type ExposureGateway struct {
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="parentRef must select its listener by sectionName, not port"
 	ParentRef gwapiv1.ParentReference `json:"parentRef"`
 
+	// bedrockParentRef selects a Bedrock listener by Gateway namespace,
+	// name and sectionName, optionally on a separate Gateway. Set this
+	// or bedrockSectionName. Native Bedrock attaches only to this listener.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__) && size(self.__namespace__) > 0`,message="bedrockParentRef must set namespace"
+	// +kubebuilder:validation:XValidation:rule=`self.group == 'gateway.networking.k8s.io' && self.kind == 'Gateway'`,message="bedrockParentRef must reference a Gateway"
+	// +kubebuilder:validation:XValidation:rule=`has(self.sectionName)`,message="bedrockParentRef must select a listener with sectionName"
+	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="bedrockParentRef must select its listener by sectionName, not port"
+	BedrockParentRef *gwapiv1.ParentReference `json:"bedrockParentRef,omitempty"`
+
 	// bedrockSectionName names a listener of protocol
 	// gateway.qumine.io/Bedrock on parentRef's Gateway. Routes of servers
 	// with spec.bedrock attach to both listeners. Native Bedrock servers only
 	// attach to this listener. Bedrock players join with
-	// the server's hostnames and that listener's port. Without it, Bedrock
+	// the server's hostnames and that listener's port. Without either setting, Bedrock
 	// is not published on the gateway (BedrockPublished=False, reason
 	// NoBedrockListener). It must differ from parentRef.sectionName.
 	// +optional
@@ -415,4 +427,17 @@ type MinecraftServerClassList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []MinecraftServerClass `json:"items"`
+}
+
+// BedrockListener returns the selected listener or nil when Bedrock is unpublished.
+func (g *ExposureGateway) BedrockListener() *gwapiv1.ParentReference {
+	if g.BedrockParentRef != nil {
+		return g.BedrockParentRef
+	}
+	if g.BedrockSectionName == "" {
+		return nil
+	}
+	ref := g.ParentRef
+	ref.SectionName = &g.BedrockSectionName
+	return &ref
 }

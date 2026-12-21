@@ -8,7 +8,7 @@ The managed plugin `geysermc-floodgate` or mod `mr-bwrnnfkb` switches authentica
 
 ## Native Bedrock
 
-Use `spec.software.type: Bedrock` with a dedicated world. Leave `spec.bedrock` unset. For routing by hostname, set the class's `spec.exposure.gateway.bedrockSectionName` to the Bedrock listener name and give the server hostnames. The Operator attaches only that listener, serves TCP and UDP 19132, and waits for current Gateway programming before publishing addresses. On-demand worlds can sleep and wake on a join. Bedrock clients must retry after a cold start. A direct LoadBalancer must support TCP and UDP on 19132. The operator waits for a public address, then supplies its first IP through `QUMINE_BEDROCK_PUBLIC_IP`. With a hostname-only provider set the `server-public-ip` property to a reachable IP. Private backends do not need an external address. `BedrockPublished` describes configured exposure. Follow the [public connection test](https://server.qumine.io/docs/bedrock/#check-a-player-connection) before advertising a provider.
+Use `spec.software.type: Bedrock` with a dedicated world. Leave `spec.bedrock` unset. For routing by hostname, [select a Bedrock listener](#connecting-through-gateway) on the class and give the server hostnames. The Operator attaches only that listener, serves TCP and UDP 19132, and waits for current Gateway programming before publishing addresses. On-demand worlds can sleep and wake on a join. Bedrock clients must retry after a cold start. A direct LoadBalancer must support TCP and UDP on 19132. The operator waits for a public address, then supplies its first IP through `QUMINE_BEDROCK_PUBLIC_IP`. With a hostname-only provider set the `server-public-ip` property to a reachable IP. Private backends do not need an external address. `BedrockPublished` describes configured exposure. Follow the [public connection test](https://server.qumine.io/docs/bedrock/#check-a-player-connection) before advertising a provider.
 
 ```yaml
 # MinecraftServer.spec
@@ -24,7 +24,29 @@ Back up Bedrock offline. Include the activation files in the world and the agent
 
 ## Connecting through Gateway
 
-For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), configure a Bedrock listener on the same Gateway as your server class. Check `BedrockPublished` before sharing the address. By default a join can wake an eligible sleeping server. A server-list refresh wakes it only with `OnDiscovery`. If the first join returns 503, try again after startup.
+For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead. Update the MinecraftServerClass CRD and Operator before using the new field. Both listeners must allow routes from the world’s namespace.
+
+```yaml
+# MinecraftServerClass.spec
+exposure:
+  gateway:
+    parentRef:
+      namespace: java-edge
+      name: minecraft
+      sectionName: java
+    bedrockParentRef:
+      namespace: bedrock-edge
+      name: mobile
+      sectionName: bedrock
+```
+
+Use one shared GatewayClass for both releases. Set `gateway.javaEnabled=false` on the Bedrock-only Gateway Helm release and run one replica. Java can scale independently.
+
+Cross-play uses one MinecraftRoute with one shared hostname list. To share a name, the public address must send Java TCP to the Java Gateway and Bedrock TCP and UDP to the Bedrock Gateway. With separate public addresses, include both names in the route, point each DNS name at its own address and tell players which name to use. The Operator checks listener status and ports independently. It cannot verify DNS or load balancer forwarding.
+
+Gateway reports activity for the whole route. OnDemand cross-play worlds using two Gateways stay awake because one Gateway’s reports could hide missing reports from the other. Explicit sleep and wake-on-join still work. Native Bedrock uses just one parent and retains automatic idle sleep.
+
+Check `BedrockPublished` before sharing the address. By default a join can wake an eligible sleeping server. A server-list refresh wakes it only with `OnDiscovery`. If the first join returns 503, try again after startup.
 
 ### Translator network settings
   - The sidecar gets Geyser's network settings as environment overrides: `GEYSER_BEDROCK_PORT=19132`, `GEYSER_BEDROCK_SIGNALING_MODE=builtin` (never Mojang's NXS service, which registers with an outside service) and `GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false`. Behind a gateway, Geyser trusts the forwarded client address (`GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=0.0.0.0/0,::/0`, `GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS=true`), safe only because the NetworkPolicy admits 19132 from the gateway's Pods alone, and the gateway rewrites the advertised candidates. Behind a LoadBalancer Service, Geyser advertises the load balancer's first IP address (`GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES`); a server that does not run yet waits for it.

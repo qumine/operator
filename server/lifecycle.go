@@ -378,7 +378,16 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		idleSince = c.LastTransitionTime.Time
 	}
 	idleFor := p.Accepted.IdleTimeout.Duration
-	idle := reportSeen && reporting && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
+	// Activity counters are route-wide. One reporting Gateway can mask a
+	// second Gateway that stopped reporting while it still has players.
+	singleGateway := true
+	for i := range route.Spec.ParentRefs {
+		if gatewayKey(&route.Spec.ParentRefs[i]) != gatewayKey(&route.Spec.ParentRefs[0]) {
+			singleGateway = false
+			break
+		}
+	}
+	idle := singleGateway && reportSeen && reporting && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
 	sleep := exited || idle && !r.playersOnline(srv, obs.pod, now)
 	if !sleep || capturing {
 		d.after(interval)
@@ -417,12 +426,22 @@ func goingToSleep(d runDecision) string {
 // (drained) generation. Programmed False counts too: a parent that does not
 // serve the route (its listener cannot bind, say) forwards nothing.
 func programmed(route *gatewayv1alpha1.MinecraftRoute) bool {
-	if route == nil || !route.Spec.Drain || len(route.Status.Parents) == 0 {
+	if route == nil || !route.Spec.Drain || len(route.Spec.ParentRefs) == 0 {
 		return false
 	}
-	for _, p := range route.Status.Parents {
-		c := meta.FindStatusCondition(p.Conditions, gatewayv1alpha1.RouteConditionProgrammed)
-		if c == nil || c.Status == metav1.ConditionUnknown || c.ObservedGeneration < route.Generation {
+	for _, ref := range route.Spec.ParentRefs {
+		acknowledged := false
+		for _, p := range route.Status.Parents {
+			if string(p.ControllerName) != gatewayv1alpha1.ControllerName || !matchesListener(p.ParentRef, ref) {
+				continue
+			}
+			c := meta.FindStatusCondition(p.Conditions, gatewayv1alpha1.RouteConditionProgrammed)
+			if c == nil || (c.Status != metav1.ConditionTrue && c.Status != metav1.ConditionFalse) || c.ObservedGeneration != route.Generation {
+				return false
+			}
+			acknowledged = true
+		}
+		if !acknowledged {
 			return false
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
@@ -28,24 +29,27 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if nativeBedrock(srv) {
 		game.Ports = nil
 	}
+	gw := resolve.Gateway(class)
+	var extra *networkingv1.NetworkPolicyIngressRule
 	if nativeBedrock(srv) || srv.Spec.Bedrock != nil {
-		game.Ports = append(game.Ports, sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolTCP), sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolUDP))
+		ports := []networkingv1.NetworkPolicyPort{sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolTCP), sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolUDP)}
+		if gw != nil && gw.BedrockParentRef != nil && !nativeBedrock(srv) {
+			extra = &networkingv1.NetworkPolicyIngressRule{Ports: ports, From: gatewayPeers(*gw.BedrockParentRef, srv.Namespace)}
+		} else {
+			game.Ports = append(game.Ports, ports...)
+		}
 	}
 	namespace := []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector(srv.Namespace), PodSelector: &metav1.LabelSelector{}}}
 	switch {
-	case resolve.Gateway(class) != nil:
+	case gw != nil:
 		if srv.Spec.VoiceChat && !nativeBedrock(srv) {
 			game.Ports = append(game.Ports, sandbox.Port(voiceBridgePort, corev1.ProtocolTCP), sandbox.Port(voiceBridgePort, corev1.ProtocolUDP))
 		}
-		ref := resolve.Gateway(class).ParentRef
-		gwNamespace := srv.Namespace
-		if ref.Namespace != nil {
-			gwNamespace = string(*ref.Namespace)
+		ref := gw.ParentRef
+		if nativeBedrock(srv) && gw.BedrockParentRef != nil {
+			ref = *gw.BedrockParentRef
 		}
-		game.From = []networkingv1.NetworkPolicyPeer{{
-			NamespaceSelector: sandbox.NamespaceSelector(gwNamespace),
-			PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{gatewayNameLabel: string(ref.Name)}},
-		}}
+		game.From = gatewayPeers(ref, srv.Namespace)
 	case resolve.ServiceExposure(class) != nil:
 		// Load balancers and node ports reach the Pod from addresses the
 		// cluster does not know in advance.
@@ -53,6 +57,9 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		game.From = namespace
 	}
 	ingress := []networkingv1.NetworkPolicyIngressRule{game}
+	if extra != nil {
+		ingress = append(ingress, *extra)
+	}
 	var published, http []networkingv1.NetworkPolicyPort
 	if ns := opts.ServerMetricsNamespace; ns != "" {
 		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{
@@ -87,6 +94,16 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		egress = sandbox.DownloadEgress(opts)
 	}
 	return networkPolicy(srv, policyName(srv), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
+}
+
+func gatewayPeers(ref gwapiv1.ParentReference, namespace string) []networkingv1.NetworkPolicyPeer {
+	if ref.Namespace != nil {
+		namespace = string(*ref.Namespace)
+	}
+	return []networkingv1.NetworkPolicyPeer{{
+		NamespaceSelector: sandbox.NamespaceSelector(namespace),
+		PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{gatewayNameLabel: string(ref.Name)}},
+	}}
 }
 
 func networkPolicy(srv *v1alpha1.MinecraftServer, name, component string, pods map[string]string,

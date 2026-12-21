@@ -99,7 +99,7 @@ const (
 	// when a Bedrock endpoint is published (status.bedrockAddresses). Check
 	// actual gameplay separately. False with
 	// reason NoBedrockListener (gateway exposure without
-	// exposure.gateway.bedrockSectionName, or a route not accepted on that
+	// a configured Bedrock listener, or a route not accepted on that
 	// listener), UnsupportedExposure (NodePort Service exposure or no
 	// exposure), NoHostnames (the server has no hostnames to route Bedrock
 	// joins by) or NoAddress (the game has no usable IP to advertise).

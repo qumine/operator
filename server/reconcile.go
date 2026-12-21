@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
@@ -861,24 +862,34 @@ func (r *Reconciler) listenerPorts(ctx context.Context, class *v1alpha1.Minecraf
 	if gw == nil || r.gatewayProblem != "" {
 		return 0, 0, nil
 	}
-	ref := gw.ParentRef
-	if ref.Namespace == nil || ref.SectionName == nil {
-		return 0, 0, nil
+	java, err = r.listenerPort(ctx, &gw.ParentRef)
+	if err != nil {
+		return 0, 0, err
+	}
+	bedrock, err = r.listenerPort(ctx, gw.BedrockListener())
+	return java, bedrock, err
+}
+
+func gatewayKey(ref *gwapiv1.ParentReference) types.NamespacedName {
+	if ref == nil || ref.Namespace == nil {
+		return types.NamespacedName{}
+	}
+	return types.NamespacedName{Namespace: string(*ref.Namespace), Name: string(ref.Name)}
+}
+
+func (r *Reconciler) listenerPort(ctx context.Context, ref *gwapiv1.ParentReference) (int32, error) {
+	if ref == nil || ref.Namespace == nil || ref.SectionName == nil {
+		return 0, nil
 	}
 	obj := &gwapiv1.Gateway{}
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: string(*ref.Namespace), Name: string(ref.Name)}, obj)
-	switch {
-	case meta.IsNoMatchError(err):
-		return 0, 0, nil
-	case err != nil:
-		return 0, 0, err
-	case !found:
-		return 0, 0, nil
+	found, err := kube.GetReadOnly(ctx, r.Client, gatewayKey(ref), obj)
+	if meta.IsNoMatchError(err) {
+		return 0, nil
 	}
-	if gw.BedrockSectionName != "" {
-		bedrock = listenerPortOf(obj, string(gw.BedrockSectionName))
+	if err != nil || !found {
+		return 0, err
 	}
-	return listenerPortOf(obj, string(*ref.SectionName)), bedrock, nil
+	return listenerPortOf(obj, string(*ref.SectionName)), nil
 }
 
 func (r *Reconciler) writeStatus(ctx context.Context, srv *v1alpha1.MinecraftServer, st *statusBuilder) error {
@@ -1027,6 +1038,12 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return fmt.Errorf("discovering MinecraftRoute: %w", err)
 		default:
 			controller.Owns(&gatewayv1alpha1.MinecraftRoute{})
+			kind := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
+			if _, err := mgr.GetRESTMapper().RESTMapping(kind.GroupKind(), kind.Version); err == nil {
+				controller.Watches(&gwapiv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.serversOfGateway), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+			} else if !meta.IsNoMatchError(err) {
+				return fmt.Errorf("discovering Gateway: %w", err)
+			}
 		}
 	}
 	return controller.
@@ -1079,6 +1096,20 @@ func classChanged(e event.UpdateEvent) bool {
 func (r *Reconciler) serversOfClass(ctx context.Context, o client.Object) []reconcile.Request {
 	class := o.(*v1alpha1.MinecraftServerClass)
 	return r.serversByClass(ctx, []v1alpha1.MinecraftServerClass{*class})
+}
+
+func (r *Reconciler) serversOfGateway(ctx context.Context, o client.Object) []reconcile.Request {
+	var classes v1alpha1.MinecraftServerClassList
+	if err := r.List(ctx, &classes); err != nil {
+		logf.FromContext(ctx).Error(err, "listing classes for Gateway")
+		return nil
+	}
+	key := client.ObjectKeyFromObject(o)
+	matches := slices.DeleteFunc(classes.Items, func(c v1alpha1.MinecraftServerClass) bool {
+		gw := resolve.Gateway(&c)
+		return gw == nil || gatewayKey(&gw.ParentRef) != key && gatewayKey(gw.BedrockParentRef) != key
+	})
+	return r.serversByClass(ctx, matches)
 }
 
 func (r *Reconciler) serversOfCatalog(ctx context.Context, o client.Object) []reconcile.Request {

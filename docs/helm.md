@@ -100,6 +100,8 @@ Update the Operator CRDs and controller to configure [lifecycle messages](gatewa
 
 For optional [server list settings](gateway.md#customize-the-server-list), update the Operator CRDs and install Gateway v0.3.1 with its matching MinecraftRoute CRD. No additional Helm values or permissions are needed.
 
+To use a [separate Bedrock Gateway](bedrock.md#connecting-through-gateway), update the MinecraftServerClass CRD and Operator, then set `spec.exposure.gateway.bedrockParentRef`. Existing `bedrockSectionName` settings continue to work.
+
 Follow [Publish a world and wake it on join](gateway.md) to install the Gateway API prerequisites, restrict route attachment, enable integration and verify a managed hostname. The operator writes routes and observes activity. Gateway handles player traffic.
 
 - Without the route CRD at startup, the operator keeps managing direct and private servers. Servers requesting gateway exposure report GatewayUnavailable. After installing the missing CRD, restart the operator deployment to discover it.

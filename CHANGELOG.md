@@ -8,6 +8,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 - Gateway routes show [lifecycle messages](docs/gateway.md#customize-lifecycle-messages) and release held joins on startup failure. Update Operator CRDs before setting new class or world messages.
 - Gateway-backed worlds can customize [Java icons, displayed capacity and Bedrock hints](docs/gateway.md#customize-the-server-list) per class or world. Update the Operator CRDs and Gateway to v0.3.1 with its route CRD before using these settings.
+- Classes can select a [separate Bedrock Gateway](docs/bedrock.md#connecting-through-gateway) with `spec.exposure.gateway.bedrockParentRef`. Update the MinecraftServerClass CRD and Operator first. Cross-play across two Gateways requires explicit sleep.
 
 ## 0.2.0 · 2026-12-21
 
