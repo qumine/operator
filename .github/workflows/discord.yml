@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      recovery:
+        type: boolean
+        default: false
       published:
         type: boolean
         required: true
@@ -20,6 +23,7 @@ jobs:
     if: >-
       github.repository == 'qumine/operator' &&
       ((inputs.published && github.ref_type == 'tag') ||
+       (inputs.published && inputs.recovery && github.ref == 'refs/heads/main') ||
        (!inputs.published && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -30,13 +34,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED: ${{ inputs.published || false }}
+          RELEASE_TAG: ${{ inputs.recovery && 'v0.2.0' || github.ref_name }}
           ROLE_ID: ${{ vars.DISCORD_RELEASES_ROLE_ID }}
         shell: bash
         run: |
           if [[ "$PUBLISHED" == true ]]; then
-            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
               --json tagName,isDraft,isPrerelease,url,body > release.json
-            jq -e --arg tag "$GITHUB_REF_NAME" '
+            jq -e --arg tag "$RELEASE_TAG" '
               .tagName == $tag and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
               and .isDraft == false and .isPrerelease == false
             ' release.json >/dev/null
