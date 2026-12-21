@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- A join during automatic idle sleep keeps a ready world running if Gateway reports the wake before scale-down. The [idle timeout](docs/lifecycle.md) starts again.
+
 - OnDemand worlds stay awake when the current game session recently reported players online, even if Gateway sees no traffic. [Idle sleep](docs/lifecycle.md#control-a-world) still requires fresh Gateway reports.
 
 - New Java servers default to [adaptive heap sizing](docs/software.md#java-heap-sizing). [Upgrade the MinecraftServer CRD and controller](docs/upgrades.md) and use a compatible Server image. Stored percentages stay fixed, including the former default of 75%. Older agents use 75% when no percentage is set.

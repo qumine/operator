@@ -29,7 +29,9 @@ kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"run
 kubectl -n default patch minecraftserver survival --type=merge -p "{\"spec\":{\"restartRequest\":\"$(date +%s)\"}}"
 ```
 
-For [Gateway-backed servers](gateway.md), substitute the routed name below. `idleTimeout` is 5m–168h (default 15m). Automatic idle sleep needs fresh Gateway activity reports. A positive agent player count from the current game session blocks idle sleep for two minutes after each successful poll. This protects players who connect directly. A zero, missing or stale count leaves the Gateway idle timer in control, so sleep can start as soon as the count drops if the timer has already expired. Forced sleep can disconnect players and waits for active agent capture.
+For [Gateway-backed servers](gateway.md), substitute the routed name below. `idleTimeout` is 5m–168h (default 15m). Automatic idle sleep needs fresh Gateway activity reports. A positive agent player count from the current game session blocks idle sleep for two minutes after each successful poll. This protects players who connect directly. A zero, missing or stale count leaves the Gateway idle timer in control, so sleep can start as soon as the count drops if the timer has already expired.
+
+If Gateway reports a join during an idle drain while the server is still ready and scaled up, the operator cancels the drain and restarts the idle timeout. Joins cannot cancel forced sleep or an in-game `/stop`. Forced sleep can disconnect players and waits for active agent capture.
 
 ```sh
 kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"runStrategy":"OnDemand","idleTimeout":"10m"}}'

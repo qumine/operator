@@ -22,6 +22,8 @@ import (
 const (
 	AnnotationSleeping     = "qumine.io/sleeping"
 	AnnotationDrainStarted = "qumine.io/drain-started"
+	annIdleDrain           = "qumine.io/idle-drain"
+	annIdleWake            = "qumine.io/idle-wake"
 	annStartRequest        = "qumine.io/start-request"
 	annSleepRequest        = "qumine.io/sleep-request"
 	annLastSession         = "qumine.io/last-session"
@@ -237,7 +239,30 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		return d
 	}
 
+	// An in-game /stop restarts the container, so its Pod is not ready when
+	// the exit shows.
+	// Some distributions exit zero on invalid configuration. Until a
+	// replacement accepts players, this is a startup failure, not /stop.
+	exited := srv.Status.Upgrade == nil && len(p.Hostnames) > 0 && cleanExit(srv, obs.pod)
+
+	awakeRoute := RouteOptions{State: RouteStarting, ActivityInterval: &metav1.Duration{Duration: interval}}
 	if raw := ann[AnnotationDrainStarted]; raw != "" {
+		// Only an automatic drain can be withdrawn. Older, unmarked drains
+		// may be explicit sleeps. A new sleep request or /stop wins too.
+		idle := ann[annIdleDrain] == "true" && !sleepNew && !exited
+		if idle && route != nil && len(p.Hostnames) > 0 && wakeRequests > baseline &&
+			obs.sts.DeletionTimestamp == nil && obs.sts.Spec.Replicas != nil && *obs.sts.Spec.Replicas == 1 &&
+			workload.Ready(obs.pod) && workload.Started(obs.pod) {
+			d.replicas = 1
+			d.route = awakeRoute
+			d.wake = &v1alpha1.WakeStatus{RouteUID: v1alpha1.UID(routeUID), ObservedRequests: wakeRequests}
+			// Restart the idle timeout durably, even if the gateway has
+			// not advanced activeSequence yet.
+			d.annotations[annIdleWake] = now.UTC().Format(time.RFC3339Nano)
+			d.after(interval)
+			return d
+		}
+
 		started, _ := time.Parse(time.RFC3339, raw)
 		// The timeout runs only while the route asks for the drain, so a
 		// route write that failed never ends in a stop past joining players.
@@ -255,6 +280,9 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			d.replicas = 1
 			d.annotations[AnnotationDrainStarted] = raw
 			d.after(time.Second)
+		}
+		if idle && !d.sleeping {
+			d.annotations[annIdleDrain] = "true"
 		}
 		d.route = sleepingRoute
 		ignore(sleepNotApplicable, "the server is already going to sleep")
@@ -276,7 +304,8 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 	}
 
 	d.replicas = 1
-	d.route = RouteOptions{State: RouteStarting, ActivityInterval: &metav1.Duration{Duration: interval}}
+	d.route = awakeRoute
+	d.annotations[annIdleWake] = ann[annIdleWake]
 	// A requested sleep needs no idleness or gateway reports, and puts a
 	// starting or failed server to sleep too. Until it acts, the request
 	// stays unrecorded.
@@ -301,11 +330,6 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			return d
 		}
 	}
-	// An in-game /stop restarts the container, so its Pod is not ready when
-	// the exit shows.
-	// Some distributions exit zero on invalid configuration. Until a
-	// replacement accepts players, this is a startup failure, not /stop.
-	exited := srv.Status.Upgrade == nil && len(p.Hostnames) > 0 && cleanExit(srv, obs.pod)
 	if route == nil || !exited && !workload.Ready(obs.pod) {
 		return d
 	}
@@ -347,6 +371,9 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			"the gateway stopped reporting activity, so the server is kept running"
 	}
 	idleSince := activeChange
+	if wake, err := time.Parse(time.RFC3339Nano, ann[annIdleWake]); err == nil && wake.After(idleSince) {
+		idleSince = wake
+	}
 	if c := workload.PodCondition(obs.pod, corev1.PodReady); c != nil && c.LastTransitionTime.After(idleSince) {
 		idleSince = c.LastTransitionTime.Time
 	}
@@ -357,6 +384,9 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		d.after(interval)
 		d.after(idleSince.Add(idleFor).Sub(now) + time.Second)
 		return d
+	}
+	if !exited {
+		d.annotations[annIdleDrain] = "true"
 	}
 	return drain()
 }

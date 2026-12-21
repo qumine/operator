@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
@@ -34,9 +35,13 @@ func scenario(t *testing.T) *optest.Cluster {
 // scenarioWith is a scenario whose server controller records events to rec.
 func scenarioWith(t *testing.T, rec events.EventRecorder) *optest.Cluster {
 	c := optest.NewCluster(t, indexes)
-	c.Run(&v1alpha1.MinecraftServerList{}, &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
-		Agents: optest.Keyring, AgentClient: optest.NewAgents(optest.NewMemoryStore()), Events: rec, Network: optest.Network})
+	c.Run(&v1alpha1.MinecraftServerList{}, scenarioReconciler(c, rec))
 	return c
+}
+
+func scenarioReconciler(c *optest.Cluster, rec events.EventRecorder) *Reconciler {
+	return &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
+		Agents: optest.Keyring, AgentClient: optest.NewAgents(optest.NewMemoryStore()), Events: rec, Network: optest.Network}
 }
 
 func TestScheduledBackups(t *testing.T) {
@@ -805,4 +810,68 @@ func TestStoppedTemplateRepairsDrift(t *testing.T) {
 	if c.StatefulSet(srv.Name).Spec.Template.Annotations[AnnotationConfigHash] == hash {
 		t.Fatal("stopped server kept the old configuration")
 	}
+}
+
+// A join can arrive in the same report that confirms the drain, before
+// activeSequence reflects any players. Keep the world up for a full timeout.
+func TestJoinCancelsIdleDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := scenario(t)
+		c.Fixtures("idle-class", false)
+		c.RunningServer("idle", "idle-class", func(s *v1alpha1.MinecraftServer) {
+			s.Spec.RunStrategy = v1alpha1.RunOnDemand
+			s.Spec.IdleTimeout = &metav1.Duration{Duration: time.Hour}
+		})
+		route := &gatewayv1alpha1.MinecraftRoute{Namespace: "games", Name: "idle"}
+		c.Read(route)
+		report := func(seq int64) {
+			t.Helper()
+			route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: seq}
+			if err := c.Status().Update(t.Context(), route); err != nil {
+				t.Fatal(err)
+			}
+			c.Settle()
+			c.Read(route)
+		}
+		time.Sleep(time.Hour)
+		report(1)
+		if !route.Spec.Drain || c.Server("idle").Status.Wake == nil {
+			t.Fatal("expected an idle drain with a wake baseline")
+		}
+		route.Status.WakeRequests++
+		route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{{
+			Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue,
+				Reason: "Programmed", ObservedGeneration: route.Generation, LastTransitionTime: metav1.Now()}}}}
+		// Reconcile once after a controller restart. Settling first could
+		// hide a scale to zero followed by a wake.
+		if err := c.Status().Update(t.Context(), route); err != nil {
+			t.Fatal(err)
+		}
+		r := scenarioReconciler(c, &events.FakeRecorder{})
+		if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("idle")}); err != nil {
+			t.Fatal(err)
+		}
+		c.Read(route)
+		sts := c.StatefulSet("idle")
+		s := c.Server("idle")
+		if route.Spec.Drain || *sts.Spec.Replicas != 1 || sts.Annotations[AnnotationDrainStarted] != "" ||
+			s.Status.Phase != v1alpha1.ServerRunning || s.Status.Wake == nil || s.Status.Wake.ObservedRequests != 1 {
+			t.Fatalf("join did not keep the world running: drain=%v replicas=%d phase=%s wake=%+v", route.Spec.Drain, *sts.Spec.Replicas, s.Status.Phase, s.Status.Wake)
+		}
+		c.Settle()
+		c.Read(route)
+		if route.Spec.Drain {
+			t.Fatal("drained again immediately after the join")
+		}
+		time.Sleep(59 * time.Minute)
+		report(2)
+		if route.Spec.Drain {
+			t.Fatal("drained again before a full idle timeout")
+		}
+		time.Sleep(time.Minute)
+		report(3)
+		if !route.Spec.Drain {
+			t.Fatal("idle sleep did not resume")
+		}
+	})
 }
