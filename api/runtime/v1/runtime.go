@@ -195,16 +195,26 @@ func (s Software) SupportsProxyV2() bool {
 	return s.Type.PaperLike() && !legacyPaper.MatchString(s.Version)
 }
 
+// WorldPolicy guards startup against an unexpected data volume.
+type WorldPolicy string
+
+const (
+	WorldPolicyAuto            WorldPolicy = "Auto"
+	WorldPolicyRequireExisting WorldPolicy = "RequireExisting"
+	WorldPolicyRequireNew      WorldPolicy = "RequireNew"
+)
+
 // ServerConfig is the effective configuration of a server: the spec after
 // the operator held back what the server's state cannot take.
 type ServerConfig struct {
 	// EULAAccepted is true when the Minecraft EULA was accepted for this
 	// server; the runtime refuses to start the server otherwise.
-	EULAAccepted bool       `json:"eulaAccepted"`
-	Software     Software   `json:"software"`
-	Game         Game       `json:"game"`
-	Properties   []Property `json:"properties,omitempty"`
-	Addons       []Addon    `json:"addons,omitempty"`
+	EULAAccepted bool        `json:"eulaAccepted"`
+	WorldPolicy  WorldPolicy `json:"worldPolicy,omitempty"`
+	Software     Software    `json:"software"`
+	Game         Game        `json:"game"`
+	Properties   []Property  `json:"properties,omitempty"`
+	Addons       []Addon     `json:"addons,omitempty"`
 	// Modpack is a Java modpack the runtime installs, on Fabric, Quilt, Forge and
 	// NeoForge only.
 	Modpack *Modpack `json:"modpack,omitempty"`
