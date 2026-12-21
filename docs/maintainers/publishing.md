@@ -85,6 +85,8 @@ Download the [release assets](https://github.com/qumine/operator/releases/latest
 
 If a step failed after publishing an artifact, inspect the registry and release first. Reuse an already built chart when retrying its upload. For a change to the released contents, use a new version and leave previous tags and digests intact.
 
+For draft 491809188 only, review the recovery commit and dispatch **Recover v0.2.0** on `main` with the full signed release commit as `approved_commit`. The workflow verifies the original tag, assets and image, restores the missing chart tag and compares the downloaded archive before attesting its OCI manifest. It checks the draft and stable channel again before publication. Afterward, follow the [v0.2.0 verification steps](../releases.md).
+
 ## Discord announcements
 
 [Discord release announcement](../../.github/workflows/discord.yml) runs after

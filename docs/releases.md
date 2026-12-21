@@ -30,8 +30,22 @@ verify_operator qumine-crds.yaml
 verify_operator qumine-install.yaml
 verify_operator "qumine-operator-$version.tgz"
 verify_operator "oci://ghcr.io/qumine/operator:$version"
-verify_operator "oci://ghcr.io/qumine/charts/qumine-operator:$version"
+chart=oci://ghcr.io/qumine/charts/qumine-operator
+if [ "$tag" = v0.2.0 ]; then
+  digest=sha256:b1afaa35f1d35573b6bfaa48925450ef29f55d359362041ef3e01af4507fdd29
+  gh attestation verify "$chart@$digest" -R "$repo" \
+    --signer-workflow "$repo/.github/workflows/recover-v0.2.0.yml" \
+    --source-ref refs/heads/main
+  mkdir pulled
+  helm pull "$chart" --version "$version" --destination pulled >pull.log 2>&1
+  grep -Fx "Digest: $digest" pull.log
+  cmp "qumine-operator-$version.tgz" "pulled/qumine-operator-$version.tgz"
+else
+  verify_operator "$chart:$version"
+fi
 ```
+
+For v0.2.0, the [original run](https://github.com/qumine/operator/actions/runs/50889853683) uploaded the Helm manifest but failed to tag it. Only that OCI manifest uses recovery provenance from `main`. To pin its check, pass the reviewed recovery commit to `--source-digest`. The chart archive, Kubernetes manifests, checksums and image index retain the original signed tag’s provenance at `f224a351c2c4c1b57fd91075611d312b24f0dc8f`.
 
 For deployments pinned by digest, verify the same `@sha256:…` reference you intend to deploy. The image attestation covers the multi-platform index. The Helm archive and the registry manifest have distinct digests. Use GitHub CLI for this chart's provenance. Helm's `--verify` requires a separate PGP `.prov` file.
 
