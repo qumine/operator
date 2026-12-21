@@ -66,7 +66,7 @@ Compare `spec.runStrategy` with `status.unappliedFields`. On a private or direct
 - **Sleeping** has no game Pod and permits wake-on-join. **Stopped** has no game Pod and requires a start.
 - **Restoring** takes precedence during a restore. **Failed** reports repeated startup crashes. Inspect Ready and lastTermination for the cause.
 
-A provisioning update is visible before the volume and workload are applied. It does not advance the applied generation or consume a wake request. A server can be Routable before it is ready, as the gateway can already display its startup message. Existing routes use the starting response for both Provisioning and Starting.
+A provisioning update is visible before the volume and workload are applied. It does not advance the applied generation or consume a wake request. A server can be Routable before it is ready, as the gateway can already display its startup message. Routes use separate [lifecycle messages](gateway.md#customize-lifecycle-messages) for Provisioning and Starting.
 
 ## Volume use
 

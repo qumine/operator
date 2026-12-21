@@ -46,7 +46,7 @@ Cross-play uses one MinecraftRoute with one shared hostname list. To share a nam
 
 For OnDemand cross-play across two Gateways, check `status.activity.gatewayReports` on the MinecraftRoute. Each Gateway’s sequence must advance within two reporting intervals before automatic idle sleep can start. Missing, stale or reset reports keep the world running. This includes older Gateways that publish only a route-wide sequence. After route replacement or a parent change, the Operator waits for fresh progress again. Multiple listeners on one Gateway share the route-wide sequence. A recent positive player count still blocks idle sleep. Explicit sleep remains available.
 
-For native Bedrock and cross-play, set these optional fields alongside the listener under `MinecraftServerClass.spec.exposure.gateway` after upgrading Gateway and its MinecraftRoute CRD.
+For native Bedrock and cross-play, set these optional fields alongside the listener under `MinecraftServerClass.spec.exposure.gateway` after upgrading Gateway and its MinecraftRoute CRD to v0.4.0.
 
 - `bedrockWakePolicy` accepts `Disabled`, `OnJoin` or `OnDiscovery`. Omit it to inherit Gateway policy. The class can restrict the Gateway policy. Wakes also require the route to allow wake-on-join.
 - `bedrockJoinWaitTimeout` requests a wait longer than zero and at most 30 seconds (for example `8s`), subject to the Gateway administrator’s Helm setting `bedrock.joinWaitTimeout`. This cap defaults to `0s`, which disables waiting. Set both the cap and the class timeout to positive durations to enable waiting. Omit the class timeout for an immediate unavailable response. The wait remains configured during startup even after wake requests turn off. Stopping, restoring or startup failure releases waiting joins.
