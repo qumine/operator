@@ -65,15 +65,14 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 	parents := []gwapiv1.ParentReference{gw.ParentRef}
 	var bedrockPort *int32
 	port := gamePort(srv)
+	bedrock := gw.BedrockListener()
 	if nativeBedrock(srv) {
-		parents[0].SectionName = new(gw.BedrockSectionName)
+		parents[0] = *bedrock
 		bedrockPort = &port
 		proxy = gatewayv1alpha1.ProxyProtocolNone
 		opts.HoldTimeout = 0
-	} else if srv.Spec.Bedrock != nil && gw.BedrockSectionName != "" {
-		ref := *gw.ParentRef.DeepCopy()
-		ref.SectionName = new(gw.BedrockSectionName)
-		parents = append(parents, ref)
+	} else if srv.Spec.Bedrock != nil && bedrock != nil {
+		parents = append(parents, *bedrock)
 		bedrockPort = new(int32(runtimev1.BedrockPort))
 	}
 	var voice int32

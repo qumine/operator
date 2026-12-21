@@ -12,6 +12,8 @@ MinecraftServerClass and MinecraftServer accept [spec.messages](gateway.md#custo
 
 MinecraftServerClass and MinecraftServer accept [spec.serverList](gateway.md#customize-the-server-list) for Gateway Java icons, displayed capacity and Bedrock version and protocol hints. World settings override class defaults.
 
+Under `MinecraftServerClass.spec.exposure.gateway`, choose either `bedrockSectionName` on the Java Gateway or `bedrockParentRef` with namespace, name and sectionName. [Split cross-play](bedrock.md#connecting-through-gateway) supports explicit sleep and wake-on-join but suspends automatic idle sleep.
+
 - [MinecraftServer](https://operator.qumine.io/docs/minecraftserver/) · [MinecraftServerClass](https://operator.qumine.io/docs/minecraftserverclass/) · [MinecraftRuntimeCatalog](https://operator.qumine.io/docs/minecraftruntimecatalog/)
 - [MinecraftBackupLocation](https://operator.qumine.io/docs/minecraftbackuplocation/) · [MinecraftBackup](https://operator.qumine.io/docs/minecraftbackup/) · [MinecraftRestore](https://operator.qumine.io/docs/minecraftrestore/)
 

@@ -279,7 +279,11 @@ func (b *statusBuilder) listenerAddresses(bedrock bool, port int32) ([]v1alpha1.
 	ref := gw.ParentRef
 	protocol := gatewayv1alpha1.RouteConditionJavaBackendAvailable
 	if bedrock {
-		ref.SectionName = &gw.BedrockSectionName
+		listener := gw.BedrockListener()
+		if listener == nil {
+			return nil, nil, &metav1.Condition{}
+		}
+		ref = *listener
 		protocol = gatewayv1alpha1.RouteConditionBedrockBackendAvailable
 	}
 	route := b.obs.route
@@ -392,9 +396,9 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 			"the class does not expose servers; Pods in namespace %s reach Bedrock at %s.%s.svc:%d",
 			b.srv.Namespace, ServiceName(b.srv), b.srv.Namespace, runtimev1.BedrockPort))
 		return
-	case gw.BedrockSectionName == "":
+	case gw.BedrockListener() == nil:
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener,
-			"the class's gateway has no Bedrock listener (exposure.gateway.bedrockSectionName)")
+			"the class's gateway has no Bedrock listener (set bedrockSectionName or bedrockParentRef)")
 		return
 	case len(hostnames) == 0:
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoHostnames, "the server has no hostnames")

@@ -242,6 +242,10 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 	if got := c.Spec.Exposure.Gateway.BedrockSectionName; got != "bedrock" {
 		t.Errorf("bedrockSectionName = %q", got)
 	}
+	split := func(o map[string]any) {
+		set(o, map[string]any{"name": "other", "namespace": "edge", "sectionName": "java"}, "spec", "exposure", "gateway", "bedrockParentRef")
+	}
+	mustCreate(t, variant(t, validClass, "class-ext-split", split))
 	// With Service exposure, exposure.ports is allowed and ignored.
 	mustCreate(t, variant(t, validClass, "class-ext-service", func(o map[string]any) {
 		remove(o, "spec", "exposure", "gateway")
@@ -254,6 +258,13 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 		f    func(o map[string]any)
 		want string
 	}{
+		{"ambiguous Bedrock parent", func(o map[string]any) {
+			split(o)
+			set(o, "bedrock", "spec", "exposure", "gateway", "bedrockSectionName")
+		}, "choose only one"},
+		{"duplicate parent", func(o map[string]any) {
+			set(o, map[string]any{"name": "minecraft", "namespace": "qumine-system", "sectionName": "java"}, "spec", "exposure", "gateway", "bedrockParentRef")
+		}, "must select a different listener"},
 		{"ClusterIP ports", func(o map[string]any) {
 			set(o, map[string]any{"type": "ClusterIP"}, "spec", "exposure", "ports")
 		}, "spec.exposure.ports.type: Unsupported value"},

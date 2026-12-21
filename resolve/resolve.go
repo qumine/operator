@@ -270,7 +270,7 @@ func Compute(in Input) Result {
 	}
 	if sw.Type == runtimev1.SoftwareBedrock {
 		exposure := ServiceExposure(class)
-		if gw := Gateway(class); (gw != nil && gw.BedrockSectionName == "") || (exposure != nil && exposure.Type == corev1.ServiceTypeNodePort) {
+		if gw := Gateway(class); (gw != nil && gw.BedrockListener() == nil) || (exposure != nil && exposure.Type == corev1.ServiceTypeNodePort) {
 			r.Blocked = &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "Bedrock Dedicated Server needs a Bedrock gateway listener, a dual-protocol LoadBalancer or internal exposure"}
 			return r
 		}

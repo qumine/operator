@@ -513,9 +513,10 @@ func TestDrainWaitsForTheGateway(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				now := time.Now()
 				srv := optest.NewServer("draining", "draining")
-				route := &gatewayv1alpha1.MinecraftRoute{Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: tt.drain}}
+				route := &gatewayv1alpha1.MinecraftRoute{Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: tt.drain, ParentRefs: []gwapiv1.ParentReference{{Name: "minecraft"}}}}
 				if tt.programmed != "" {
 					route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{{
+						ParentRef: route.Spec.ParentRefs[0], ControllerName: gatewayv1alpha1.ControllerName,
 						Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: tt.programmed, ObservedGeneration: tt.observed}}}}
 				}
 				obs := &observed{route: route, sts: &appsv1.StatefulSet{
@@ -538,8 +539,9 @@ func TestAgentCaptureHoldsTheServerUp(t *testing.T) {
 		t.Run(fmt.Sprintf("draining=%v", draining), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				idle := metav1.NewTime(time.Now().Add(-2 * time.Hour))
-				route := &gatewayv1alpha1.MinecraftRoute{UID: "route-1", Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: true},
+				route := &gatewayv1alpha1.MinecraftRoute{UID: "route-1", Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: true, ParentRefs: []gwapiv1.ParentReference{{Name: "minecraft"}}},
 					Status: gatewayv1alpha1.MinecraftRouteStatus{Parents: []gatewayv1alpha1.RouteParentStatus{{
+						ParentRef: gwapiv1.ParentReference{Name: "minecraft"}, ControllerName: gatewayv1alpha1.ControllerName,
 						Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue, ObservedGeneration: 3}}}}}}
 				pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning,
 					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: idle}}}}
