@@ -66,9 +66,9 @@ const (
 	// This is an observation, never a lock or permission to mount the PVC.
 	ServerConditionVolumeHeld = "VolumeHeld"
 	// ServerConditionRoutable is True when players can reach the server.
-	// With gateway exposure: every parent of the route reports Accepted and
-	// ResolvedRefs, and no hostname lost a conflict; a sleeping server can be
-	// Routable. With Service exposure: the load balancer has an address
+	// With gateway exposure the primary listener must be accepted and
+	// programmed with resolved ports and no hostname conflicts. A sleeping
+	// server can be Routable. With Service exposure: the load balancer has an address
 	// (reason AddressPending until then) or the node port is allocated.
 	// Without exposure: False, reason NotExposed.
 	ServerConditionRoutable = "Routable"

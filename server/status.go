@@ -248,89 +248,92 @@ func (b *statusBuilder) routable(hostnames []string, port int32) {
 			b.srv.Namespace, ServiceName(b.srv), b.srv.Namespace, gamePort(b.srv)))
 		return
 	}
-	route := b.obs.route
-	switch {
-	case len(hostnames) == 0:
+	if len(hostnames) == 0 {
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoHostnames, "the server has no hostnames")
 		return
-	case route == nil || len(route.Status.Parents) == 0:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonRouteNotAccepted, "waiting for the gateway to accept the route")
+	}
+	addresses, conflicts, failure := b.listenerAddresses(nativeBedrock(b.srv), port)
+	b.next.Addresses = addresses
+	if failure != nil {
+		reason := v1alpha1.ServerReasonRouteNotAccepted
+		if failure.Reason == gatewayv1alpha1.RouteReasonHostnameConflict {
+			reason = v1alpha1.ServerReasonHostnameConflict
+		}
+		set(metav1.ConditionFalse, reason, cmp.Or(failure.Message, "waiting for the gateway to serve the route"))
 		return
 	}
-	var conflicted []string
-	primary := 0
-	for _, p := range route.Status.Parents {
-		// A voice-only parent cannot establish Java readiness.
-		if route.Spec.VoiceChatPort != 0 && p.ParentRef.SectionName != nil && *p.ParentRef.SectionName == "voice" {
-			continue
-		}
-		// The optional translator never determines Java readiness. On a
-		// dedicated Bedrock server the Bedrock parent is the only route.
-		if isBedrockParent(b.obs.class, p.ParentRef) != nativeBedrock(b.srv) {
-			continue
-		}
-		if nativeBedrock(b.srv) && (port == 0 || string(p.ControllerName) != gatewayv1alpha1.ControllerName || !currentBedrockParent(&p, route.Generation)) {
-			continue
-		}
-		primary++
-		accepted := meta.IsStatusConditionTrue(p.Conditions, string(gwapiv1.RouteConditionAccepted))
-		resolved := meta.IsStatusConditionTrue(p.Conditions, string(gwapiv1.RouteConditionResolvedRefs))
-		if !accepted || !resolved {
-			msg := "the gateway did not accept the route"
-			reason := v1alpha1.ServerReasonRouteNotAccepted
-			if c := meta.FindStatusCondition(p.Conditions, string(gwapiv1.RouteConditionAccepted)); c != nil {
-				if c.Message != "" {
-					msg += ": " + c.Message
-				}
-				// Every hostname lost a conflict.
-				if c.Reason == gatewayv1alpha1.RouteReasonHostnameConflict {
-					reason = v1alpha1.ServerReasonHostnameConflict
-				}
-			}
-			set(metav1.ConditionFalse, reason, msg)
-			return
-		}
-		for _, h := range p.ConflictedHostnames {
-			conflicted = append(conflicted, string(h))
-		}
-		if port == 0 || string(p.ControllerName) != gatewayv1alpha1.ControllerName {
-			continue
-		}
-		for _, h := range route.Spec.Hostnames {
-			if !slices.Contains(conflicted, string(h)) {
-				addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
-				if !slices.Contains(b.next.Addresses, addr) {
-					b.next.Addresses = append(b.next.Addresses, addr)
-				}
-			}
-		}
-	}
-	if primary == 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonRouteNotAccepted, "waiting for the gateway to accept the route")
-		return
-	}
-	if len(conflicted) > 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonHostnameConflict,
-			"another route already serves "+strings.Join(conflicted, ", "))
+	if len(conflicts) > 0 {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonHostnameConflict, "another route already serves "+strings.Join(conflicts, ", "))
 		return
 	}
 	set(metav1.ConditionTrue, reasonRoutable, "the gateway serves every hostname")
 }
 
-func isBedrockParent(class *v1alpha1.MinecraftServerClass, ref gwapiv1.ParentReference) bool {
-	gw := resolve.Gateway(class)
-	return gw != nil && gw.BedrockSectionName != "" && ref.SectionName != nil && *ref.SectionName == gw.BedrockSectionName &&
-		ref.Name == gw.ParentRef.Name && ptr.Equal(ref.Namespace, gw.ParentRef.Namespace)
+func matchesListener(ref, want gwapiv1.ParentReference) bool {
+	return ref.Name == want.Name && ptr.Equal(ref.Namespace, want.Namespace) && ptr.Equal(ref.SectionName, want.SectionName) &&
+		ptr.Deref(ref.Group, "gateway.networking.k8s.io") == "gateway.networking.k8s.io" && ptr.Deref(ref.Kind, "Gateway") == "Gateway" && ref.Port == nil
 }
 
-func currentBedrockParent(p *gatewayv1alpha1.RouteParentStatus, generation int64) bool {
-	for _, typ := range []string{string(gwapiv1.RouteConditionAccepted), string(gwapiv1.RouteConditionResolvedRefs), gatewayv1alpha1.RouteConditionProgrammed} {
-		c := meta.FindStatusCondition(p.Conditions, typ)
-		if c == nil || c.ObservedGeneration != generation || typ == gatewayv1alpha1.RouteConditionProgrammed && c.Status != metav1.ConditionTrue {
-			return false
-		}
+func (b *statusBuilder) listenerAddresses(bedrock bool, port int32) ([]v1alpha1.ServerAddress, []string, *metav1.Condition) {
+	gw := resolve.Gateway(b.obs.class)
+	ref := gw.ParentRef
+	protocol := gatewayv1alpha1.RouteConditionJavaBackendAvailable
+	if bedrock {
+		ref.SectionName = &gw.BedrockSectionName
+		protocol = gatewayv1alpha1.RouteConditionBedrockBackendAvailable
 	}
-	return true
+	route := b.obs.route
+	if route == nil || port == 0 || len(route.Spec.Hostnames) == 0 || !slices.ContainsFunc(route.Spec.ParentRefs, func(r gwapiv1.ParentReference) bool { return matchesListener(r, ref) }) {
+		return nil, nil, &metav1.Condition{}
+	}
+	for _, p := range route.Status.Parents {
+		if string(p.ControllerName) != gatewayv1alpha1.ControllerName || !matchesListener(p.ParentRef, ref) {
+			continue
+		}
+		if failure := listenerFailure(p.Conditions, route.Generation, protocol); failure != nil {
+			return nil, nil, failure
+		}
+		var addresses []v1alpha1.ServerAddress
+		var conflicts []string
+		for _, h := range route.Spec.Hostnames {
+			if slices.Contains(p.ConflictedHostnames, h) {
+				conflicts = append(conflicts, string(h))
+				continue
+			}
+			addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
+			if !slices.Contains(addresses, addr) && (!bedrock || len(addresses) < maxBedrockAddresses) {
+				addresses = append(addresses, addr)
+			}
+		}
+		return addresses, conflicts, nil
+	}
+	return nil, nil, &metav1.Condition{}
+}
+
+// listenerFailure returns the rejecting condition, an empty condition
+// while evidence is pending, or nil when the listener can publish.
+func listenerFailure(conditions []metav1.Condition, generation int64, protocol string) *metav1.Condition {
+	for _, typ := range []string{string(gwapiv1.RouteConditionAccepted), gatewayv1alpha1.RouteConditionProgrammed, string(gwapiv1.RouteConditionResolvedRefs)} {
+		c := meta.FindStatusCondition(conditions, typ)
+		if c == nil || c.ObservedGeneration != generation {
+			return &metav1.Condition{}
+		}
+		if c.Status == metav1.ConditionTrue {
+			continue
+		}
+		// ResolvedRefs covers every port. Gateway v0.2 can prove this
+		// protocol resolved even when another port failed. Drained masks
+		// reference errors and older gateways only report the aggregate.
+		if typ == string(gwapiv1.RouteConditionResolvedRefs) && c.Status == metav1.ConditionFalse {
+			backend := meta.FindStatusCondition(conditions, protocol)
+			if backend != nil && backend.ObservedGeneration == generation &&
+				(backend.Status == metav1.ConditionTrue && backend.Reason == "Ready" || backend.Status == metav1.ConditionFalse && backend.Reason == "NoReadyEndpoints") {
+				continue
+			}
+		}
+		return c
+	}
+	return nil
 }
 
 // bedrock reports a dedicated Bedrock server or the optional Bedrock
@@ -397,48 +400,13 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoHostnames, "the server has no hostnames")
 		return
 	}
-	var parent *gatewayv1alpha1.RouteParentStatus
-	if b.obs.route != nil {
-		for i, p := range b.obs.route.Status.Parents {
-			if isBedrockParent(b.obs.class, p.ParentRef) {
-				parent = &b.obs.route.Status.Parents[i]
-			}
-		}
-	}
-	if nativeBedrock(b.srv) && (port == 0 || parent == nil || string(parent.ControllerName) != gatewayv1alpha1.ControllerName || !currentBedrockParent(parent, b.obs.route.Generation)) {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, "waiting for the current Bedrock listener to serve the route")
+	addresses, conflicted, failure := b.listenerAddresses(true, port)
+	b.next.BedrockAddresses = addresses
+	if failure != nil {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, cmp.Or(failure.Message, "waiting for the gateway's Bedrock listener to serve the route"))
 		return
 	}
-	if parent == nil {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, "waiting for the gateway's Bedrock listener to accept the route")
-		return
-	}
-	if !meta.IsStatusConditionTrue(parent.Conditions, string(gwapiv1.RouteConditionAccepted)) ||
-		!meta.IsStatusConditionTrue(parent.Conditions, string(gwapiv1.RouteConditionResolvedRefs)) {
-		msg := "the gateway's Bedrock listener did not accept the route"
-		for _, typ := range []gwapiv1.RouteConditionType{gwapiv1.RouteConditionAccepted, gwapiv1.RouteConditionResolvedRefs} {
-			if c := meta.FindStatusCondition(parent.Conditions, string(typ)); c != nil && c.Status != metav1.ConditionTrue && c.Message != "" {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, msg+": "+c.Message)
-				return
-			}
-		}
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, msg)
-		return
-	}
-	var conflicted []string
-	for _, h := range parent.ConflictedHostnames {
-		conflicted = append(conflicted, string(h))
-	}
-	if port != 0 && string(parent.ControllerName) == gatewayv1alpha1.ControllerName {
-		for _, h := range b.obs.route.Spec.Hostnames {
-			addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
-			if !slices.Contains(conflicted, string(h)) && !slices.Contains(b.next.BedrockAddresses, addr) &&
-				len(b.next.BedrockAddresses) < maxBedrockAddresses {
-				b.next.BedrockAddresses = append(b.next.BedrockAddresses, addr)
-			}
-		}
-	}
-	if nativeBedrock(b.srv) && len(b.next.BedrockAddresses) == 0 {
+	if len(addresses) == 0 {
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonHostnameConflict, "no Bedrock hostname is available")
 		return
 	}

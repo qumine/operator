@@ -10,6 +10,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 - New Java servers default to [adaptive heap sizing](docs/software.md#java-heap-sizing). [Upgrade the MinecraftServer CRD and controller](docs/upgrades.md) and use a compatible Server image. Stored percentages stay fixed, including the former default of 75%. Older agents use 75% when no percentage is set.
 
+- Gateway addresses now require current programming on the matching listener. With Gateway v0.2, [Java and Bedrock addresses](docs/bedrock.md#publication-conditions) can remain visible when another port fails if the listener confirms its own ports resolve. Drained routes still require `ResolvedRefs=True`.
+
 ## 0.1.0 · 2026-12-21
 
 The first release manages persistent Java and Bedrock worlds on Kubernetes 1.35 and newer. Install the [Helm chart](docs/helm.md) or [Kubernetes manifests](docs/manifests.md), then [create a server](docs/quickstart.md).

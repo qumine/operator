@@ -26,6 +26,15 @@ spec:
     - jsonPath: .spec.backendRef.name
       name: Backend
       type: string
+    - jsonPath: .status.parents[*].conditions[?(@.type=="JavaBackendAvailable")].reason
+      name: Java
+      type: string
+    - jsonPath: .status.parents[*].conditions[?(@.type=="BedrockBackendAvailable")].reason
+      name: Bedrock
+      type: string
+    - jsonPath: .status.parents[*].conditions[?(@.type=="VoiceBackendAvailable")].reason
+      name: Voice
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date

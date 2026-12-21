@@ -274,6 +274,7 @@ func parentStatus(section string, accepted bool, conflicted ...string) gatewayv1
 		Conditions: []metav1.Condition{
 			{Type: string(gwapiv1.RouteConditionAccepted), Status: status, Reason: reason, Message: "listener says no"},
 			{Type: string(gwapiv1.RouteConditionResolvedRefs), Status: metav1.ConditionTrue, Reason: "ResolvedRefs"},
+			{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue},
 		},
 	}
 	for _, h := range conflicted {
@@ -699,13 +700,94 @@ func TestGeyserUsesManagedFloodgate(t *testing.T) {
 	}
 }
 
+func TestListenerPublication(t *testing.T) {
+	const java = gatewayv1alpha1.RouteConditionJavaBackendAvailable
+	const bedrock = gatewayv1alpha1.RouteConditionBedrockBackendAvailable
+	hosts := []string{"a.example.com", "b.example.com"}
+	for _, tt := range []struct {
+		name   string
+		change func(*gatewayv1alpha1.RouteParentStatus)
+		want   bool
+	}{
+		{"older Gateway", func(*gatewayv1alpha1.RouteParentStatus) {}, true},
+		{"drained with resolved ports", func(p *gatewayv1alpha1.RouteParentStatus) {
+			protocol := java
+			if *p.ParentRef.SectionName == "bedrock" {
+				protocol = bedrock
+			}
+			p.Conditions = append(p.Conditions, metav1.Condition{Type: protocol, Status: metav1.ConditionFalse, Reason: "Drained"})
+		}, true},
+		{"wrong controller", func(p *gatewayv1alpha1.RouteParentStatus) { p.ControllerName = "other.example/controller" }, false},
+		{"wrong gateway", func(p *gatewayv1alpha1.RouteParentStatus) { p.ParentRef.Name = "other" }, false},
+		{"wrong listener", func(p *gatewayv1alpha1.RouteParentStatus) {
+			p.ParentRef.SectionName = new(gwapiv1.SectionName("voice"))
+		}, false},
+		{"stale acceptance", func(p *gatewayv1alpha1.RouteParentStatus) { p.Conditions[0].ObservedGeneration-- }, false},
+		{"missing programming", func(p *gatewayv1alpha1.RouteParentStatus) { p.Conditions = p.Conditions[:2] }, false},
+		{"stale programming", func(p *gatewayv1alpha1.RouteParentStatus) { p.Conditions[2].ObservedGeneration-- }, false},
+		{"older Gateway unresolved", func(p *gatewayv1alpha1.RouteParentStatus) { p.Conditions[1].Status = metav1.ConditionFalse }, false},
+		{"unserved", func(p *gatewayv1alpha1.RouteParentStatus) { p.Conditions[2].Status = metav1.ConditionFalse }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := routeWith(parentStatus("java", true), parentStatus("bedrock", true))
+			for i := range r.Status.Parents {
+				tt.change(&r.Status.Parents[i])
+			}
+			checkPublication(t, r, hosts, tt.want, tt.want)
+		})
+	}
+	for _, tt := range []struct {
+		name, javaReason, bedrockReason string
+		wantJava, wantBedrock           bool
+	}{
+		{"broken Bedrock", "Ready", "Unresolved", true, false},
+		{"broken Java", "Unresolved", "Ready", false, true},
+		{"no ready endpoints with broken voice", "NoReadyEndpoints", "NoReadyEndpoints", true, true},
+		{"drain masks port errors", "Drained", "Drained", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := routeWith(parentStatus("java", true), parentStatus("bedrock", true))
+			for i, reason := range []string{tt.javaReason, tt.bedrockReason} {
+				p := &r.Status.Parents[i]
+				p.Conditions[1].Status = metav1.ConditionFalse
+				c := metav1.Condition{Type: []string{java, bedrock}[i], Status: metav1.ConditionFalse, Reason: reason}
+				if reason == "Ready" {
+					c.Status = metav1.ConditionTrue
+				}
+				p.Conditions = append(p.Conditions, c)
+			}
+			checkPublication(t, r, hosts, tt.wantJava, tt.wantBedrock)
+			for i := range r.Status.Parents {
+				r.Status.Parents[i].Conditions[3].ObservedGeneration--
+			}
+			checkPublication(t, r, hosts, false, false)
+			for i := range r.Status.Parents {
+				r.Status.Parents[i].Conditions[3].ObservedGeneration++
+				r.Status.Parents[i].Conditions[1].ObservedGeneration--
+			}
+			checkPublication(t, r, hosts, false, false)
+		})
+	}
+}
+
+func checkPublication(t *testing.T, r *gatewayv1alpha1.MinecraftRoute, hosts []string, java, bedrock bool) {
+	t.Helper()
+	st := newStatusBuilder(withBedrock(), &observed{class: bedrockClass(), route: r}, time.Now())
+	st.routable(hosts, 25565)
+	st.bedrock(hosts, 19132)
+	if meta.IsStatusConditionTrue(st.next.Conditions, v1alpha1.ServerConditionRoutable) != java || (len(st.next.Addresses) > 0) != java ||
+		meta.IsStatusConditionTrue(st.next.Conditions, v1alpha1.ServerConditionBedrockPublished) != bedrock || (len(st.next.BedrockAddresses) > 0) != bedrock {
+		t.Fatalf("want Java %t Bedrock %t, got %+v", java, bedrock, st.next)
+	}
+}
+
 func TestDedicatedBedrockGateway(t *testing.T) {
 	s := optest.Server()
 	s.Spec.Software.Type = v1alpha1.SoftwareBedrock
 	class := bedrockClass()
 	hosts := []string{"birch.example.org", "custom.example.org"}
 	r := Route(s, class, hosts, gatewayv1alpha1.ProxyProtocolV2, RouteOptions{State: RouteSleeping, WakeOnJoin: true, HoldTimeout: time.Minute})
-	if len(r.Spec.ParentRefs) != 1 || !isBedrockParent(class, r.Spec.ParentRefs[0]) || r.Spec.BackendRef.Port != 19132 || r.Spec.BedrockPort == nil || *r.Spec.BedrockPort != 19132 ||
+	if len(r.Spec.ParentRefs) != 1 || ptr.Deref(r.Spec.ParentRefs[0].SectionName, "") != "bedrock" || r.Spec.BackendRef.Port != 19132 || r.Spec.BedrockPort == nil || *r.Spec.BedrockPort != 19132 ||
 		r.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolNone || r.Spec.Unavailable.HoldTimeout != nil || !r.Spec.Unavailable.WakeOnJoin {
 		t.Fatalf("native route: %+v", r.Spec)
 	}
@@ -717,7 +799,6 @@ func TestDedicatedBedrockGateway(t *testing.T) {
 		t.Fatal("gateway must advertise its own address")
 	}
 	r.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("bedrock", true)}
-	r.Status.Parents[0].Conditions = append(r.Status.Parents[0].Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue})
 	st := newStatusBuilder(s, &observed{class: class, route: r}, time.Now())
 	st.routable(hosts, 19132)
 	st.bedrock(hosts, 19132)
@@ -767,7 +848,9 @@ func TestBedrockGatewaySleepWake(t *testing.T) {
 		t.Fatalf("drain: %+v", route.Spec)
 	}
 	parent := parentStatus("bedrock", true)
-	parent.Conditions = append(parent.Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue, ObservedGeneration: route.Generation})
+	for i := range parent.Conditions {
+		parent.Conditions[i].ObservedGeneration = route.Generation
+	}
 	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parent}
 	if err := c.Status().Update(t.Context(), route); err != nil {
 		t.Fatal(err)

@@ -47,6 +47,9 @@ type Message string
 // +kubebuilder:resource:shortName=mcroute,categories=qumine;minecraft
 // +kubebuilder:printcolumn:name="Hostnames",type=string,JSONPath=`.spec.hostnames`
 // +kubebuilder:printcolumn:name="Backend",type=string,JSONPath=`.spec.backendRef.name`
+// +kubebuilder:printcolumn:name="Java",type=string,JSONPath=`.status.parents[*].conditions[?(@.type=="JavaBackendAvailable")].reason`
+// +kubebuilder:printcolumn:name="Bedrock",type=string,JSONPath=`.status.parents[*].conditions[?(@.type=="BedrockBackendAvailable")].reason`
+// +kubebuilder:printcolumn:name="Voice",type=string,JSONPath=`.status.parents[*].conditions[?(@.type=="VoiceBackendAvailable")].reason`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule=`!has(oldSelf.status) || !has(oldSelf.status.wakeRequests) || oldSelf.status.wakeRequests == 0 || (has(self.status) && has(self.status.wakeRequests) && self.status.wakeRequests >= oldSelf.status.wakeRequests)`,message="status.wakeRequests must not decrease"
 type MinecraftRoute struct {
@@ -238,6 +241,12 @@ const (
 	// route: True when it serves the route, False when it does not (for
 	// example because the route is not accepted). See spec.drain.
 	RouteConditionProgrammed = "Programmed"
+
+	// Backend availability reflects the writer's local endpoints and drain state
+	// for each protocol served by this parent. Only Programmed acknowledges drain.
+	RouteConditionJavaBackendAvailable    = "JavaBackendAvailable"
+	RouteConditionBedrockBackendAvailable = "BedrockBackendAvailable"
+	RouteConditionVoiceBackendAvailable   = "VoiceBackendAvailable"
 )
 
 // MinecraftRouteStatus is the observed state of a MinecraftRoute, written
