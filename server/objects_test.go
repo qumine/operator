@@ -555,3 +555,23 @@ func TestRouteChangesWithoutServerGeneration(t *testing.T) {
 	target.Server.ProxyProtocol = "V2"
 	check()
 }
+
+func TestRouteServerList(t *testing.T) {
+	srv, class := withBedrock(), bedrockClass()
+	class.Spec.ServerList = &v1alpha1.ServerList{
+		JavaIcon: "class-icon", JavaMaxPlayers: new(int32(20)),
+		BedrockVersion: "1.21.0", BedrockProtocol: 685,
+	}
+	class.Spec.Messages = &v1alpha1.ClassMessages{Sleeping: &v1alpha1.StateMessage{MOTD: "Join to play"}}
+	r := Route(srv, class, nil, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteSleeping, WakeOnJoin: true})
+	u := r.Spec.Unavailable
+	if u.JavaMaxPlayers != 20 || u.BedrockVersion != "1.21.0" || u.BedrockProtocol != 685 || !u.WakeOnJoin || u.MOTD != "Join to play" {
+		t.Fatalf("sleeping route lost class settings: %+v", u)
+	}
+
+	srv.Spec.ServerList = &v1alpha1.ServerList{JavaMaxPlayers: new(int32(0)), BedrockVersion: "1.21.20", BedrockProtocol: 712}
+	u = StoppedRoute(srv, class, r).Spec.Unavailable
+	if u.JavaIcon != "class-icon" || u.JavaMaxPlayers != 0 || u.BedrockVersion != "1.21.20" || u.BedrockProtocol != 712 || u.WakeOnJoin {
+		t.Errorf("stopped route lost overrides or kept wake enabled: %+v", u)
+	}
+}

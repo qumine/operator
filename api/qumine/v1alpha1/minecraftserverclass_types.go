@@ -130,6 +130,10 @@ type MinecraftServerClassSpec struct {
 	// +kubebuilder:default={}
 	Network *ClassNetwork `json:"network,omitempty"`
 
+	// serverList sets defaults for unavailable Gateway responses. Each world can override these settings.
+	// +optional
+	ServerList *ServerList `json:"serverList,omitempty"`
+
 	// messages are what players see while a server of this class cannot
 	// take them (with gateway exposure). Unset messages use the operator's
 	// built-in text.

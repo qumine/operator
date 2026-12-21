@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+### Added
+
+- Gateway-backed worlds can customize [Java icons, displayed capacity and Bedrock hints](docs/gateway.md#customize-the-server-list) per class or world. Update the Operator CRDs and Gateway to v0.3.1 with its route CRD before using these settings.
+
 ## 0.2.0 · 2026-12-21
 
 ### Changed

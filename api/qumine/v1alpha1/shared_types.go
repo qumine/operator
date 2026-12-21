@@ -239,3 +239,30 @@ type MOTD string
 // +kubebuilder:validation:MaxLength=512
 // +kubebuilder:validation:XValidation:rule=`!self.matches('[\\x00-\\x09\\x0b-\\x1f\\x7f]')`,message="must not contain control characters other than newlines"
 type Message string
+
+// ServerList configures the server list while Gateway cannot reach the game.
+// +kubebuilder:validation:XValidation:rule=`has(self.bedrockVersion) == has(self.bedrockProtocol)`,message="set bedrockVersion and bedrockProtocol together"
+type ServerList struct {
+	// javaIcon is a 64x64 PNG data URI for modern Java status. Invalid images are omitted.
+	// +optional
+	// +kubebuilder:validation:MaxLength=24598
+	// +kubebuilder:validation:Pattern="^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$"
+	JavaIcon string `json:"javaIcon,omitempty"`
+
+	// javaMaxPlayers is the capacity shown in modern Java status. Set zero to override a class capacity.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	JavaMaxPlayers *int32 `json:"javaMaxPlayers,omitempty"`
+
+	// bedrockVersion and bedrockProtocol supply the game version and protocol
+	// until the Gateway replica has a status from the backend.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern="^[0-9]+([.][0-9]+)+$"
+	BedrockVersion string `json:"bedrockVersion,omitempty"`
+
+	// bedrockProtocol is the protocol number corresponding to bedrockVersion.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	BedrockProtocol int32 `json:"bedrockProtocol,omitempty"`
+}
