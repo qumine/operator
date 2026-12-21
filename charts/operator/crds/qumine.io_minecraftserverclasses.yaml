@@ -128,6 +128,17 @@ spec:
                       servers share one address and port. Required for OnDemand servers
                       (sleep and wake) and for the PROXY protocol.
                     properties:
+                      bedrockJoinWaitTimeout:
+                        description: |-
+                          bedrockJoinWaitTimeout lets Bedrock joins wait for a ready backend,
+                          subject to the Gateway cap. Omit for an immediate response.
+                        maxLength: 32
+                        type: string
+                        x-kubernetes-validations:
+                        - message: bedrockJoinWaitTimeout must be positive and at
+                            most 30s
+                          rule: duration(self) > duration('0s') && duration(self)
+                            <= duration('30s')
                       bedrockParentRef:
                         description: |-
                           bedrockParentRef selects a Bedrock listener by Gateway namespace,
@@ -290,6 +301,15 @@ spec:
                         maxLength: 253
                         minLength: 1
                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      bedrockWakePolicy:
+                        description: |-
+                          bedrockWakePolicy limits Bedrock wakes on native and cross-play routes.
+                          Omit to inherit the Gateway policy.
+                        enum:
+                        - Disabled
+                        - OnJoin
+                        - OnDiscovery
                         type: string
                       parentRef:
                         description: |-

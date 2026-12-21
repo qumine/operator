@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -248,7 +249,14 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 	split := func(o map[string]any) {
 		set(o, map[string]any{"name": "other", "namespace": "edge", "sectionName": "java"}, "spec", "exposure", "gateway", "bedrockParentRef")
 	}
-	mustCreate(t, variant(t, validClass, "class-ext-split", split))
+	get(t, mustCreate(t, variant(t, validClass, "class-ext-split", func(o map[string]any) {
+		split(o)
+		set(o, "OnJoin", "spec", "exposure", "gateway", "bedrockWakePolicy")
+		set(o, "30s", "spec", "exposure", "gateway", "bedrockJoinWaitTimeout")
+	})), &c)
+	if g := c.Spec.Exposure.Gateway; g.BedrockWakePolicy != "OnJoin" || g.BedrockJoinWaitTimeout == nil || g.BedrockJoinWaitTimeout.Duration != 30*time.Second {
+		t.Fatalf("Bedrock join settings = %+v", g)
+	}
 	// With Service exposure, exposure.ports is allowed and ignored.
 	mustCreate(t, variant(t, validClass, "class-ext-service", func(o map[string]any) {
 		remove(o, "spec", "exposure", "gateway")
@@ -261,6 +269,12 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 		f    func(o map[string]any)
 		want string
 	}{
+		{"excessive Bedrock wait", func(o map[string]any) {
+			set(o, "31s", "spec", "exposure", "gateway", "bedrockJoinWaitTimeout")
+		}, "positive and at most 30s"},
+		{"unknown Bedrock wake policy", func(o map[string]any) {
+			set(o, "Always", "spec", "exposure", "gateway", "bedrockWakePolicy")
+		}, "bedrockWakePolicy: Unsupported value"},
 		{"ambiguous Bedrock parent", func(o map[string]any) {
 			split(o)
 			set(o, "bedrock", "spec", "exposure", "gateway", "bedrockSectionName")

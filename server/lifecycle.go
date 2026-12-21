@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
+	"reflect"
 	"sync"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -44,9 +46,8 @@ type serverMemory struct {
 	routeUID          types.UID
 	activeSeq         int64
 	activeChange      time.Time
-	reportSeq         int64
-	reportSeen        bool
-	reportChange      time.Time
+	parents           []gwapiv1.ParentReference
+	reports           map[types.NamespacedName]gatewayHeartbeat
 	activityPersisted time.Time
 
 	session        string
@@ -337,25 +338,21 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 	if route.Status.Activity != nil {
 		act = *route.Status.Activity
 	}
-	var activeChange, reportChange time.Time
-	var reportSeen bool
+	var activeChange time.Time
+	var fresh, reporting bool
 	r.mem.with(srv.UID, func(m *serverMemory) {
 		if m.routeUID != routeUID {
 			m.routeUID, m.activeSeq, m.activeChange = routeUID, act.ActiveSequence, now
 			if a := srv.Status.Activity; a != nil && types.UID(a.RouteUID) == routeUID && a.ActiveSequence == act.ActiveSequence {
 				m.activeChange = a.ChangeTime.Time
 			}
-			// The initial snapshot can predate this operator process.
-			m.reportSeq, m.reportChange, m.reportSeen = act.ReportSequence, now, false
+			m.reports = nil
 		}
 		if act.ActiveSequence != m.activeSeq {
 			m.activeSeq, m.activeChange = act.ActiveSequence, now
 		}
-		if act.ReportSequence != m.reportSeq {
-			m.reportSeen = act.ReportSequence > m.reportSeq
-			m.reportSeq, m.reportChange = act.ReportSequence, now
-		}
-		activeChange, reportChange, reportSeen = m.activeChange, m.reportChange, m.reportSeen
+		activeChange = m.activeChange
+		fresh, reporting = m.observeReports(route, act, now, interval)
 		cur := srv.Status.Activity
 		changed := cur == nil || types.UID(cur.RouteUID) != routeUID || cur.ActiveSequence != m.activeSeq
 		if changed && (cur == nil || now.Sub(m.activityPersisted) >= persistInterval) {
@@ -365,7 +362,6 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		}
 	})
 
-	reporting := now.Sub(reportChange) <= 2*interval
 	if !reporting {
 		d.degraded, d.degradedMsg = v1alpha1.ServerReasonGatewayNotReporting,
 			"the gateway stopped reporting activity, so the server is kept running"
@@ -378,16 +374,7 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		idleSince = c.LastTransitionTime.Time
 	}
 	idleFor := p.Accepted.IdleTimeout.Duration
-	// Activity counters are route-wide. One reporting Gateway can mask a
-	// second Gateway that stopped reporting while it still has players.
-	singleGateway := true
-	for i := range route.Spec.ParentRefs {
-		if gatewayKey(&route.Spec.ParentRefs[i]) != gatewayKey(&route.Spec.ParentRefs[0]) {
-			singleGateway = false
-			break
-		}
-	}
-	idle := singleGateway && reportSeen && reporting && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
+	idle := fresh && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
 	sleep := exited || idle && !r.playersOnline(srv, obs.pod, now)
 	if !sleep || capturing {
 		d.after(interval)
@@ -398,6 +385,53 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		d.annotations[annIdleDrain] = "true"
 	}
 	return drain()
+}
+
+type gatewayHeartbeat struct {
+	sequence          int64
+	changed           time.Time
+	present, advanced bool
+}
+
+// observeReports returns whether every Gateway has advanced recently and
+// whether all are still within the reporting grace period. A snapshot on
+// startup or after a parent change can predate the current attachment.
+func (m *serverMemory) observeReports(route *gatewayv1alpha1.MinecraftRoute, act gatewayv1alpha1.RouteActivity, now time.Time, interval time.Duration) (fresh, reporting bool) {
+	if m.reports == nil || !reflect.DeepEqual(m.parents, route.Spec.ParentRefs) {
+		m.parents = route.Spec.DeepCopy().ParentRefs
+		m.reports = make(map[types.NamespacedName]gatewayHeartbeat)
+		for i := range m.parents {
+			ref := &m.parents[i]
+			key := types.NamespacedName{Namespace: route.Namespace, Name: string(ref.Name)}
+			if ref.Namespace != nil {
+				key.Namespace = string(*ref.Namespace)
+			}
+			m.reports[key] = gatewayHeartbeat{changed: now}
+		}
+	}
+	fresh, reporting = len(m.reports) > 0, true
+	for key, h := range m.reports {
+		seq, present := act.ReportSequence, true
+		if len(m.reports) > 1 {
+			present = false
+			for _, report := range act.GatewayReports {
+				if report.Namespace == key.Namespace && report.Name == key.Name {
+					seq, present = report.ReportSequence, true
+					break
+				}
+			}
+		}
+		if !present {
+			h.present, h.advanced = false, false
+		} else if !h.present || seq != h.sequence {
+			h.advanced = h.present && seq > h.sequence
+			h.sequence, h.present, h.changed = seq, true, now
+		}
+		m.reports[key] = h
+		reporting = reporting && now.Sub(h.changed) <= 2*interval
+		fresh = fresh && h.advanced && reporting
+	}
+	return fresh, reporting
 }
 
 // A recent agent reading can veto idle sleep for direct connections. Only

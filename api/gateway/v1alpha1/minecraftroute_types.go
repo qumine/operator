@@ -224,6 +224,21 @@ type UnavailableResponse struct {
 	// +optional
 	WakeOnJoin bool `json:"wakeOnJoin,omitempty"`
 
+	// bedrockWakePolicy restricts the gateway's Bedrock wake policy.
+	// Omit to inherit it. All Bedrock wakes require wakeOnJoin.
+	// +optional
+	// +kubebuilder:validation:Enum=Disabled;OnJoin;OnDiscovery
+	BedrockWakePolicy string `json:"bedrockWakePolicy,omitempty"`
+
+	// bedrockJoinWaitTimeout lets a valid Bedrock join POST wait for a
+	// ready backend after requesting a wake, subject to the gateway cap.
+	// Omit for an immediate unavailable response.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule=`duration(self) > duration('0s') && duration(self) <= duration('30s')`,message="bedrockJoinWaitTimeout must be positive and at most 30s"
+	BedrockJoinWaitTimeout *metav1.Duration `json:"bedrockJoinWaitTimeout,omitempty"`
+
 	// holdTimeout keeps a joining client on a loading screen instead of
 	// showing disconnectMessage, until the backend is available or this
 	// duration (at most 10m) passes or the route stops asking for holds. An
@@ -305,8 +320,8 @@ type MinecraftRouteStatus struct {
 	// activity is maintained only while spec.activityReportInterval is set,
 	// and may be removed when it is not. Consumers only look at whether a
 	// counter changed, timed with their own clock, so a reset is harmless.
-	// The counters cover the route as a whole: with several parents, one
-	// gateway's reports can hide another that stopped reporting.
+	// Use gatewayReports to check each Gateway when the route has more
+	// than one parent Gateway.
 	// +optional
 	Activity *RouteActivity `json:"activity,omitempty"`
 }
@@ -326,9 +341,10 @@ type RouteParentStatus struct {
 
 // RouteActivity is the gateway's view of player activity on a route.
 type RouteActivity struct {
-	// reportSequence proves the gateway is still reporting: at least one
+	// reportSequence tracks reports across all Gateways. At least one
 	// replica increments it every spec.activityReportInterval, whether or
-	// not players are connected. Consumers must not treat missing activity
+	// not players are connected. For multiple Gateways check gatewayReports
+	// for each instead. Consumers must not treat missing activity
 	// as idleness unless they saw it change within the last two intervals.
 	// +required
 	// +kubebuilder:validation:Minimum=0
@@ -342,6 +358,33 @@ type RouteActivity struct {
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	ActiveSequence int64 `json:"activeSequence"`
+
+	// gatewayReports records the last report from each reporting Gateway
+	// when parentRefs name multiple distinct Gateways. Sections share one
+	// entry. Check for progress within two intervals on every expected
+	// Gateway before inferring idleness.
+	// +optional
+	// +listType=map
+	// +listMapKey=namespace
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	GatewayReports []GatewayReport `json:"gatewayReports,omitempty"`
+}
+
+// GatewayReport identifies the last heartbeat for one parent Gateway.
+type GatewayReport struct {
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+	// ReportSequence is the route's aggregate sequence at this Gateway's last report.
+	// +required
+	// +kubebuilder:validation:Minimum=0
+	ReportSequence int64 `json:"reportSequence"`
 }
 
 // MinecraftRouteList is a list of MinecraftRoute.

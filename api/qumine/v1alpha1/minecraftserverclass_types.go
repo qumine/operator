@@ -212,6 +212,20 @@ type ExposureGateway struct {
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="bedrockParentRef must select its listener by sectionName, not port"
 	BedrockParentRef *gwapiv1.ParentReference `json:"bedrockParentRef,omitempty"`
 
+	// bedrockWakePolicy limits Bedrock wakes on native and cross-play routes.
+	// Omit to inherit the Gateway policy.
+	// +optional
+	// +kubebuilder:validation:Enum=Disabled;OnJoin;OnDiscovery
+	BedrockWakePolicy string `json:"bedrockWakePolicy,omitempty"`
+
+	// bedrockJoinWaitTimeout lets Bedrock joins wait for a ready backend,
+	// subject to the Gateway cap. Omit for an immediate response.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule=`duration(self) > duration('0s') && duration(self) <= duration('30s')`,message="bedrockJoinWaitTimeout must be positive and at most 30s"
+	BedrockJoinWaitTimeout *metav1.Duration `json:"bedrockJoinWaitTimeout,omitempty"`
+
 	// bedrockSectionName names a listener of protocol
 	// gateway.qumine.io/Bedrock on parentRef's Gateway. Routes of servers
 	// with spec.bedrock attach to both listeners. Native Bedrock servers only
