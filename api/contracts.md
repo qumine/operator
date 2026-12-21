@@ -9,7 +9,7 @@ The operator owns the six qumine.io resources under `api/qumine`. Its Helm chart
 | qumine/server | Agent HTTP and job messages | api/agent/v1 |
 | qumine/server | Runtime config and access files | api/runtime/v1 |
 
-The pinned snapshots come from [Gateway 05f08b7](https://github.com/qumine/gateway/tree/05f08b739a6ed37b64e399a2fd3068c80eeaa151) and [Server 17d06a2](https://github.com/qumine/server/tree/17d06a2ea2cf3e524a5ed8843d5b820f2ea32b10). Builds and ordinary tests require no sibling checkout. Edit the source in its owning repository. To adopt a change, check out the intended gateway and server revisions and run the following from the operator root.
+The pinned snapshots come from [Gateway 05f08b7](https://github.com/qumine/gateway/tree/05f08b739a6ed37b64e399a2fd3068c80eeaa151) and [Server 35c9a92](https://github.com/qumine/server/tree/35c9a924ea70525213dbddba621b85d05f5225a3). Builds and ordinary tests require no sibling checkout. Edit the source in its owning repository. To adopt a change, check out the intended gateway and server revisions and run the following from the operator root.
 
 ```sh
 hack/contracts.sh check

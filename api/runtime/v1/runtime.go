@@ -343,11 +343,13 @@ const (
 	GarbageCollectorZGC GarbageCollector = "ZGC"
 )
 
-// JVM holds the effective JVM settings. The heap is HeapPercentage of the
-// container's memory limit (-XX:MaxRAMPercentage).
+// JVM holds the effective JVM settings. With AdaptiveHeap, the agent chooses
+// MaxRAMPercentage at launch. HeapPercentage remains required as the fallback
+// for older agents and containers without a readable memory limit.
 type JVM struct {
 	GarbageCollector GarbageCollector `json:"garbageCollector"`
 	HeapPercentage   int32            `json:"heapPercentage"`
+	AdaptiveHeap     bool             `json:"adaptiveHeap,omitempty"`
 	SystemProperties []SystemProperty `json:"systemProperties,omitempty"`
 }
 

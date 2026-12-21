@@ -462,6 +462,23 @@ func TestAccessGeneration(t *testing.T) {
 	}
 }
 
+func TestHeapSizing(t *testing.T) {
+	in := input()
+	in.Class.Spec.Exposure = nil
+	in.Server.Spec.Hostnames = nil
+	in.Server.Spec.JVM = &v1alpha1.JVM{GarbageCollector: v1alpha1.GarbageCollectorZGC}
+	auto := applied(t, in)
+	if j := auto.Server.JVM; !j.AdaptiveHeap || j.HeapPercentage != 75 || j.GarbageCollector != runtimev1.GarbageCollectorZGC {
+		t.Fatalf("expected adaptive heap with a numeric fallback: %+v", j)
+	}
+	// Earlier CRDs persisted 75 even when users left the field unset.
+	in.Server.Spec.JVM.HeapPercentage = 75
+	fixed := applied(t, in)
+	if j := fixed.Server.JVM; j.AdaptiveHeap || j.HeapPercentage != 75 || fixed.Hash() == auto.Hash() {
+		t.Fatalf("stored 75 must remain fixed and distinct from adaptive sizing: %+v", j)
+	}
+}
+
 func TestHash(t *testing.T) {
 	a := applied(t, input())
 	in := input()

@@ -110,7 +110,7 @@ type MinecraftServer struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.bootstrap) || has(oldSelf.bootstrap)`,message="bootstrap can only be set when the server is created. Use a MinecraftRestore to replace the data of an existing server"
 // +kubebuilder:validation:XValidation:rule=`(!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports) || self.ports.all(p, p.port != 19132)`,message="port 19132 is reserved when Bedrock is enabled"
 // +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || (!has(self.bedrock) && !has(self.access) && (!has(self.addons) || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))`,message="native servers manage their own access and cannot use Geyser or Java addons and configs"
-// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || !has(self.jvm) || (self.jvm.heapPercentage == 75 && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
+// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || !has(self.jvm) || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore) || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode != 'Spectator'))`,message="Bedrock supports Survival, Creative and Adventure as default modes and cannot create hardcore worlds"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || size(self.properties)==0`,message="Pumpkin uses pumpkin.toml instead of server.properties"
 // +kubebuilder:validation:XValidation:rule=`!has(self.voiceChat) || !self.voiceChat || (!(self.software.type in ['Bedrock','Pumpkin','Vanilla']) && (!has(self.ports) || self.ports.all(p, p.port != 24454 && p.port != 24455 && p.name != 'voice-reg' && p.name != 'voice-udp')))`,message="shared voice requires plugin or mod software and reserves ports 24454 and 24455"
@@ -374,9 +374,8 @@ type EULA struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.cpuLimit) || quantity(string(self.cpuLimit)).compareTo(quantity(string(self.cpu))) >= 0`,message="cpuLimit must be at least cpu"
 // +kubebuilder:validation:XValidation:rule=`quantity(string(self.ephemeralStorage)).compareTo(quantity('256Mi')) >= 0`,message="ephemeralStorage must be at least 256Mi"
 type ServerResources struct {
-	// memory is both the memory request and limit of the server container,
-	// so servers never compete for memory. The Java heap is
-	// jvm.heapPercentage of it. Defaults to 2Gi.
+	// memory is both the memory request and limit of the server container.
+	// Java runtimes size the heap from this limit. Defaults to 2Gi.
 	// +optional
 	// +kubebuilder:default="2Gi"
 	// +kubebuilder:validation:XIntOrString
@@ -827,11 +826,10 @@ type SystemProperty struct {
 // JVM customizes the Java virtual machine. There are no free-form
 // arguments: the runtime image owns the command line.
 type JVM struct {
-	// heapPercentage is the share of resources.memory given to the Java heap
-	// (-XX:MaxRAMPercentage). The rest covers metaspace, thread stacks,
-	// direct buffers and the agent. Defaults to 75.
+	// heapPercentage fixes the maximum Java heap as a percentage of
+	// resources.memory. Omit it for adaptive sizing at startup. Older
+	// runtime images use 75% when omitted.
 	// +optional
-	// +kubebuilder:default=75
 	// +kubebuilder:validation:Minimum=25
 	// +kubebuilder:validation:Maximum=90
 	HeapPercentage int32 `json:"heapPercentage,omitempty"`

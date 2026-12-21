@@ -47,7 +47,7 @@ The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `sta
 - `resources` is absent when the node has no cgroup v2, or the server runs an agent older than this field. Treat that as "not available", not as an error.
 - `cpuMillis` is the average over the agent's last ~10 seconds, 0 until it has two readings. For an exact average over a longer interval, take the difference of two `cpuUsageMicros` readings with the same `session` (a new session means the container restarted and the counter started again).
 - `cpuLimitMillis` and `memoryLimitBytes` are absent without a limit, so CPU use can pass the request ("bursting").
-- `memoryBytes` is the container's working set (memory in use without the inactive file cache). The JVM reserves its heap at start, so this stays close to the heap size; `heap.usedBytes` (the heap after the last garbage collection) shows how much of it the game uses. `heap` is absent until the first collection, or when the agent does not recognize the GC log.
+- `memoryBytes` is the container's working set (memory in use without the inactive file cache). It includes the agent and JVM memory outside the heap. `heap.maxBytes` reports the [heap limit](software.md#java-heap-sizing) when available. `heap.usedBytes` reports usage after the last garbage collection. The JVM can grow the heap as needed. `heap` is absent until the first collection, or when the agent does not recognize the GC log.
 
 ## Installation progress
 

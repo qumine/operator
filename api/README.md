@@ -37,7 +37,7 @@ spec:
 Everything else has defaults:
 - `resources`: 2Gi of memory, 1 CPU, 2Gi of ephemeral storage
 - `storage`: 10Gi
-- heap: 75% of memory
+- [Adaptive Java heap sizing](../docs/software.md#java-heap-sizing) based on the server memory limit
 - `runStrategy`: `Always`
 - `idleTimeout`: 15m
 - class: the cluster's default class (annotated `qumine.io/is-default-class: "true"`)
