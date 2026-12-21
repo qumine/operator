@@ -60,6 +60,7 @@ func acceptRoute(t *testing.T, name string) {
 		ControllerName: gatewayv1alpha1.ControllerName,
 		Conditions: []metav1.Condition{
 			{Type: "Accepted", Status: metav1.ConditionTrue, Reason: "Accepted", LastTransitionTime: now, ObservedGeneration: route.Generation},
+			{Type: "Programmed", Status: metav1.ConditionTrue, Reason: "Programmed", LastTransitionTime: now, ObservedGeneration: route.Generation},
 			{Type: "ResolvedRefs", Status: metav1.ConditionTrue, Reason: "ResolvedRefs", LastTransitionTime: now, ObservedGeneration: route.Generation},
 		}}}
 	if err := k8s.Status().Update(ctx, &route); err != nil {
@@ -100,13 +101,7 @@ func TestServerLifecycle(t *testing.T) {
 	needEnvtest(t)
 	name, cls := unique("life"), unique("lifecycle")
 	fixtures(t, cls, false)
-	createIfMissing(t, &gwapiv1.Gateway{
-		Name: "minecraft", Namespace: optest.OperatorNamespace,
-		Spec: gwapiv1.GatewaySpec{
-			GatewayClassName: "qumine",
-			Listeners:        []gwapiv1.Listener{{Name: "java", Port: 25565, Protocol: gatewayv1alpha1.ListenerProtocol}},
-		},
-	})
+	createJavaGateway(t)
 	srv := optest.NewServer(name, cls)
 	mustCreate(t, srv)
 
@@ -319,6 +314,7 @@ func TestServerWatchesItsObjects(t *testing.T) {
 	needEnvtest(t)
 	routed, routedClass := unique("routed"), unique("routed-class")
 	fixtures(t, routedClass, false)
+	createJavaGateway(t)
 	mustCreate(t, optest.NewServer(routed, routedClass))
 	eventually(t, "the route waits for the gateway", func() error {
 		return optest.ExpectCondition(getServer(t, routed), v1alpha1.ServerConditionRoutable, metav1.ConditionFalse, v1alpha1.ServerReasonRouteNotAccepted)
@@ -384,5 +380,16 @@ func TestServerWatchesItsObjects(t *testing.T) {
 	acceptRoute(t, routed)
 	eventually(t, "the server is routable once the gateway accepts its route", func() error {
 		return optest.ExpectCondition(getServer(t, routed), v1alpha1.ServerConditionRoutable, metav1.ConditionTrue, "Routable")
+	})
+}
+
+func createJavaGateway(t *testing.T) {
+	t.Helper()
+	createIfMissing(t, &gwapiv1.Gateway{
+		Name: "minecraft", Namespace: optest.OperatorNamespace,
+		Spec: gwapiv1.GatewaySpec{
+			GatewayClassName: "qumine",
+			Listeners:        []gwapiv1.Listener{{Name: "java", Port: 25565, Protocol: gatewayv1alpha1.ListenerProtocol}},
+		},
 	})
 }

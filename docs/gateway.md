@@ -81,7 +81,7 @@ kubectl -n default get minecraftroute public-world -o yaml
 
 ## Test routing, sleep and wake
 
-1. Check `Accepted`, `Ready` and `Routable` on the server. Match the route parent to `minecraft/java`. Check `Accepted`, `ResolvedRefs` and `Programmed` against the route generation, hostname conflicts and the Service endpoints. Join via your DNS name with a matching Java client.
+1. Check `Accepted`, `Ready` and `Routable` on the server. Match the route parent to `minecraft/java`. Check `Accepted`, `ResolvedRefs` and `Programmed` against the route generation, hostname conflicts and the Service endpoints. If another port fails, check [publication by listener](bedrock.md#publication-conditions) for the Java or Bedrock result. Join via your DNS name with a matching Java client.
 2. Disconnect and watch `kubectl -n default get minecraftserver public-world -w`. After ten idle minutes with fresh activity reports, expect `Sleeping` and no game Pod. Alternatively [request sleep](lifecycle.md#control-a-world). The route stays present. Without hostnames a Gateway-backed server cannot wake on join and does not idle-sleep.
 3. Join again. Java list pings alone do not wake it. Watch `status.wakeRequests` on the route, then Provisioning, Starting and Running on the server. The operator records the wake baseline before draining and acknowledges a wake after applying the run state. Stale reports pause idle sleep.
 

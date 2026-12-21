@@ -39,9 +39,11 @@ Check `kubectl -n default get minecraftserver public-world -o yaml` and the corr
 | Gateway backend | Routable | BedrockPublished |
 | --- | --- | --- |
 | Java alone | Java parent accepted and references resolved, no hostname conflicts | Absent |
-| Java with Geyser | Same Java test, independent of Bedrock and voice | Matching Bedrock parent accepted and references resolved |
+| Java with Geyser | Same Java test, independent of Bedrock and voice | Matching Bedrock parent with at least one usable hostname |
 | Native Bedrock | Only the Bedrock parent, no hostname conflicts | Same parent, at least one usable hostname |
 
-Native Bedrock also requires the QuMine controller, a known listener port and **Accepted, ResolvedRefs and Programmed all true for the current route generation** for either condition. Java and Geyser do not impose that full freshness test. Check programming separately. Inspect `status.addresses` and `status.bedrockAddresses` for actual names and ports. Conflicting names are excluded. Geyser can report publication without a usable address. Verify a real join after `Ready=True`.
+For each listener, the Operator needs a known port and the matching QuMine Gateway parent. Check for current `Accepted=True`, `Programmed=True` and `ResolvedRefs=True`. Conflicting names are excluded from `status.addresses` and `status.bedrockAddresses`. Verify a real join after `Ready=True`.
+
+`ResolvedRefs` covers all ports. When it is current and false, Gateway v0.2 can still confirm that a particular port resolves. Look for `Ready` or `NoReadyEndpoints` on the matching parent’s current `JavaBackendAvailable` or `BedrockBackendAvailable` condition. For example, a broken voice port can leave both game addresses available even with no ready endpoints. A sleeping world keeps its addresses when `ResolvedRefs=True`. Gateway reports `Drained` before checking ports, so a drained route needs `ResolvedRefs=True`, as do older Gateways.
 
 Private and NodePort exposure do not publish Bedrock. LoadBalancer publication needs a usable address. Geyser requires an IP. For hostname-only native deployments set `server-public-ip`. Check `NoAddress`, `NoBedrockListener`, `NoHostnames` and `HostnameConflict` before sharing DNS.
