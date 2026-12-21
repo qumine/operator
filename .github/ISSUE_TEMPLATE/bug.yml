@@ -1,0 +1,65 @@
+name: Bug report
+description: Report unexpected reconciliation, storage, lifecycle or management behavior.
+labels:
+- bug
+title: '[Bug] '
+body:
+- type: markdown
+  attributes:
+    value: For sensitive reports, use [the private reporting instructions](https://github.com/qumine/operator/blob/main/SECURITY.md).
+      Keep kubeconfigs, signed URLs, bucket credentials, player data or real worlds out of issues.
+- type: dropdown
+  id: area
+  attributes:
+    label: Affected area
+    description: Choose the closest match.
+    options:
+    - Server lifecycle or provisioning
+    - Backups and restores
+    - Storage or file management
+    - Gateway integration
+    - Console, proxy or access
+    - Helm or API validation
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: environment
+  attributes:
+    label: Versions and setup
+    description: Operator image tag or digest, chart and Kubernetes versions, runtime software and version.
+      Include storage driver and gateway version if relevant.
+    placeholder: QuMine Operator commit, Kubernetes 1.36, Paper 26.3, CSI storage, gateway disabled
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: How to reproduce
+    description: Give numbered steps starting from a clean setup. Include a minimal MinecraftServer and its
+      class, observed phase and condition reasons. For backups, identify the method and whether the server
+      was running.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: Expected behavior
+    description: What did you expect to see?
+  validations:
+    required: true
+- type: textarea
+  id: observed
+  attributes:
+    label: Actual behavior
+    description: Describe what happened and include any relevant error message.
+  validations:
+    required: true
+- type: textarea
+  id: logs
+  attributes:
+    label: Redacted logs
+    description: Only include the few lines around the problem.
+    render: text
+  validations:
+    required: false

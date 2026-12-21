@@ -1,0 +1,201 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: minecraftruntimecatalogs.qumine.io
+spec:
+  group: qumine.io
+  names:
+    categories:
+    - qumine
+    - minecraft
+    kind: MinecraftRuntimeCatalog
+    listKind: MinecraftRuntimeCatalogList
+    plural: minecraftruntimecatalogs
+    shortNames:
+    - mcrc
+    - mccatalog
+    singular: minecraftruntimecatalog
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MinecraftRuntimeCatalog maps software versions to runtime images, each
+          including the agent and the selected server runtime. Replacing the
+          image of an entry rolls it out to the servers that use it, according to
+          their class's lifecycle.updatePolicy.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec lists the images of the catalog.
+            properties:
+              imagePullSecretRef:
+                description: |-
+                  imagePullSecretRef references a kubernetes.io/dockerconfigjson Secret
+                  in the operator's namespace, for a private registry. The operator
+                  copies it into every namespace that runs an image from this catalog,
+                  where anyone with access to the namespace can read it (server Pods
+                  cannot): use a pull-only token.
+                properties:
+                  name:
+                    description: name of the Secret.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              images:
+                description: |-
+                  images provides one default per distribution and game version.
+                  With javaRuntimes, other versions and loader builds may be resolved.
+                  Publish curated versions (releases and the snapshots you support),
+                  not every version Mojang ever released; a class family that needs
+                  more uses several catalogs.
+                items:
+                  description: |-
+                    RuntimeImage is the runtime image of one software type and version. An
+                    entry's dataVersion cannot decrease.
+                  properties:
+                    build:
+                      description: build identifies the exact bundled distribution
+                        build, if known.
+                      maxLength: 64
+                      pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                      type: string
+                    dataVersion:
+                      description: |-
+                        dataVersion is the world data version this game version writes
+                        (Minecraft's DataVersion). The operator uses it to refuse world
+                        downgrades. Bedrock and Pumpkin have separate world formats and use zero.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    deprecated:
+                      description: |-
+                        deprecated entries cannot be selected by new servers or by a change of
+                        spec.software. Servers already on them keep working, and edits to
+                        their other fields are still accepted. An entry that is removed
+                        altogether behaves the same for servers already on it: they keep
+                        starting from status.runtime.image.
+                      type: boolean
+                    image:
+                      description: image reference, pinned by digest.
+                      maxLength: 512
+                      pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
+                      type: string
+                    loaderVersion:
+                      description: |-
+                        loaderVersion pins the Fabric, Quilt, Forge or NeoForge loader. Required
+                        for these software types and forbidden for others. Different games
+                        may use the same image digest and have different loader pins.
+                      maxLength: 64
+                      pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                      type: string
+                    type:
+                      description: type of the server software.
+                      enum:
+                      - Vanilla
+                      - Paper
+                      - Purpur
+                      - Leaf
+                      - Folia
+                      - Fabric
+                      - Quilt
+                      - Forge
+                      - NeoForge
+                      - Bedrock
+                      - Pumpkin
+                      type: string
+                    version:
+                      description: version of the game.
+                      maxLength: 64
+                      minLength: 1
+                      pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                      type: string
+                  required:
+                  - dataVersion
+                  - image
+                  - type
+                  - version
+                  type: object
+                  x-kubernetes-validations:
+                  - message: dataVersion of a catalog entry must not decrease
+                    rule: self.dataVersion >= oldSelf.dataVersion
+                  - message: loaderVersion is required for Fabric, Quilt, Forge and
+                      NeoForge and forbidden otherwise
+                    rule: has(self.loaderVersion) == (self.type in ['Fabric', 'Quilt',
+                      'Forge', 'NeoForge'])
+                  - message: dataVersion must be zero for native worlds and positive
+                      for Java worlds
+                    rule: (self.type in ['Bedrock', 'Pumpkin']) == (self.dataVersion
+                      == 0)
+                maxItems: 1024
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                - version
+                x-kubernetes-list-type: map
+              javaRuntimes:
+                description: |-
+                  javaRuntimes opts this catalog into on-demand resolution of additional
+                  versions and loader builds for Java families with an active image in
+                  images. Omit this field to permit only the exact defaults above.
+                items:
+                  description: |-
+                    JavaRuntime is a digest-pinned image capable of checking an unlisted
+                    selection and reporting its exact installation without starting a game.
+                  properties:
+                    image:
+                      maxLength: 512
+                      pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
+                      type: string
+                    javaMajor:
+                      format: int32
+                      maximum: 255
+                      minimum: 8
+                      type: integer
+                  required:
+                  - image
+                  - javaMajor
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - javaMajor
+                x-kubernetes-list-type: map
+            required:
+            - images
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

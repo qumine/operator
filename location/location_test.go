@@ -1,0 +1,144 @@
+package location
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/objectstore"
+	"github.com/qumine/operator/optest"
+	"github.com/qumine/operator/serverclass"
+)
+
+// vanishingStore loses every object right after its tags were read, as a
+// deletion racing the sweep does.
+type vanishingStore struct{ *optest.MemoryStore }
+
+func (s vanishingStore) Tags(ctx context.Context, key string) (map[string]string, error) {
+	tags, err := s.MemoryStore.Tags(ctx, key)
+	_ = s.Delete(ctx, key)
+	return tags, err
+}
+
+// An orphaned archive deleted while the sweep tags it is not a failed
+// sweep.
+func TestSweepSkipsArchivesDeletedMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		mem := optest.NewMemoryStore()
+		orphan := "sweep/gone-ns/11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
+		mem.Put(orphan, []byte("y"), "sha256:y")
+		mem.SetModified(orphan, now.Add(-48*time.Hour))
+		loc := &v1alpha1.MinecraftBackupLocation{Spec: v1alpha1.MinecraftBackupLocationSpec{Method: v1alpha1.BackupObjectStore,
+			ObjectStore: &v1alpha1.ObjectStoreLocation{Prefix: "sweep"}}}
+		r := &Reconciler{Client: fakeClient()}
+		if kept, err := r.sweep(t.Context(), loc, vanishingStore{mem}); err != nil || kept != 0 {
+			t.Errorf("sweep = %d, %v; want nothing kept and no error", kept, err)
+		}
+	})
+}
+
+// Changing a location's prefix leaves the archives under the earlier one.
+// When their namespace terminates, the backups tag them with their expiry
+// and leave them to the sweep, which must still find them.
+func TestSweepCoversEarlierPrefixes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		mem := optest.NewMemoryStore()
+		loc := &v1alpha1.MinecraftBackupLocation{Name: "moved",
+			Spec: v1alpha1.MinecraftBackupLocationSpec{Method: v1alpha1.BackupObjectStore,
+				ObjectStore: &v1alpha1.ObjectStoreLocation{Bucket: "b", Prefix: "new"}}}
+		b, _ := optest.BackupObjects()
+		b.Finalizers = nil
+		b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, LocationName: "moved", Method: v1alpha1.BackupObjectStore,
+			ObjectStore: &v1alpha1.BackupObjectStatus{Key: "old/" + objectstore.OwnKey(b)}}
+		mem.Put(b.Status.ObjectStore.Key, []byte("old world"), "sha256:x")
+		mem.SetModified(b.Status.ObjectStore.Key, now.Add(-48*time.Hour))
+		c := fakeClient(loc, b)
+		r := &Reconciler{Client: c,
+			Stores: func(context.Context, *v1alpha1.MinecraftBackupLocation) (Bucket, error) { return mem, nil }}
+		sweep := func() {
+			t.Helper()
+			if _, err := r.Reconcile(t.Context(), reconcile.Request{Name: loc.Name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sweep()
+		// The namespace terminated: the backup tagged its archive and is gone.
+		if err := c.Delete(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.SetTags(t.Context(), b.Status.ObjectStore.Key, map[string]string{objectstore.ExpiresTag: now.Add(time.Hour).Format(time.RFC3339)}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(sweepInterval + time.Hour)
+		sweep()
+		if _, err := mem.Stat(t.Context(), b.Status.ObjectStore.Key); !errors.Is(err, objectstore.ErrNotFound) {
+			t.Errorf("the expired archive under the earlier prefix was kept: %v", err)
+		}
+	})
+}
+
+// A class or location whose dependency cannot be read keeps its Ready
+// condition and retries, instead of reporting the dependency missing
+// until another event.
+func TestReadinessFailsOnReadErrors(t *testing.T) {
+	class := &v1alpha1.MinecraftServerClass{Name: "checked",
+		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "checked", Backups: &v1alpha1.ClassBackups{LocationName: "checked"}}}
+	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "checked"}
+	loc := &v1alpha1.MinecraftBackupLocation{Name: "checked",
+		Spec: v1alpha1.MinecraftBackupLocationSpec{Method: v1alpha1.BackupVolumeSnapshot, VolumeSnapshotClassName: new(v1alpha1.ObjectName("csi"))}}
+	snapshotClass := &unstructured.Unstructured{}
+	snapshotClass.SetGroupVersionKind(kube.VolumeSnapshotClassGVK)
+	tests := []struct {
+		name string
+		r    reconcile.Reconciler
+		obj  string
+	}{
+		{"class without its catalog", &serverclass.Reconciler{Client: failingReads(t, &v1alpha1.MinecraftRuntimeCatalog{}, class)}, class.Name},
+		{"class without its location", &serverclass.Reconciler{Client: failingReads(t, &v1alpha1.MinecraftBackupLocation{}, class, catalog)}, class.Name},
+		{"location without its snapshot class", &Reconciler{Client: failingReads(t, snapshotClass, loc)}, loc.Name},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.r.Reconcile(t.Context(), reconcile.Request{Name: tt.obj}); !apierrors.IsServiceUnavailable(err) {
+				t.Errorf("Reconcile = %v, want the read error", err)
+			}
+		})
+	}
+}
+
+func TestBackupWatchKeepsArchivePrefixChanges(t *testing.T) {
+	old, _ := optest.BackupObjects()
+	old.ResourceVersion = "1"
+	old.Status.LocationName = "store"
+	old.Status.Phase = v1alpha1.OperationRunning
+	old.Status.ObjectStore = &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(old)}
+	next := old.DeepCopy()
+	next.ResourceVersion = "2"
+	next.Status.Phase = v1alpha1.OperationCompleted
+	next.Status.ObjectStore.Checksum = "sha256:example"
+	update := event.UpdateEvent{ObjectOld: old, ObjectNew: next}
+	if backupChanged(update) {
+		t.Fatal("a checksum change alone should not recheck the bucket")
+	}
+	next.Status.ObjectStore.Key = "new/" + old.Status.ObjectStore.Key
+	if !backupChanged(update) {
+		t.Fatal("the location would miss a new prefix")
+	}
+	next.Status.ObjectStore.Key = old.Status.ObjectStore.Key
+	next.Status.LocationName = "other"
+	if !backupChanged(update) {
+		t.Fatal("both locations need the membership change")
+	}
+}

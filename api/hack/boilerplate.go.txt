@@ -1,0 +1,3 @@
+/*
+Copyright The QuMine Authors.
+*/

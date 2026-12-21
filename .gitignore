@@ -1,0 +1,11 @@
+/bin/
+/dist/
+/operator
+
+# Local workspaces and development files
+/go.work
+/go.work.sum
+.env
+.env.*
+!.env.example
+.DS_Store

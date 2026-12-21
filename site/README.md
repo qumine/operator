@@ -1,0 +1,27 @@
+# QuMine Operator documentation
+
+The [homepage](https://operator.qumine.io/) and [guides](https://operator.qumine.io/docs/) share an Astro and Starlight build. With Node.js 26, run these commands from the repository root.
+
+```sh
+cd site
+npm ci --ignore-scripts
+npm run build
+npm run preview
+```
+
+Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Register new pages in [guides.mjs](guides.mjs) and the [sidebar](astro.config.mjs). The build copies downloads, renders Markdown, generates the search index and checks local links. The [Pages workflow](../.github/workflows/pages.yml) builds documentation changes on pull requests and deploys from public main only.
+
+## Artwork
+
+The clock tower overlooks two server racks connected by redstone to the Operator console. Use the [daylight scene](src/assets/control-room.webp) for the light theme and the [dusk scene](src/assets/control-room-dusk.webp) for the dark theme. Both are transparent 1800 × 1200 WebP renders with identical framing.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/assets/control-room-dusk.webp">
+  <img src="src/assets/control-room.webp" width="720" alt="A redstone control console connects two server racks beneath a clock tower on a floating island.">
+</picture>
+
+The [README logo](../docs/assets/logo.png) and [wordmark](../docs/assets/wordmark.svg) are separate so the text can follow the reader’s theme. Use the [compact icon](../docs/assets/operator-icon.png) for the site header and favicon. Its flatter camera angle keeps the command prompt visible at small sizes.
+
+## Credits
+
+The scenes were rendered in Blender Cycles with the server racks from [QuMine Server](https://github.com/qumine/server). Block materials use [Vanilla Normals Renewed by Poudingue](https://github.com/Poudingue/Vanilla-Normals-Renewed) and the [CC0 16×16 Block Texture Set by ARoachIFoundOnMyPillow](https://opengameart.org/content/16x16-block-texture-set). The wordmark uses [Outfit](https://github.com/Outfitio/Outfit-Fonts) converted to outlines.

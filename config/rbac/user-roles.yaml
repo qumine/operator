@@ -1,0 +1,76 @@
+# Roles for the people and tools that run servers. They aggregate into the
+# built-in admin, edit and view ClusterRoles, so whoever may edit a
+# namespace may run Minecraft servers in it. Bind them directly to grant
+# less.
+#
+# Creating a backup with a trigger other than Manual is reserved for the
+# operator by the ValidatingAdmissionPolicy in ../policy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: qumine-edit
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+- apiGroups: [qumine.io]
+  resources: [minecraftservers, minecraftbackups, minecraftrestores]
+  verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+- apiGroups: [gateway.qumine.io]
+  resources: [minecraftroutes]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: qumine-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+- apiGroups: [qumine.io]
+  resources: [minecraftservers, minecraftbackups, minecraftrestores]
+  verbs: [get, list, watch]
+# A server's stats through the proxy: its state, players and the
+# container's CPU and memory, no more than kubectl top shows.
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/stats]
+  verbs: [get]
+# GET and HEAD through the proxy to a port the server's software serves
+# HTTP on (appProtocol http, such as a web map): what its players see.
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/http]
+  verbs: [get]
+- apiGroups: [gateway.qumine.io]
+  resources: [minecraftroutes]
+  verbs: [get, list, watch]
+---
+# The operator's proxy API: server console, logs, stats, files and HTTP
+# ports, and backup downloads. Console and file access reach everything a
+# server runs, so they come with edit rights, not view (stats and HTTP
+# ports also come with view, in qumine-view).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: qumine-proxy
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/console]
+  verbs: [create]
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/logs]
+  verbs: [get]
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/stats]
+  verbs: [get]
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/files]
+  verbs: [get, update, delete]
+- apiGroups: [qumine.io]
+  resources: [minecraftservers/http]
+  verbs: [get]
+- apiGroups: [qumine.io]
+  resources: [minecraftbackups/download]
+  verbs: [get]

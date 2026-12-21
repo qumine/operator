@@ -1,0 +1,26 @@
+@import "@fontsource-variable/outfit";
+:root {
+  --sl-color-accent-low: #272355;
+  --sl-color-accent: #8778ff;
+  --sl-color-accent-high: #c5bcff;
+  --sl-color-bg: #101321;
+  --sl-color-bg-nav: #161a2c;
+  --sl-color-bg-sidebar: #131729;
+  --sl-content-width: 49rem;
+  --sl-font: ui-sans-serif, system-ui, sans-serif;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #eceaff;
+  --sl-color-accent: #5441cd;
+  --sl-color-accent-high: #4130ac;
+  --sl-color-bg: #fff;
+  --sl-color-bg-nav: #f8f9ff;
+  --sl-color-bg-sidebar: #fafaff;
+}
+:root[data-has-hero] {
+  --sl-content-width: 70rem;
+  --sl-content-pad-x: clamp(1.25rem, 5vw, 4rem);
+}
+.sl-markdown-content :is(h1,h2,h3) { letter-spacing: -.03em; }
+.sl-markdown-content :is(td,th) { min-width: 8rem; }
+.sl-markdown-content td code { overflow-wrap:anywhere; }

@@ -1,0 +1,125 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: qumine-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: qumine-operator
+  namespace: qumine-system
+# Only the controller Pod opts in to Kubernetes API credentials.
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: qumine-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: qumine-operator
+subjects:
+- kind: ServiceAccount
+  name: qumine-operator
+  namespace: qumine-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: qumine-operator
+  namespace: qumine-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: qumine-operator
+subjects:
+- kind: ServiceAccount
+  name: qumine-operator
+  namespace: qumine-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qumine-operator
+  namespace: qumine-system
+  labels:
+    app.kubernetes.io/name: qumine-operator
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: qumine-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: qumine-operator
+    spec:
+      serviceAccountName: qumine-operator
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: operator
+        image: qumine/operator:dev
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        # The operator reads its own Pod for the image of verification Jobs.
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        ports:
+        - name: metrics
+          containerPort: 8080
+        - name: probes
+          containerPort: 8081
+        - name: proxy
+          containerPort: 8443
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: probes
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: probes
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+---
+# The proxy API (console, logs, files, backup downloads) for UIs, CLIs and
+# other tools, over HTTPS. Requests are authorized with SubjectAccessReviews
+# (see rbac/user-roles.yaml). Clients trust ca.crt from the ConfigMap
+# qumine-operator-proxy-ca and connect to
+# https://qumine-operator-proxy.qumine-system.svc:8443, unless the operator
+# serves a certificate of your own (--proxy-cert-dir, see the README).
+apiVersion: v1
+kind: Service
+metadata:
+  name: qumine-operator-proxy
+  namespace: qumine-system
+spec:
+  selector:
+    app.kubernetes.io/name: qumine-operator
+  ports:
+  - name: proxy
+    port: 8443
+    targetPort: proxy

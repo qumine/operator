@@ -1,0 +1,32 @@
+name: Documentation issue
+description: Report a missing step, unclear explanation or incorrect example.
+labels:
+- documentation
+title: '[Docs] '
+body:
+- type: markdown
+  attributes:
+    value: For sensitive reports, use [the private reporting instructions](https://github.com/qumine/operator/blob/main/SECURITY.md).
+      Keep kubeconfigs, signed URLs, bucket credentials, player data or real worlds out of issues.
+- type: input
+  id: page
+  attributes:
+    label: Page and section
+    description: Link to the page or give the file path and heading.
+    placeholder: README.md, Quickstart
+  validations:
+    required: true
+- type: textarea
+  id: problem
+  attributes:
+    label: Where did you get stuck?
+    description: What were you trying to do and what information was missing?
+  validations:
+    required: true
+- type: textarea
+  id: change
+  attributes:
+    label: Suggested change
+    description: If you found a clearer explanation or a working command, share it here.
+  validations:
+    required: false

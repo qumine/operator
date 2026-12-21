@@ -1,0 +1,2198 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: minecraftservers.qumine.io
+spec:
+  group: qumine.io
+  names:
+    categories:
+    - qumine
+    - minecraft
+    kind: MinecraftServer
+    listKind: MinecraftServerList
+    plural: minecraftservers
+    shortNames:
+    - mcs
+    - mcserver
+    singular: minecraftserver
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.software.type
+      name: Software
+      type: string
+    - jsonPath: .spec.software.version
+      name: Version
+      type: string
+    - jsonPath: .spec.resources.memory
+      name: Memory
+      type: string
+    - jsonPath: .spec.runStrategy
+      name: Run
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.players.online
+      name: Players
+      type: integer
+    - jsonPath: .spec.className
+      name: Class
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MinecraftServer is a single Minecraft: Java Edition server with its own
+          persistent world. Write its spec and read its status; the StatefulSet,
+          volume, ConfigMaps, Services, NetworkPolicies and MinecraftRoute the
+          operator creates for it are implementation details.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              spec is the desired state of the server. runStrategy, idleTimeout,
+              hostnames, access, backups, stoppedMessage and storage growth apply
+              live, and withdrawing eula acceptance stops a running server. Other
+              changes wait for the next start (UpdatePending) or a new
+              restartRequest, so they never interrupt players. What the server's
+              actual state cannot take is held back and listed in
+              status.unappliedFields.
+            properties:
+              access:
+                description: |-
+                  access manages operators and the allowlist, live: listed entries are
+                  always present, entries added in game are kept, and entries removed
+                  here are removed from the server.
+                properties:
+                  allowlist:
+                    description: allowlist restricts who may join.
+                    properties:
+                      enabled:
+                        description: enabled turns the allowlist on.
+                        type: boolean
+                      enforce:
+                        default: true
+                        description: |-
+                          enforce kicks online players who are not on the allowlist when it is
+                          reloaded. Defaults to true.
+                        type: boolean
+                      players:
+                        description: players allowed to join. Operators can always
+                          join.
+                        items:
+                          description: Player identifies a Minecraft account.
+                          properties:
+                            name:
+                              description: |-
+                                name of the player: at most 16 characters, a leading "." (Floodgate)
+                                included. Names are compared case-insensitively.
+                              maxLength: 16
+                              minLength: 1
+                              pattern: ^\.?[A-Za-z0-9_]+$
+                              type: string
+                            uuid:
+                              description: |-
+                                uuid of the account in canonical lowercase form. Recommended, because
+                                names can change and UUIDs cannot; required for operators. When empty,
+                                the agent resolves the name with Mojang once and keeps the result, so a
+                                later owner of the same name does not inherit the entry.
+                              maxLength: 36
+                              pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        maxItems: 256
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                        x-kubernetes-validations:
+                        - message: allowlist names must be unique (case-insensitive)
+                          rule: self.all(p, self.exists_one(q, q.name.lowerAscii()
+                            == p.name.lowerAscii()))
+                        - message: allowlist uuids must be unique
+                          rule: self.all(p, !has(p.uuid) || self.exists_one(q, has(q.uuid)
+                            && q.uuid == p.uuid))
+                    required:
+                    - enabled
+                    type: object
+                  operators:
+                    description: operators of the server, keyed by uuid.
+                    items:
+                      description: |-
+                        ServerOperator is a player with operator permissions, keyed by UUID
+                        because a name can pass to someone else after its owner renames.
+                      properties:
+                        bypassesPlayerLimit:
+                          description: bypassesPlayerLimit lets the operator join
+                            a full server.
+                          type: boolean
+                        level:
+                          default: 4
+                          description: level is the operator permission level, from
+                            1 to 4. Defaults to 4.
+                          format: int32
+                          maximum: 4
+                          minimum: 1
+                          type: integer
+                        name:
+                          description: |-
+                            name of the player, for display and for the server's ops list: at
+                            most 16 characters, a leading "." (Floodgate) included. Names are
+                            compared case-insensitively.
+                          maxLength: 16
+                          minLength: 1
+                          pattern: ^\.?[A-Za-z0-9_]+$
+                          type: string
+                        uuid:
+                          description: uuid of the account in canonical lowercase
+                            form.
+                          maxLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                      required:
+                      - name
+                      - uuid
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - uuid
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: operator names must be unique (case-insensitive)
+                      rule: self.all(p, self.exists_one(q, q.name.lowerAscii() ==
+                        p.name.lowerAscii()))
+                type: object
+              addons:
+                description: |-
+                  addons are plugins, mods and datapacks downloaded and verified by
+                  checksum at start; removing one uninstalls it, while files uploaded
+                  through the file manager are kept. Plugins require Paper, Purpur, Leaf or
+                  Folia, mods require Fabric, Quilt, Forge or NeoForge, and datapacks work on
+                  Java runtimes. Names are unique per kind, case-insensitively (they become
+                  file names), and mod names are lower case. Install a Modrinth modpack
+                  through modpack instead.
+                items:
+                  description: Addon is a plugin, mod or datapack.
+                  properties:
+                    checksum:
+                      description: checksum of the file. The server refuses to start
+                        on mismatch.
+                      maxLength: 135
+                      pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
+                      type: string
+                    kind:
+                      description: kind of the addon.
+                      enum:
+                      - Plugin
+                      - Datapack
+                      - Mod
+                      type: string
+                    name:
+                      description: name identifies the addon and is used as its file
+                        name stem.
+                      maxLength: 64
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                      type: string
+                    url:
+                      description: |-
+                        url the addon is downloaded from, for example a Modrinth or Hangar
+                        download URL, of at most 768 characters.
+                      maxLength: 768
+                      minLength: 9
+                      pattern: ^https://[A-Za-z0-9._~!$&'()*+,;=%:\[\]-]+([/?#][A-Za-z0-9._~!$&'()*+,;=%:@/?#\[\]-]*)?$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be an absolute https:// URL with a host and
+                          without credentials
+                        rule: isURL(self) && size(url(self).getHostname()) > 0
+                  required:
+                  - checksum
+                  - kind
+                  - name
+                  - url
+                  type: object
+                  x-kubernetes-validations:
+                  - message: mod names must be lower case
+                    rule: self.kind != 'Mod' || self.name == self.name.lowerAscii()
+                maxItems: 128
+                type: array
+                x-kubernetes-list-map-keys:
+                - kind
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: addon names must be unique per kind (case-insensitive)
+                  rule: self.all(a, self.exists_one(b, b.kind == a.kind && b.name.lowerAscii()
+                    == a.name.lowerAscii()))
+              backups:
+                default: {}
+                description: |-
+                  backups configures scheduled and automatic backups, which are only
+                  taken when the server's class names a backup location.
+                properties:
+                  beforeUpdate:
+                    default: true
+                    description: |-
+                      beforeUpdate takes a backup before changes to software, game version,
+                      loader, addons, modpack or Bedrock packs, provided the class supports backups.
+                      Rebuilding an image with the same selection does not trigger a backup.
+                      Defaults to true.
+                    type: boolean
+                  finalBackup:
+                    default: true
+                    description: |-
+                      finalBackup takes a backup when the server is deleted. It is kept for
+                      the class's backups.finalBackupRetention. Defaults to true.
+                    type: boolean
+                  keep:
+                    default: 7
+                    description: |-
+                      keep is the number of scheduled backups to keep; older scheduled
+                      backups of this server (matched by UID) are deleted. Manual and
+                      automatic backups are not counted. Defaults to 7.
+                    format: int32
+                    maximum: 365
+                    minimum: 1
+                    type: integer
+                  requireBeforeUpdate:
+                    description: |-
+                      requireBeforeUpdate holds an upgrade of an initialized world when
+                      the class cannot take its backup. It takes precedence over beforeUpdate.
+                      Independent installations without a backup store can leave this unset.
+                    type: boolean
+                  schedule:
+                    description: |-
+                      schedule is a cron expression (five fields, evaluated in UTC) or a
+                      predefined schedule such as "@daily"; empty disables scheduled
+                      backups. A schedule the operator cannot parse is held back
+                      (InvalidSchedule). A backup still running at the next slot skips it.
+                    maxLength: 128
+                    pattern: ^$|^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*/,?-]+(
+                      +[0-9A-Za-z*/,?-]+){4})$
+                    type: string
+                type: object
+              bedrock:
+                description: |-
+                  bedrock starts a Geyser Standalone sidecar on a Java server.
+                  The operator publishes TCP and UDP 19132 through the class's
+                  Bedrock listener or LoadBalancer. Native Bedrock omits this field.
+                properties:
+                  geyserChecksum:
+                    description: geyserChecksum is the SHA-256 of the standalone JAR.
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                  geyserURL:
+                    description: geyserURL names a specific standalone build from
+                      GeyserMC.
+                    pattern: ^https://download[.]geysermc[.]org/v2/projects/geyser/versions/[0-9][0-9A-Za-z._+-]{0,63}/builds/[1-9][0-9]{0,9}/downloads/standalone$
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: set geyserURL and geyserChecksum together
+                  rule: has(self.geyserURL) == has(self.geyserChecksum)
+              bedrockPacks:
+                description: |-
+                  bedrockPacks installs and activates resource and behavior packs in
+                  the Bedrock world. Archive order is significant.
+                items:
+                  description: BedrockPack is a checksum-pinned .mcpack, .mcaddon
+                    or ZIP archive.
+                  properties:
+                    checksum:
+                      description: checksum identifies the exact archive bytes.
+                      maxLength: 135
+                      pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
+                      type: string
+                    url:
+                      description: url points at the archive. It must not contain
+                        credentials.
+                      maxLength: 768
+                      minLength: 9
+                      pattern: ^https://[A-Za-z0-9._~!$&'()*+,;=%:\[\]-]+([/?#][A-Za-z0-9._~!$&'()*+,;=%:@/?#\[\]-]*)?$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be an absolute https:// URL with a host and
+                          without credentials
+                        rule: isURL(self) && size(url(self).getHostname()) > 0
+                  required:
+                  - checksum
+                  - url
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: atomic
+              bootstrap:
+                description: |-
+                  bootstrap is where the data directory comes from when the server is
+                  created; defaults to a new world with a random seed. It can only be set
+                  at creation, corrected (for example an expired archive URL) until
+                  status.dataInitializedTime is set, and removed once the data was
+                  initialized or bootstrapping failed (DataInitialized=False, reason
+                  BootstrapFailed).
+                properties:
+                  archive:
+                    description: |-
+                      archive downloads and extracts an archive (.zip, .tar.gz or .tar.zst)
+                      with the server's data directory at its root, the layout of a backup
+                      download. A zstd window over 32 MiB ("zstd --long", "--ultra -21" or
+                      "-22") is refused. The download runs in the server's own Pod, under
+                      its network policy.
+                    properties:
+                      checksum:
+                        description: checksum of the archive. Extraction is refused
+                          on mismatch.
+                        maxLength: 135
+                        pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
+                        type: string
+                      url:
+                        description: url of the archive, typically a pre-signed URL.
+                        maxLength: 4096
+                        minLength: 9
+                        pattern: ^https://[A-Za-z0-9._~!$&'()*+,;=%:\[\]-]+([/?#][A-Za-z0-9._~!$&'()*+,;=%:@/?#\[\]-]*)?$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must be an absolute https:// URL with a host and
+                            without credentials
+                          rule: isURL(self) && size(url(self).getHostname()) > 0
+                    required:
+                    - checksum
+                    - url
+                    type: object
+                  backup:
+                    description: |-
+                      backup restores a completed MinecraftBackup from the same namespace.
+                      Its world must be compatible with the server's spec.software (see
+                      MinecraftRestore).
+                    properties:
+                      name:
+                        description: name of the MinecraftBackup.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      uid:
+                        description: |-
+                          uid of the MinecraftBackup. The operator refuses a backup with the
+                          same name but a different UID, for example one that was deleted and
+                          recreated after this reference was written.
+                        maxLength: 36
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    - uid
+                    type: object
+                  newWorld:
+                    description: |-
+                      newWorld starts from an empty data directory and lets the server
+                      generate a new world with the given settings.
+                    properties:
+                      generateStructures:
+                        description: |-
+                          generateStructures controls whether structures such as villages are
+                          generated. When omitted, the game's default (true) applies.
+                        type: boolean
+                      generatorSettings:
+                        description: |-
+                          generatorSettings is the JSON generator configuration used by flat and
+                          custom level types, on a single line.
+                        maxLength: 8192
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not contain control characters
+                          rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                      levelType:
+                        description: |-
+                          levelType is the namespaced world preset id, for example
+                          "minecraft:normal", "minecraft:flat", "minecraft:large_biomes" or
+                          "minecraft:amplified". When omitted, the game's default
+                          (minecraft:normal) applies.
+                        maxLength: 128
+                        pattern: ^[a-z0-9_.-]+:[a-z0-9_./-]+$
+                        type: string
+                      seed:
+                        description: |-
+                          seed for world generation. When omitted, the server picks a random
+                          seed. Numeric seeds are used as is; any other string is hashed by the
+                          server, as in vanilla.
+                        maxLength: 64
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not contain control characters
+                          rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: exactly one of newWorld, backup or archive must be set
+                  rule: '[has(self.newWorld), has(self.backup), has(self.archive)].filter(x,
+                    x).size() == 1'
+              className:
+                description: |-
+                  className is the MinecraftServerClass (infrastructure profile) the
+                  server runs on. When omitted, the class annotated
+                  qumine.io/is-default-class: "true" is used, so moving that annotation
+                  moves such servers like a class edit. status.appliedClass shows the
+                  class in effect.
+                maxLength: 253
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+              configs:
+                description: |-
+                  configs set keys in plugin and mod configuration files at every start,
+                  after addons are installed and before the server runs: a missing file
+                  is created, other keys, their order and comments are kept. Paths are
+                  relative to the data directory, under plugins/ or config/, with the
+                  extension of their format, and never a file the runtime manages
+                  (config/paper-global.yml). At most 8 files, 16 keys and 1024
+                  characters of values in all (the object size budget). A file
+                  the runtime cannot edit fails the start (Ready=False, reason
+                  ConfigFailed). Applies at the next start.
+                items:
+                  description: ConfigFile sets keys in one configuration file.
+                  properties:
+                    format:
+                      description: format of the file.
+                      enum:
+                      - Properties
+                      - YAML
+                      - HOCON
+                      type: string
+                    path:
+                      description: |-
+                        path of the file relative to the data directory, under plugins/ or
+                        config/, for example "plugins/voicechat/voicechat-server.properties".
+                        Path segments start with a letter, digit, "_" or "-".
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^(plugins|config)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: config/paper-global.yml is managed by the runtime
+                        rule: self != 'config/paper-global.yml'
+                    set:
+                      description: set are the keys to set, at least one.
+                      items:
+                        description: ConfigKey is one key and its value.
+                        properties:
+                          key:
+                            description: |-
+                              key to set: the property name (Properties), a dotted path such as
+                              "bedrock.port" (YAML) or a top-level key (HOCON).
+                            maxLength: 128
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                          value:
+                            description: |-
+                              value as a literal: 24454, true or text. YAML and HOCON files get a
+                              number only for a plain integer or decimal, a boolean only for true
+                              or false, and a string otherwise; Properties files get it as written.
+                              Control characters are rejected.
+                            maxLength: 512
+                            type: string
+                            x-kubernetes-validations:
+                            - message: must not contain control characters
+                              rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                        required:
+                        - key
+                        - value
+                        type: object
+                      maxItems: 16
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - key
+                      x-kubernetes-list-type: map
+                  required:
+                  - format
+                  - path
+                  - set
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a Properties file must end in .properties
+                    rule: self.format != 'Properties' || self.path.endsWith('.properties')
+                  - message: a YAML file must end in .yml or .yaml
+                    rule: self.format != 'YAML' || self.path.endsWith('.yml') || self.path.endsWith('.yaml')
+                  - message: a HOCON file must end in .conf
+                    rule: self.format != 'HOCON' || self.path.endsWith('.conf')
+                  - message: HOCON keys must be top-level keys, without dots
+                    rule: self.format != 'HOCON' || self.set.all(k, !k.key.contains('.'))
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - path
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: configs may set at most 16 keys in all
+                  rule: self.map(f, f.set.size()).sum() <= 16
+                - message: config values may have at most 1024 characters in all
+                  rule: self.map(f, f.set.map(k, k.value.size()).sum()).sum() <= 1024
+              eula:
+                description: |-
+                  eula records that whoever runs this server accepted the Minecraft End
+                  User License Agreement (https://aka.ms/MinecraftEULA). The server does
+                  not start until it is accepted (Accepted=False, reason
+                  EULANotAccepted), and withdrawing acceptance stops a running server.
+                properties:
+                  accepted:
+                    description: accepted must be true for the server to start.
+                    type: boolean
+                required:
+                - accepted
+                type: object
+              game:
+                description: |-
+                  game holds the commonly used game settings; set other
+                  server.properties keys through properties.
+                properties:
+                  difficulty:
+                    description: difficulty of the game.
+                    enum:
+                    - Peaceful
+                    - Easy
+                    - Normal
+                    - Hard
+                    type: string
+                  gameMode:
+                    description: gameMode is the default game mode for new players.
+                    enum:
+                    - Survival
+                    - Creative
+                    - Adventure
+                    - Spectator
+                    type: string
+                  hardcore:
+                    description: hardcore enables hardcore mode.
+                    type: boolean
+                  maxPlayers:
+                    description: |-
+                      maxPlayers is the player limit. When omitted, the game's default of 20
+                      applies.
+                    format: int32
+                    maximum: 10000
+                    minimum: 1
+                    type: integer
+                  motd:
+                    description: motd is the message shown in the multiplayer server
+                      list.
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at most two lines and must not contain other
+                        control characters
+                      rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'') && self.indexOf(''\n'')
+                        == self.lastIndexOf(''\n'')'
+                type: object
+              hostnames:
+                description: |-
+                  hostnames players connect with through the class's gateway, for
+                  example "survival.example.com": fully qualified DNS names, not IP
+                  addresses, with labels of at most 63 characters. Unused with Service
+                  exposure. When two routes claim a hostname, the gateway keeps it for
+                  the oldest (see status.addresses and the Routable condition). An
+                  OnDemand server without hostnames cannot be woken, so it does not sleep
+                  (Routable=False, reason NoHostnames).
+                items:
+                  description: |-
+                    PreciseHostname is the fully qualified domain name of a network host. This
+                    matches the RFC 1123 definition of a hostname with 1 notable exception that
+                    numeric IP addresses are not allowed.
+
+                    Note that as per RFC1035 and RFC1123, a *label* must consist of lower case
+                    alphanumeric characters or '-', and must start and end with an alphanumeric
+                    character. No other punctuation is allowed.
+                  maxLength: 253
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                  type: string
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: set
+                x-kubernetes-validations:
+                - message: hostnames must be fully qualified DNS names, not IP addresses,
+                    with labels of at most 63 characters
+                  rule: self.all(h, h.contains('.') && !h.matches('^[0-9.]+$') &&
+                    h.split('.').all(l, l.size() <= 63))
+              idleTimeout:
+                default: 15m0s
+                description: |-
+                  idleTimeout is how long an OnDemand server may run without player
+                  connections before it is put to sleep. Ignored for other run
+                  strategies. Defaults to 15m.
+                maxLength: 32
+                type: string
+                x-kubernetes-validations:
+                - message: idleTimeout must be between 5m and 168h
+                  rule: duration(self) >= duration('5m') && duration(self) <= duration('168h')
+              jvm:
+                default: {}
+                description: jvm customizes the Java virtual machine. Native runtimes
+                  ignore defaults.
+                properties:
+                  garbageCollector:
+                    default: G1
+                    description: garbageCollector selects the garbage collector. Defaults
+                      to G1.
+                    enum:
+                    - G1
+                    - ZGC
+                    type: string
+                  heapPercentage:
+                    default: 75
+                    description: |-
+                      heapPercentage is the share of resources.memory given to the Java heap
+                      (-XX:MaxRAMPercentage). The rest covers metaspace, thread stacks,
+                      direct buffers and the agent. Defaults to 75.
+                    format: int32
+                    maximum: 90
+                    minimum: 25
+                    type: integer
+                  systemProperties:
+                    description: |-
+                      systemProperties are passed as -Dname=value, for example flags some
+                      plugins read.
+                    items:
+                      description: |-
+                        SystemProperty is a JVM system property (-Dname=value). Names that start
+                        with minecraft.api., java., javax., jdk., sun., com.sun., user., http.,
+                        https., ftp., socksproxy, proxyhost, proxyport, proxyset, log4j,
+                        org.apache.logging., bundler, paperclip. or terminal., or contain
+                        worlddataversion, are rejected (compared case-insensitively): they would
+                        bypass online mode, the downgrade protection or the runtime's own
+                        settings. The list is best effort; isolation does not depend on it.
+                      properties:
+                        name:
+                          description: name of the property.
+                          maxLength: 128
+                          minLength: 1
+                          pattern: ^[A-Za-z][A-Za-z0-9_.-]*$
+                          type: string
+                        value:
+                          description: value of the property. Control characters are
+                            rejected.
+                          maxLength: 256
+                          type: string
+                          x-kubernetes-validations:
+                          - message: must not contain control characters
+                            rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                      required:
+                      - name
+                      - value
+                      type: object
+                      x-kubernetes-validations:
+                      - messageExpression: '''system property "'' + self.name + ''"
+                          is managed by the runtime'''
+                        rule: '![''minecraft.api.'', ''java.'', ''javax.'', ''jdk.'',
+                          ''sun.'', ''com.sun.'', ''user.'', ''http.'', ''https.'',
+                          ''ftp.'', ''socksproxy'', ''proxyhost'', ''proxyport'',
+                          ''proxyset'', ''log4j'', ''org.apache.logging.'', ''bundler'',
+                          ''paperclip.'', ''terminal.''].exists(p, self.name.lowerAscii().startsWith(p))
+                          && !self.name.lowerAscii().contains(''worlddataversion'')'
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
+              modpack:
+                description: |-
+                  modpack installs verified files on Fabric, Quilt, Forge or NeoForge.
+                  Modrinth packs declare their loader. A self-contained ServerZip needs
+                  an explicit loaderVersion. The agent preserves edited configuration.
+                  Updates follow the software and BeforeUpdate backup policy.
+                properties:
+                  checksum:
+                    description: checksum pins the entire archive.
+                    maxLength: 135
+                    pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
+                    type: string
+                  exclude:
+                    description: |-
+                      exclude are path patterns (Go path.Match syntax, matched against the
+                      path relative to the data directory, such as "mods/journeymap-*.jar"
+                      or "config/xaero/*") of pack files and overrides not to install.
+                      Matching files the pack installed before are uninstalled.
+                    items:
+                      description: |-
+                        ModpackPattern is a Go path.Match pattern of a path relative to the data
+                        directory.
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9._*?\[\]^!+-][A-Za-z0-9._*?\[\]^!+/-]*$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  file:
+                    description: file names a ZIP at the root of the class's read-only
+                      import claim.
+                    maxLength: 255
+                    minLength: 1
+                    pattern: ^[^/\\:[:cntrl:]]+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: file must be a single filename
+                      rule: self != '.' && self != '..'
+                  format:
+                    description: format defaults to Modrinth for existing .mrpack
+                      configurations.
+                    enum:
+                    - Modrinth
+                    - ServerZip
+                    type: string
+                  url:
+                    description: url is a direct HTTPS download of the archive.
+                    maxLength: 768
+                    minLength: 9
+                    pattern: ^https://[A-Za-z0-9._~!$&'()*+,;=%:\[\]-]+([/?#][A-Za-z0-9._~!$&'()*+,;=%:@/?#\[\]-]*)?$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be an absolute https:// URL with a host and without
+                        credentials
+                      rule: isURL(self) && size(url(self).getHostname()) > 0
+                required:
+                - checksum
+                type: object
+                x-kubernetes-validations:
+                - message: choose exactly one modpack url or file
+                  rule: has(self.url) != has(self.file)
+                - message: modpack.file requires format ServerZip
+                  rule: '!has(self.file) || (has(self.format) && self.format == ''ServerZip'')'
+              ports:
+                description: |-
+                  ports are extra ports the server's software listens on beside the
+                  game port, at most 8: voice chat (UDP), a Bedrock bridge, a web map
+                  (TCP with appProtocol http, reachable through the operator's proxy).
+                  The class's exposure.ports publishes them on the gateway's address,
+                  exposure.service adds them to the server's own Service, and without
+                  exposure they are reachable from the server's namespace only
+                  (status.ports, PortsExposed). The container ports apply at the next
+                  start, like addons; the Service follows at once, and a removed port
+                  is closed at once. UDP and TCP traffic on them does not wake a
+                  sleeping server. Names and (protocol, port) pairs are unique; 25565
+                  and 8080 (the game and agent ports) are refused, and 19132 while
+                  bedrock is set.
+                items:
+                  description: ServerPort is an extra port the server's software listens
+                    on.
+                  properties:
+                    appProtocol:
+                      description: |-
+                        appProtocol http lets the operator's proxy forward HTTP GET and HEAD
+                        requests to this port while the server runs. Only with protocol TCP.
+                      enum:
+                      - http
+                      type: string
+                    name:
+                      description: |-
+                        name of the port, a lower-case DNS label of at most 15 characters
+                        without "--" (it names the container and Service ports).
+                      maxLength: 15
+                      minLength: 1
+                      pattern: ^[a-z](-?[a-z0-9])*$
+                      type: string
+                    port:
+                      description: |-
+                        port the software listens on, from 1024 to 65535. It is also the
+                        public port wherever the exposure can keep the number (status.ports
+                        has the actual one), so software can advertise its own port.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1024
+                      type: integer
+                    protocol:
+                      description: protocol of the port.
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                  required:
+                  - name
+                  - port
+                  - protocol
+                  type: object
+                  x-kubernetes-validations:
+                  - message: port names minecraft, agent, bedrock and bedrock-rtc
+                      are the operator's
+                    rule: '!(self.name in [''minecraft'', ''agent'', ''bedrock'',
+                      ''bedrock-rtc''])'
+                  - message: ports 25565 and 8080 are the game and agent ports
+                    rule: '!(self.port in [25565, 8080])'
+                  - message: appProtocol requires protocol TCP
+                    rule: '!has(self.appProtocol) || self.protocol == ''TCP'''
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: ports must be unique per protocol
+                  rule: self.all(p, self.exists_one(q, q.protocol == p.protocol &&
+                    q.port == p.port))
+              properties:
+                description: |-
+                  properties are additional server.properties entries, at most 64. Keys
+                  covered by a typed field, or managed by the operator (ports, RCON,
+                  query, the management server, transfers and world location), are
+                  rejected.
+                items:
+                  description: |-
+                    ServerProperty is a single server.properties entry. Reserved keys are
+                    rejected: those covered by a typed field, the network and management
+                    listeners (server-ip, server-port, rcon.*, query.*, management-server-*,
+                    enable-rcon, enable-query, enable-jmx-monitoring), the world location,
+                    online-mode (always true, so player names and operator rights cannot be
+                    spoofed), prevent-proxy-connections (always false, so logins through the
+                    gateway and from players on both IPv4 and IPv6 work) and accepts-transfers
+                    (set for the gateway's hold).
+                  properties:
+                    name:
+                      description: name of the property, for example "spawn-protection".
+                      maxLength: 64
+                      minLength: 1
+                      pattern: ^[a-z0-9][a-z0-9.-]*$
+                      type: string
+                    value:
+                      description: |-
+                        value of the property. Backslashes and non-ASCII characters are kept
+                        as typed; control characters are rejected, so a value cannot span
+                        lines.
+                      maxLength: 512
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must not contain control characters
+                        rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                  required:
+                  - name
+                  - value
+                  type: object
+                  x-kubernetes-validations:
+                  - messageExpression: '''server property "'' + self.name + ''" is
+                      managed by the operator or by a typed field'''
+                    rule: '!(self.name in [''server-ip'', ''server-port'', ''enable-rcon'',
+                      ''enable-query'', ''enable-jmx-monitoring'', ''online-mode'',
+                      ''prevent-proxy-connections'', ''accepts-transfers'', ''level-name'',
+                      ''level-seed'', ''level-type'', ''generator-settings'', ''generate-structures'',
+                      ''motd'', ''max-players'', ''difficulty'', ''gamemode'', ''hardcore'',
+                      ''white-list'', ''enforce-whitelist'']) && !self.name.startsWith(''rcon.'')
+                      && !self.name.startsWith(''query.'') && !self.name.startsWith(''management-server-'')'
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              recovery:
+                description: |-
+                  recovery stages the matching software and content with a saved world.
+                  A new name requests one safety-backed restore. Keep the request and
+                  target unchanged until status.recovery reports a terminal result.
+                properties:
+                  backup:
+                    description: backup must match both the server UID and the proposed
+                      content.
+                    properties:
+                      name:
+                        description: name of the MinecraftBackup.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      uid:
+                        description: |-
+                          uid of the MinecraftBackup. The operator refuses a backup with the
+                          same name but a different UID, for example one that was deleted and
+                          recreated after this reference was written.
+                        maxLength: 36
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    - uid
+                    type: object
+                  name:
+                    description: name uniquely identifies this attempt and its MinecraftRestore.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  newWorld:
+                    description: newWorld checks the proposed content before replacing
+                      the world.
+                    type: boolean
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: choose a backup or a new world
+                  rule: has(self.backup) != (has(self.newWorld) && self.newWorld)
+              resources:
+                default:
+                  cpu: "1"
+                  ephemeralStorage: 2Gi
+                  memory: 2Gi
+                description: |-
+                  resources of the server container. Defaults to 2Gi of memory, one CPU
+                  and 2Gi of ephemeral storage.
+                properties:
+                  cpu:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: "1"
+                    description: cpu is the CPU request of the server container. Defaults
+                      to 1.
+                    maxLength: 32
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  cpuLimit:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      cpuLimit is the CPU limit of the server container. Unset means no limit,
+                      which avoids throttling during tick spikes.
+                    maxLength: 32
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  ephemeralStorage:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 2Gi
+                    description: |-
+                      ephemeralStorage is both the ephemeral-storage request and limit of the
+                      server container. The root filesystem is read-only; this bounds /tmp
+                      and logs so a server cannot fill a node's disk. Defaults to 2Gi.
+                    maxLength: 32
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 2Gi
+                    description: |-
+                      memory is both the memory request and limit of the server container,
+                      so servers never compete for memory. The Java heap is
+                      jvm.heapPercentage of it. Defaults to 2Gi.
+                    maxLength: 32
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+                x-kubernetes-validations:
+                - message: memory must be at least 512Mi
+                  rule: quantity(string(self.memory)).compareTo(quantity('512Mi'))
+                    >= 0
+                - message: cpu must be positive
+                  rule: quantity(string(self.cpu)).isGreaterThan(quantity('0'))
+                - message: cpuLimit must be at least cpu
+                  rule: '!has(self.cpuLimit) || quantity(string(self.cpuLimit)).compareTo(quantity(string(self.cpu)))
+                    >= 0'
+                - message: ephemeralStorage must be at least 256Mi
+                  rule: quantity(string(self.ephemeralStorage)).compareTo(quantity('256Mi'))
+                    >= 0
+              restartRequest:
+                description: |-
+                  restartRequest restarts a starting or running server, applying
+                  pending changes: set it to a fresh token in the format of startRequest
+                  that differs from status.observedRestartRequest. On a Failed server it
+                  retries at once with the crash-loop backoff reset; on a stopped or
+                  sleeping server it is recorded without effect. Clearing it never
+                  restarts anything.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              runStrategy:
+                default: Always
+                description: |-
+                  runStrategy decides when the server runs. Defaults to Always.
+                  Automation should always set it: a server-side apply that stops
+                  carrying it resets it to Always.
+                enum:
+                - Always
+                - OnDemand
+                - Stopped
+                type: string
+              sleepRequest:
+                description: |-
+                  sleepRequest puts an awake OnDemand server to sleep now instead of
+                  after idleTimeout: set it to a fresh token in the format of
+                  startRequest that differs from status.observedSleepRequest. The server
+                  drains like an idle sleep (new joins are refused, then the process
+                  saves and stops, which disconnects the players still online) and a
+                  player joining afterwards wakes it. It waits for a backup the server's
+                  agent is capturing. In any other state (another runStrategy, already
+                  asleep or going to sleep, no hostnames) the token is recorded without
+                  effect, so it is never replayed later. Clearing it never sleeps
+                  anything.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              software:
+                description: |-
+                  software selects the game and version in the class's runtime
+                  catalog. Several games can share an image digest. An older world
+                  data version is held back (DowngradeRejected). Vanilla may move to
+                  another Java runtime. Paper, Purpur, Leaf and Folia share a world format.
+                  Modded worlds keep their loader family. The selected loader
+                  appears in status.runtime.loaderVersion. Bedrock and Pumpkin each
+                  need their own volume format. A reset to a new world permits any
+                  software. Native Bedrock can use a Bedrock Gateway listener,
+                  a LoadBalancer or a private Service.
+                properties:
+                  build:
+                    description: build selects a specific upstream Paper-family build.
+                    maxLength: 16
+                    pattern: ^[1-9][0-9]*$
+                    type: string
+                  buildSHA256:
+                    description: buildSHA256 authenticates a Purpur build outside
+                      the bundled defaults.
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  loaderVersion:
+                    description: |-
+                      loaderVersion selects an exact build. By default a modpack's
+                      requirement takes precedence over the catalog default.
+                    maxLength: 64
+                    pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                    type: string
+                  type:
+                    description: type of the server software.
+                    enum:
+                    - Vanilla
+                    - Paper
+                    - Purpur
+                    - Leaf
+                    - Folia
+                    - Fabric
+                    - Quilt
+                    - Forge
+                    - NeoForge
+                    - Bedrock
+                    - Pumpkin
+                    type: string
+                  version:
+                    description: |-
+                      version is an exact Minecraft version. Flexible catalogs can
+                      resolve additional versions within supported Java families.
+                    maxLength: 64
+                    minLength: 1
+                    pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                    type: string
+                required:
+                - type
+                - version
+                type: object
+                x-kubernetes-validations:
+                - message: buildSHA256 requires a Purpur build
+                  rule: '!has(self.buildSHA256) || (self.type == ''Purpur'' && has(self.build))'
+                - message: loaderVersion requires a mod loader
+                  rule: '!has(self.loaderVersion) || self.type in [''Fabric'',''Quilt'',''Forge'',''NeoForge'']'
+                - message: build requires a Paper-family distribution
+                  rule: '!has(self.build) || self.type in [''Paper'',''Purpur'',''Leaf'',''Folia'']'
+              startRequest:
+                description: |-
+                  startRequest wakes a sleeping OnDemand server without a player
+                  joining: set it to a fresh opaque token (letters, digits and
+                  . _ : + -, such as a UUID or an RFC 3339 timestamp) that differs from
+                  status.observedStartRequest. In other states the token is recorded
+                  without effect, so it is never replayed later; start a Stopped server
+                  by changing runStrategy.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              stoppedMessage:
+                description: |-
+                  stoppedMessage replaces the class's messages.stopped while
+                  runStrategy is Stopped, for example to tell players about maintenance.
+                properties:
+                  disconnectMessage:
+                    description: disconnectMessage is shown to a player who tries
+                      to join.
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must not contain control characters other than newlines
+                      rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'')'
+                  motd:
+                    description: motd is shown in the multiplayer server list.
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at most two lines and must not contain other
+                        control characters
+                      rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'') && self.indexOf(''\n'')
+                        == self.lastIndexOf(''\n'')'
+                type: object
+              storage:
+                default: {}
+                description: storage customizes the data volume.
+                properties:
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 10Gi
+                    description: |-
+                      size of the data volume. Defaults to 10Gi. Volumes only grow (the
+                      StorageClass must allow expansion): a size below the volume's current
+                      size is held back (StorageShrinkRejected), so a size that was never
+                      applied can still be corrected. Backups of the server are capped at
+                      this size.
+                    maxLength: 32
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                    x-kubernetes-validations:
+                    - message: size must be at least 1Gi
+                      rule: quantity(string(self)).compareTo(quantity('1Gi')) >= 0
+                type: object
+              timeZone:
+                description: |-
+                  timeZone is the IANA time zone of the server process, for example
+                  "Europe/Berlin", for log timestamps and plugins that schedule by local
+                  time. Defaults to UTC. Backup schedules are always in UTC. An unknown
+                  zone is held back (InvalidTimeZone) and UTC applies.
+                maxLength: 64
+                pattern: ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$
+                type: string
+              voiceChat:
+                description: |-
+                  voiceChat enables the internal Simple Voice Chat relay. Requires
+                  gateway exposure, a voice listener and a compatible runtime.
+                type: boolean
+            required:
+            - software
+            type: object
+            x-kubernetes-validations:
+            - message: plugins require Paper, Purpur, Leaf or Folia
+              rule: '!has(self.addons) || self.addons.all(a, a.kind != ''Plugin''
+                || self.software.type in [''Paper'', ''Purpur'', ''Leaf'', ''Folia''])'
+            - message: mods require Fabric, Quilt, Forge or NeoForge
+              rule: '!has(self.addons) || self.addons.all(a, a.kind != ''Mod'' ||
+                self.software.type in [''Fabric'', ''Quilt'', ''Forge'', ''NeoForge''])'
+            - message: bedrockPacks requires the Bedrock Dedicated Server
+              rule: '!has(self.bedrockPacks) || size(self.bedrockPacks)==0 || self.software.type==''Bedrock'''
+            - message: modpacks require Fabric, Quilt, Forge or NeoForge
+              rule: '!has(self.modpack) || self.software.type in [''Fabric'', ''Quilt'',
+                ''Forge'', ''NeoForge'']'
+            - message: ServerZip requires an exact software.loaderVersion
+              rule: '!has(self.modpack) || !has(self.modpack.format) || self.modpack.format
+                != ''ServerZip'' || (has(self.software.loaderVersion) && !(self.software.loaderVersion
+                in [''latest'', ''recommended'']))'
+            - message: bootstrap can only be set when the server is created. Use a
+                MinecraftRestore to replace the data of an existing server
+              rule: '!has(self.bootstrap) || has(oldSelf.bootstrap)'
+            - message: port 19132 is reserved when Bedrock is enabled
+              rule: (!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports)
+                || self.ports.all(p, p.port != 19132)
+            - message: native servers manage their own access and cannot use Geyser
+                or Java addons and configs
+              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || (!has(self.bedrock)
+                && !has(self.access) && (!has(self.addons) || size(self.addons)==0)
+                && (!has(self.configs) || size(self.configs)==0))'
+            - message: Bedrock and Pumpkin have no JVM settings to override
+              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || !has(self.jvm)
+                || (self.jvm.heapPercentage == 75 && self.jvm.garbageCollector ==
+                ''G1'' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties)
+                == 0))'
+            - message: Bedrock supports Survival, Creative and Adventure as default
+                modes and cannot create hardcore worlds
+              rule: self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore)
+                || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode
+                != 'Spectator'))
+            - message: Pumpkin uses pumpkin.toml instead of server.properties
+              rule: self.software.type != 'Pumpkin' || !has(self.properties) || size(self.properties)==0
+            - message: shared voice requires plugin or mod software and reserves ports
+                24454 and 24455
+              rule: '!has(self.voiceChat) || !self.voiceChat || (!(self.software.type
+                in [''Bedrock'',''Pumpkin'',''Vanilla'']) && (!has(self.ports) ||
+                self.ports.all(p, p.port != 24454 && p.port != 24455 && p.name !=
+                ''voice-reg'' && p.name != ''voice-udp'')))'
+          status:
+            description: status is the observed state of the server.
+            properties:
+              access:
+                description: |-
+                  access lists the in-game changes to the operators and the allowlist
+                  since spec.access last changed, as the server's agent reported them.
+                  For display only. Empty lists mean the server matches spec.access.
+                properties:
+                  allowlistEnabled:
+                    description: |-
+                      allowlistEnabled is whether the server's allowlist is on, set only
+                      when it differs from spec.access.allowlist.enabled.
+                    type: boolean
+                  generation:
+                    description: |-
+                      generation is the access generation the agent last asserted the lists
+                      from: the metadata.generation at which spec.access last changed.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  invalid:
+                    description: |-
+                      invalid counts entries left out because their UUID, name or level is
+                      not valid.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  moreAdded:
+                    description: |-
+                      moreAdded counts additions left out of operatorsAdded and playersAdded
+                      because the lists are full.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  observedTime:
+                    description: observedTime is when the operator read this report
+                      from the agent.
+                    format: date-time
+                    type: string
+                  operatorsAdded:
+                    description: |-
+                      operatorsAdded are operators on the server that spec.access does not
+                      list, or lists at another level or bypassesPlayerLimit.
+                    items:
+                      description: |-
+                        ServerOperator is a player with operator permissions, keyed by UUID
+                        because a name can pass to someone else after its owner renames.
+                      properties:
+                        bypassesPlayerLimit:
+                          description: bypassesPlayerLimit lets the operator join
+                            a full server.
+                          type: boolean
+                        level:
+                          default: 4
+                          description: level is the operator permission level, from
+                            1 to 4. Defaults to 4.
+                          format: int32
+                          maximum: 4
+                          minimum: 1
+                          type: integer
+                        name:
+                          description: |-
+                            name of the player, for display and for the server's ops list: at
+                            most 16 characters, a leading "." (Floodgate) included. Names are
+                            compared case-insensitively.
+                          maxLength: 16
+                          minLength: 1
+                          pattern: ^\.?[A-Za-z0-9_]+$
+                          type: string
+                        uuid:
+                          description: uuid of the account in canonical lowercase
+                            form.
+                          maxLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                      required:
+                      - name
+                      - uuid
+                      type: object
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  operatorsRemoved:
+                    description: |-
+                      operatorsRemoved are operators spec.access lists that are no longer
+                      operators on the server.
+                    items:
+                      description: Player identifies a Minecraft account.
+                      properties:
+                        name:
+                          description: |-
+                            name of the player: at most 16 characters, a leading "." (Floodgate)
+                            included. Names are compared case-insensitively.
+                          maxLength: 16
+                          minLength: 1
+                          pattern: ^\.?[A-Za-z0-9_]+$
+                          type: string
+                        uuid:
+                          description: |-
+                            uuid of the account in canonical lowercase form. Recommended, because
+                            names can change and UUIDs cannot; required for operators. When empty,
+                            the agent resolves the name with Mojang once and keeps the result, so a
+                            later owner of the same name does not inherit the entry.
+                          maxLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  playersAdded:
+                    description: |-
+                      playersAdded are players on the server's allowlist that
+                      spec.access.allowlist does not list.
+                    items:
+                      description: Player identifies a Minecraft account.
+                      properties:
+                        name:
+                          description: |-
+                            name of the player: at most 16 characters, a leading "." (Floodgate)
+                            included. Names are compared case-insensitively.
+                          maxLength: 16
+                          minLength: 1
+                          pattern: ^\.?[A-Za-z0-9_]+$
+                          type: string
+                        uuid:
+                          description: |-
+                            uuid of the account in canonical lowercase form. Recommended, because
+                            names can change and UUIDs cannot; required for operators. When empty,
+                            the agent resolves the name with Mojang once and keeps the result, so a
+                            later owner of the same name does not inherit the entry.
+                          maxLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  playersRemoved:
+                    description: |-
+                      playersRemoved are players spec.access.allowlist lists that are no
+                      longer on the server's allowlist. A name the agent never resolved to
+                      a UUID is never reported removed.
+                    items:
+                      description: Player identifies a Minecraft account.
+                      properties:
+                        name:
+                          description: |-
+                            name of the player: at most 16 characters, a leading "." (Floodgate)
+                            included. Names are compared case-insensitively.
+                          maxLength: 16
+                          minLength: 1
+                          pattern: ^\.?[A-Za-z0-9_]+$
+                          type: string
+                        uuid:
+                          description: |-
+                            uuid of the account in canonical lowercase form. Recommended, because
+                            names can change and UUIDs cannot; required for operators. When empty,
+                            the agent resolves the name with Mojang once and keeps the result, so a
+                            later owner of the same name does not inherit the entry.
+                          maxLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - generation
+                - observedTime
+                type: object
+              activity:
+                description: |-
+                  activity is the operator's persisted view of the route's activity
+                  counter, so idle time survives an operator restart. The UI can show
+                  when an idle OnDemand server will sleep: changeTime plus the effective
+                  idleTimeout, but not before lastReadyTime plus idleTimeout.
+                properties:
+                  activeSequence:
+                    description: |-
+                      activeSequence is the value of the route's
+                      status.activity.activeSequence the operator saw.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  changeTime:
+                    description: |-
+                      changeTime is when the operator first saw activeSequence at this
+                      value, by its own clock.
+                    format: date-time
+                    type: string
+                  routeUID:
+                    description: |-
+                      routeUID is the UID of the MinecraftRoute the counter belongs to. A
+                      different UID (a recreated route) means the counter restarted.
+                    maxLength: 36
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - activeSequence
+                - changeTime
+                - routeUID
+                type: object
+              addresses:
+                description: |-
+                  addresses players can join with. With gateway exposure: each hostname
+                  the gateway serves for this server, with the port of every listener it
+                  is attached to (hostnames that lost a conflict are left out). With a
+                  LoadBalancer Service: each load balancer address with the game port.
+                  Empty for NodePort Services (the Routable condition names the node
+                  port) and without exposure.
+                items:
+                  description: ServerAddress is an address players can join with.
+                  properties:
+                    hostname:
+                      description: |-
+                        hostname players enter: a DNS name, or the IP address of a load
+                        balancer.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    port:
+                      description: |-
+                        port players enter after the hostname. Clients omit it when it is
+                        25565.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - hostname
+                  - port
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - hostname
+                - port
+                x-kubernetes-list-type: map
+              appliedClass:
+                description: |-
+                  appliedClass identifies the MinecraftServerClass revision the applied
+                  configuration came from, so tools can tell whether an edited or
+                  changed class has reached the server.
+                properties:
+                  generation:
+                    description: generation is the class's metadata.generation.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  name:
+                    description: name of the class.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  uid:
+                    description: |-
+                      uid of the class, so a deleted and recreated class of the same name is
+                      recognized.
+                    maxLength: 36
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - generation
+                - name
+                - uid
+                type: object
+              appliedGeneration:
+                description: |-
+                  appliedGeneration is the newest spec generation the running (or last
+                  started) server was configured from, except for fields listed in
+                  unappliedFields. It trails observedGeneration only while an accepted
+                  change waits for the next start (UpdatePending). Fields applied live
+                  take effect at observedGeneration.
+                format: int64
+                minimum: 0
+                type: integer
+              bedrockAddresses:
+                description: |-
+                  bedrockAddresses lists the dedicated server's addresses or the
+                  optional Bedrock endpoints of a Java server with spec.bedrock.
+                  With gateway exposure this includes each hostname the
+                  gateway serves for this server with the port of the Bedrock listener.
+                  With a LoadBalancer Service: each load balancer address with port
+                  19132. Bedrock clients take the hostname and port separately.
+                items:
+                  description: ServerAddress is an address players can join with.
+                  properties:
+                    hostname:
+                      description: |-
+                        hostname players enter: a DNS name, or the IP address of a load
+                        balancer.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    port:
+                      description: |-
+                        port players enter after the hostname. Clients omit it when it is
+                        25565.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - hostname
+                  - port
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - hostname
+                - port
+                x-kubernetes-list-type: map
+              checkedRuntime:
+                description: |-
+                  checkedRuntime caches the successful, volume-free check of an exact
+                  Java selection. runtime remains the last applied selection.
+                properties:
+                  request:
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  runtime:
+                    description: |-
+                      RuntimeStatus records the runtime a server, backup or restore was resolved
+                      to. Image is always digest-pinned so restarts are reproducible.
+                    properties:
+                      build:
+                        description: build is the selected server build for a resolved
+                          distribution.
+                        maxLength: 64
+                        pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                        type: string
+                      dataVersion:
+                        description: |-
+                          dataVersion is the world data version written by this runtime
+                          (Minecraft's DataVersion). Worlds can be upgraded but never downgraded.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      image:
+                        description: image is the digest-pinned runtime image.
+                        maxLength: 512
+                        pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
+                        type: string
+                      installSHA256:
+                        description: installSHA256 authenticates a resolved Java installation.
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      loaderVersion:
+                        description: |-
+                          loaderVersion is the mod loader version of a Fabric, Quilt, Forge or
+                          NeoForge runtime, from a catalog entry or a checked selection.
+                        maxLength: 64
+                        pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                        type: string
+                      type:
+                        description: type of the server software.
+                        enum:
+                        - Vanilla
+                        - Paper
+                        - Purpur
+                        - Leaf
+                        - Folia
+                        - Fabric
+                        - Quilt
+                        - Forge
+                        - NeoForge
+                        - Bedrock
+                        - Pumpkin
+                        type: string
+                      version:
+                        description: version of the game.
+                        maxLength: 64
+                        minLength: 1
+                        pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                        type: string
+                    type: object
+                required:
+                - request
+                - runtime
+                type: object
+              conditions:
+                description: |-
+                  conditions describe the server state in detail. Messages are cut to
+                  1024 bytes.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              dataInitializedTime:
+                description: |-
+                  dataInitializedTime is when the data directory was initialized from
+                  spec.bootstrap (or as a new world). After it, spec.bootstrap may be
+                  removed.
+                format: date-time
+                type: string
+              lastBackup:
+                description: lastBackup is the most recent completed backup.
+                properties:
+                  completionTime:
+                    description: completionTime of the backup.
+                    format: date-time
+                    type: string
+                  name:
+                    description: name of the MinecraftBackup.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  uid:
+                    description: uid of the MinecraftBackup.
+                    maxLength: 36
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - name
+                type: object
+              lastReadyTime:
+                description: lastReadyTime is when the server last became ready to
+                  accept players.
+                format: date-time
+                type: string
+              lastStopTime:
+                description: lastStopTime is when the server last stopped or went
+                  to sleep.
+                format: date-time
+                type: string
+              lastTermination:
+                description: |-
+                  lastTermination describes how the server process last ended when it
+                  was not stopped by the operator, for example OOMKilled.
+                properties:
+                  exitCode:
+                    description: exitCode of the server process. Omitted when unknown.
+                    format: int32
+                    type: integer
+                  finishedAt:
+                    description: finishedAt is when the process ended.
+                    format: date-time
+                    type: string
+                  message:
+                    description: |-
+                      message is the container's termination message, cut to 1024
+                      characters. It is for display only: plugin and mod code can write it.
+                    maxLength: 1024
+                    type: string
+                  reason:
+                    description: |-
+                      reason as reported by the container runtime, for example OOMKilled or
+                      Error.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                required:
+                - reason
+                type: object
+              nextScheduledBackupTime:
+                description: nextScheduledBackupTime is when the next scheduled backup
+                  is due.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: observedGeneration is the spec generation the status
+                  was computed for.
+                format: int64
+                minimum: 0
+                type: integer
+              observedRestartRequest:
+                description: |-
+                  observedRestartRequest is the last spec.restartRequest the operator
+                  acted on or recorded.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              observedSleepRequest:
+                description: |-
+                  observedSleepRequest is the last spec.sleepRequest the operator acted
+                  on or recorded.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              observedStartRequest:
+                description: |-
+                  observedStartRequest is the last spec.startRequest the operator acted
+                  on or recorded.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
+                type: string
+              phase:
+                description: phase is a coarse summary of the server state for display.
+                enum:
+                - Pending
+                - Provisioning
+                - Starting
+                - Running
+                - Stopping
+                - Stopped
+                - Sleeping
+                - Restoring
+                - Failed
+                type: string
+              platformUpdatePendingSince:
+                description: |-
+                  platformUpdatePendingSince is when the oldest class edit or catalog
+                  image update that has not reached the running server was first
+                  observed. The class's lifecycle.maxUpdateDelay counts from it,
+                  independently of pending changes to the server's own spec.
+                format: date-time
+                type: string
+              players:
+                description: |-
+                  players is reported by the agent, at most once a minute when the count
+                  changes. For display only.
+                properties:
+                  max:
+                    description: max is the player limit.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  online:
+                    description: online is the number of players online.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                required:
+                - online
+                type: object
+              ports:
+                description: |-
+                  ports are where spec.ports are published, one entry per published
+                  port (see the PortsExposed condition).
+                items:
+                  description: PortStatus is where one of spec.ports is published.
+                  properties:
+                    address:
+                      description: |-
+                        address clients use: the load balancer's IP address or hostname.
+                        Empty for a NodePort Service (any node's address).
+                      maxLength: 253
+                      type: string
+                    name:
+                      description: name of the port in spec.ports.
+                      maxLength: 15
+                      minLength: 1
+                      type: string
+                    port:
+                      description: 'port clients use: the Service port, or the node
+                        port.'
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    protocol:
+                      description: protocol of the port.
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                  required:
+                  - name
+                  - port
+                  - protocol
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              recovery:
+                description: recovery records the most recent staged version and world
+                  restore.
+                properties:
+                  backup:
+                    description: LocalBackupReference references a MinecraftBackup
+                      in the same namespace.
+                    properties:
+                      name:
+                        description: name of the MinecraftBackup.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      uid:
+                        description: |-
+                          uid of the MinecraftBackup. The operator refuses a backup with the
+                          same name but a different UID, for example one that was deleted and
+                          recreated after this reference was written.
+                        maxLength: 36
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    - uid
+                    type: object
+                  checkedSelection:
+                    description: |-
+                      checkedSelection is the server controller's receipt for the verified
+                      local ZIP source and selection before it creates a restore.
+                    pattern: ^[a-f0-9]{64}$
+                    type: string
+                  message:
+                    maxLength: 1024
+                    type: string
+                  name:
+                    description: ObjectName is the name of a Kubernetes object (RFC
+                      1123 subdomain).
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  phase:
+                    description: |-
+                      OperationPhase is the coarse state of a one-shot operation such as a backup
+                      or a restore. Conditions carry the details.
+                    enum:
+                    - Pending
+                    - Running
+                    - Completed
+                    - Failed
+                    type: string
+                required:
+                - name
+                - phase
+                type: object
+              runtime:
+                description: runtime the server currently runs, or ran last.
+                properties:
+                  build:
+                    description: build is the selected server build for a resolved
+                      distribution.
+                    maxLength: 64
+                    pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                    type: string
+                  dataVersion:
+                    description: |-
+                      dataVersion is the world data version written by this runtime
+                      (Minecraft's DataVersion). Worlds can be upgraded but never downgraded.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  image:
+                    description: image is the digest-pinned runtime image.
+                    maxLength: 512
+                    pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
+                    type: string
+                  installSHA256:
+                    description: installSHA256 authenticates a resolved Java installation.
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  loaderVersion:
+                    description: |-
+                      loaderVersion is the mod loader version of a Fabric, Quilt, Forge or
+                      NeoForge runtime, from a catalog entry or a checked selection.
+                    maxLength: 64
+                    pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                    type: string
+                  type:
+                    description: type of the server software.
+                    enum:
+                    - Vanilla
+                    - Paper
+                    - Purpur
+                    - Leaf
+                    - Folia
+                    - Fabric
+                    - Quilt
+                    - Forge
+                    - NeoForge
+                    - Bedrock
+                    - Pumpkin
+                    type: string
+                  version:
+                    description: version of the game.
+                    maxLength: 64
+                    minLength: 1
+                    pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
+                    type: string
+                type: object
+              storage:
+                description: storage reports the data volume.
+                properties:
+                  capacity:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: capacity is the current capacity of the volume.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  claimName:
+                    description: |-
+                      claimName is the PersistentVolumeClaim of the data volume. It has no
+                      owner reference: the operator deletes it after the final backup is
+                      verified.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  usedBytes:
+                    description: |-
+                      usedBytes is the space used on the volume as reported by the agent,
+                      refreshed at most every 5 minutes. For display only.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                type: object
+              unappliedFields:
+                description: |-
+                  unappliedFields lists the spec fields held back for the current
+                  generation and why. Changes that merely wait for the next start are
+                  not listed (see UpdatePending). When more items of a list are held
+                  back than fit, the whole list (for example spec.addons) is one entry.
+                items:
+                  description: UnappliedField is a spec field the operator held back.
+                  properties:
+                    effectiveValue:
+                      description: |-
+                        effectiveValue is what applies instead, when something does: for
+                        example "Always" for spec.runStrategy, "Paper 1.21.4" (type and
+                        version) for spec.software, the current size for spec.storage.size,
+                        "UTC" for spec.timeZone, or "Stopped" for spec.eula (the server is
+                        stopped). Omitted otherwise and while the server is in phase Pending.
+                      maxLength: 256
+                      type: string
+                    message:
+                      description: message for humans.
+                      maxLength: 256
+                      type: string
+                    path:
+                      description: |-
+                        path of the field: dot-separated field names from spec, with list
+                        items selected by their map key in brackets, for example
+                        "spec.storage.size" or "spec.addons[Plugin/luckperms]".
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^spec(\.[A-Za-z][A-Za-z0-9]*(\[[^\]]+\])?)+$
+                      type: string
+                    reason:
+                      description: |-
+                        reason in CamelCase, one of the Accepted condition reasons, for
+                        example StorageShrinkRejected.
+                      maxLength: 64
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9]*)$
+                      type: string
+                  required:
+                  - path
+                  - reason
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - path
+                x-kubernetes-list-type: map
+              upgrade:
+                description: |-
+                  upgrade is the safety point for a replacement that has not yet
+                  accepted players. An unrelated failure must not suggest this backup.
+                properties:
+                  attemptedContentSHA256:
+                    description: |-
+                      attemptedContentSHA256 identifies a replacement that started touching
+                      files but has not yet accepted players. An offline capture of those
+                      files must not advertise the previous working version.
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  backup:
+                    description: LocalBackupReference references a MinecraftBackup
+                      in the same namespace.
+                    properties:
+                      name:
+                        description: name of the MinecraftBackup.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      uid:
+                        description: |-
+                          uid of the MinecraftBackup. The operator refuses a backup with the
+                          same name but a different UID, for example one that was deleted and
+                          recreated after this reference was written.
+                        maxLength: 36
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    - uid
+                    type: object
+                  targetHash:
+                    maxLength: 64
+                    type: string
+                required:
+                - backup
+                - targetHash
+                type: object
+              usage:
+                description: |-
+                  usage counts how much the server ran. Its counters only grow while
+                  status exists; treat a decrease as a reset.
+                properties:
+                  runningSeconds:
+                    description: |-
+                      runningSeconds is the total time the server container ran, from
+                      container start to exit. The operator updates it when the server stops
+                      and at most every 15 minutes while it runs.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  starts:
+                    description: |-
+                      starts counts the times the server process was started, including
+                      wakes and restarts after a crash.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                required:
+                - runningSeconds
+                - starts
+                type: object
+              wake:
+                description: wake records the wake requests the operator has already
+                  acted on.
+                properties:
+                  observedRequests:
+                    description: |-
+                      observedRequests is the value of that route's status.wakeRequests the
+                      operator has already acted on.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  routeUID:
+                    description: routeUID is the UID of the MinecraftRoute the counter
+                      belongs to.
+                    maxLength: 36
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - observedRequests
+                - routeUID
+                type: object
+              world:
+                description: |-
+                  world describes the world currently in the data directory. Software
+                  compatibility and downgrade checks compare against it, never against
+                  the previous spec.
+                properties:
+                  dataVersion:
+                    description: |-
+                      dataVersion is the newest data version the world has been saved with.
+                      A runtime with an older data version is refused.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  softwareType:
+                    description: |-
+                      softwareType the world was last saved with. Empty for a world that has
+                      not run yet, for example right after a reset to a new world; any
+                      software may then be chosen. A restore from a backup sets it from the
+                      backup.
+                    enum:
+                    - Vanilla
+                    - Paper
+                    - Purpur
+                    - Leaf
+                    - Folia
+                    - Fabric
+                    - Quilt
+                    - Forge
+                    - NeoForge
+                    - Bedrock
+                    - Pumpkin
+                    type: string
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: metadata.name must be a DNS-1035 label of at most 52 characters
+            (it names the StatefulSet and Service)
+          rule: self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$') && self.metadata.name.size()
+            <= 52
+        - message: spec.bootstrap can only be removed after the data directory was
+            initialized (status.dataInitializedTime) or after bootstrapping failed
+            (DataInitialized=False, reason BootstrapFailed)
+          rule: '!has(oldSelf.spec.bootstrap) || has(self.spec.bootstrap) || (has(oldSelf.status)
+            && (has(oldSelf.status.dataInitializedTime) || (has(oldSelf.status.conditions)
+            && oldSelf.status.conditions.exists(c, c.type == ''DataInitialized'' &&
+            c.status == ''False'' && c.reason == ''BootstrapFailed''))))'
+        - message: spec.bootstrap cannot be changed after the data directory was initialized
+          rule: '!has(oldSelf.spec.bootstrap) || !has(self.spec.bootstrap) || self.spec.bootstrap
+            == oldSelf.spec.bootstrap || !has(oldSelf.status) || !has(oldSelf.status.dataInitializedTime)'
+    served: true
+    storage: true
+    subresources:
+      status: {}

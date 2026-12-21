@@ -1,0 +1,3 @@
+# Used by BuildKit for Dockerfile (make operator-image builds from bin/).
+*
+!linux/*/operator

@@ -1,0 +1,679 @@
+package resolve
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+)
+
+const (
+	paperImage    = "ghcr.io/qumine/runtime@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	paperOldImage = "ghcr.io/qumine/runtime@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	fabricImage   = "ghcr.io/qumine/runtime@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+	fabric5Image  = "ghcr.io/qumine/runtime@sha256:7777777777777777777777777777777777777777777777777777777777777777"
+	neoForgeImage = "ghcr.io/qumine/runtime@sha256:8888888888888888888888888888888888888888888888888888888888888888"
+)
+
+func class() *v1alpha1.MinecraftServerClass {
+	return &v1alpha1.MinecraftServerClass{
+		Name: "standard",
+		Spec: v1alpha1.MinecraftServerClassSpec{
+			CatalogName: "default",
+			Exposure: &v1alpha1.Exposure{Gateway: &v1alpha1.ExposureGateway{
+				ParentRef:     gwapiv1.ParentReference{Name: "minecraft"},
+				ProxyProtocol: v1alpha1.ProxyProtocolV2,
+			}},
+		},
+	}
+}
+
+func catalog() *v1alpha1.MinecraftRuntimeCatalog {
+	return &v1alpha1.MinecraftRuntimeCatalog{
+		Name: "default",
+		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
+			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: paperImage, DataVersion: 4189},
+			{Type: v1alpha1.SoftwarePaper, Version: "1.20.4", Image: paperOldImage, DataVersion: 3700, Deprecated: true},
+			{Type: v1alpha1.SoftwareFabric, Version: "1.21.4", Image: fabricImage, DataVersion: 4189, LoaderVersion: "0.16.10"},
+			{Type: v1alpha1.SoftwareFabric, Version: "1.21.5", Image: fabric5Image, DataVersion: 4325, LoaderVersion: "0.16.14"},
+			{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4", Image: neoForgeImage, DataVersion: 4189, LoaderVersion: "21.4.156"},
+		}},
+	}
+}
+
+func server() *v1alpha1.MinecraftServer {
+	return &v1alpha1.MinecraftServer{
+		Name: "srv", Namespace: "games",
+		Spec: v1alpha1.MinecraftServerSpec{
+			ClassName:   "standard",
+			EULA:        &v1alpha1.EULA{Accepted: true},
+			RunStrategy: v1alpha1.RunAlways,
+			Software:    v1alpha1.Software{Type: v1alpha1.SoftwarePaper, Version: "1.21.4"},
+			Hostnames:   []gwapiv1.PreciseHostname{"a.example.com"},
+		},
+	}
+}
+
+func input() Input {
+	return Input{Server: server(), Class: class(), Catalog: catalog()}
+}
+
+// applied returns what a server was started from under the given input.
+func applied(t *testing.T, in Input) *Applied {
+	t.Helper()
+	r := Compute(in)
+	if r.Blocked != nil || r.Desired == nil {
+		t.Fatalf("expected a configuration, got blocked: %+v", r.Blocked)
+	}
+	return r.Desired
+}
+
+func onlyViolation(t *testing.T, r Result, path, reason string) Violation {
+	t.Helper()
+	if len(r.Violations) != 1 || r.Violations[0].Path != path || r.Violations[0].Reason != reason {
+		t.Fatalf("violations = %+v, want one %s on %s", r.Violations, reason, path)
+	}
+	return r.Violations[0]
+}
+
+func TestComputeEULA(t *testing.T) {
+	in := input()
+	in.Server.Spec.EULA = nil
+	if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonEULANotAccepted {
+		t.Fatalf("a server that never ran must wait for the EULA: %+v", r.Blocked)
+	}
+
+	// Withdrawn after the server ran: it stops and keeps its configuration.
+	in.Applied = applied(t, input())
+	in.Server.Spec.EULA = &v1alpha1.EULA{Accepted: false}
+	r := Compute(in)
+	if v := onlyViolation(t, r, "spec.eula", v1alpha1.ServerReasonEULANotAccepted); v.EffectiveValue != "Stopped" {
+		t.Errorf("effective value = %q", v.EffectiveValue)
+	}
+	if r.Blocked != nil || r.Accepted.RunStrategy != v1alpha1.RunStopped || r.Desired.Server.EULAAccepted {
+		t.Errorf("blocked = %+v, run = %s, eula = %v", r.Blocked, r.Accepted.RunStrategy, r.Desired.Server.EULAAccepted)
+	}
+}
+
+func TestComputeSoftware(t *testing.T) {
+	t.Run("missing from the catalog before the first start blocks", func(t *testing.T) {
+		in := input()
+		in.Server.Spec.Software.Version = "1.8.9"
+		r := Compute(in)
+		if r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonVersionNotInCatalog {
+			t.Fatalf("blocked = %+v", r.Blocked)
+		}
+	})
+	t.Run("held back with addons after a start", func(t *testing.T) {
+		in := input()
+		in.Applied = applied(t, input())
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareFabric, Version: "1.21.4"}
+		in.Server.Spec.Addons = []v1alpha1.Addon{{Name: "terralith", Kind: v1alpha1.AddonDatapack, URL: "https://x.example/t.zip", Checksum: v1alpha1.Checksum("sha256:" + strings.Repeat("a", 64))}}
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
+		r := Compute(in)
+		if r.Blocked != nil || len(r.Violations) != 2 ||
+			r.Violations[0].Reason != "IncompatibleSoftware" || r.Violations[1].Path != "spec.addons" {
+			t.Fatalf("violations = %+v", r.Violations)
+		}
+		if r.Desired.Runtime.Image != paperImage || len(r.Desired.Server.Addons) != 0 {
+			t.Errorf("software and addons must keep their previous values: %+v", r.Desired.Server)
+		}
+	})
+	t.Run("compatible type changes", func(t *testing.T) {
+		for _, c := range []struct {
+			from, to v1alpha1.SoftwareType
+			ok       bool
+		}{
+			{v1alpha1.SoftwareVanilla, v1alpha1.SoftwareFabric, true},
+			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareFolia, true},
+			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareVanilla, false},
+			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareForge, false},
+			// The loaders (core design §2.4).
+			{v1alpha1.SoftwareVanilla, v1alpha1.SoftwareNeoForge, true},
+			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareFabric, true},
+			{v1alpha1.SoftwareNeoForge, v1alpha1.SoftwareNeoForge, true},
+			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareNeoForge, false},
+			{v1alpha1.SoftwareNeoForge, v1alpha1.SoftwareFabric, false},
+			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareVanilla, false},
+			{v1alpha1.SoftwareNeoForge, v1alpha1.SoftwareVanilla, false},
+			{v1alpha1.SoftwareFabric, v1alpha1.SoftwarePaper, false},
+			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareFabric, false},
+			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareNeoForge, false},
+		} {
+			if got := CompatibleSoftware(c.from, c.to); got != c.ok {
+				t.Errorf("CompatibleSoftware(%s, %s) = %v, want %v", c.from, c.to, got, c.ok)
+			}
+		}
+	})
+	t.Run("downgrade rejected", func(t *testing.T) {
+		in := input()
+		in.Applied = applied(t, input())
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
+		in.Applied.Server.Software.Version = "1.20.4" // pretend it ran the old version, so deprecation does not apply
+		in.Server.Spec.Software.Version = "1.20.4"
+		r := Compute(in)
+		if len(r.Violations) == 0 || r.Violations[0].Reason != v1alpha1.ServerReasonDowngradeRejected {
+			t.Fatalf("violations = %+v", r.Violations)
+		}
+	})
+	t.Run("deprecated entries cannot be selected", func(t *testing.T) {
+		in := input()
+		in.Server.Spec.Software.Version = "1.20.4"
+		if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonVersionDeprecated {
+			t.Fatalf("blocked = %+v", r.Blocked)
+		}
+	})
+	t.Run("servers on a removed entry keep it", func(t *testing.T) {
+		in := input()
+		in.Applied = applied(t, input())
+		in.Catalog.Spec.Images = in.Catalog.Spec.Images[1:]
+		r := Compute(in)
+		if len(r.Violations) != 0 || r.Desired.Runtime.Image != paperImage {
+			t.Fatalf("violations = %+v, runtime = %+v", r.Violations, r.Desired.Runtime)
+		}
+	})
+	t.Run("only Paper-like software gets the gateway's PROXY protocol", func(t *testing.T) {
+		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}); got != runtimev1.ProxyProtocolNone {
+			t.Fatalf("legacy Paper cannot read a PROXY header: %s", got)
+		}
+		for sw, want := range map[v1alpha1.SoftwareType]runtimev1.ProxyProtocol{
+			v1alpha1.SoftwarePaper: runtimev1.ProxyProtocolV2, v1alpha1.SoftwareFabric: runtimev1.ProxyProtocolNone,
+		} {
+			in := input()
+			in.Server.Spec.Software.Type = sw
+			if r := Compute(in); r.Desired.Server.ProxyProtocol != want {
+				t.Errorf("%s: proxy protocol = %q, want %q", sw, r.Desired.Server.ProxyProtocol, want)
+			}
+		}
+	})
+}
+
+// Catalog keys are exact game versions. Upgrade safety depends on the
+// world_version from the jar, even when "1.21.11" sorts before "1.21.9".
+func TestMinecraftWorldUpgrades(t *testing.T) {
+	images := []v1alpha1.RuntimeImage{
+		{Version: "1.18.2", DataVersion: 2975},
+		{Version: "1.19.4", DataVersion: 3337},
+		{Version: "1.20.4", DataVersion: 3700},
+		{Version: "1.20.5", DataVersion: 3837},
+		{Version: "1.21.1", DataVersion: 3955},
+		{Version: "1.21.9", DataVersion: 4554},
+		{Version: "1.21.11", DataVersion: 4671},
+		{Version: "26.1", DataVersion: 4786},
+		{Version: "26.1.2", DataVersion: 4790},
+		{Version: "26.2", DataVersion: 4903},
+		{Version: "26.3", DataVersion: 5023},
+		{Version: "26.4", DataVersion: 5136},
+	}
+	for i := range images {
+		images[i].Type = v1alpha1.SoftwareVanilla
+		images[i].Image = fmt.Sprintf("ghcr.io/qumine/server@sha256:%064x", i+1)
+	}
+	for i, target := range images {
+		t.Run(string(target.Version), func(t *testing.T) {
+			in := input()
+			in.Catalog.Spec.Images = images
+			in.Server.Spec.Software = v1alpha1.Software{Type: target.Type, Version: target.Version}
+			// Reopen the oldest world in place, then try each upgrade.
+			from := images[max(0, i-1)]
+			in.World = &v1alpha1.WorldStatus{SoftwareType: from.Type, DataVersion: from.DataVersion}
+			r := Compute(in)
+			if r.Blocked != nil || len(r.Violations) != 0 || r.Desired == nil {
+				t.Fatalf("opening %s world: blocked=%v, violations=%v", from.Version, r.Blocked, r.Violations)
+			}
+			rt := r.Desired.Runtime
+			if rt.Version != string(target.Version) || rt.Image != target.Image || rt.DataVersion != target.DataVersion ||
+				r.Desired.Server.Software.Version != rt.Version {
+				t.Fatalf("wrong image or server config for %s: %+v, %+v", target.Version, rt, r.Desired.Server.Software)
+			}
+			if i == 0 {
+				return
+			}
+			// Once the new server saves, reverting the spec must leave the
+			// running image and config intact.
+			in.Applied = r.Desired
+			in.World.DataVersion = target.DataVersion
+			in.Server.Spec.Software.Version = from.Version
+			rollback := Compute(in)
+			onlyViolation(t, rollback, "spec.software", v1alpha1.ServerReasonDowngradeRejected)
+			if rollback.Desired == nil || rollback.Desired.Hash() != in.Applied.Hash() {
+				t.Fatalf("rollback to %s changed the applied configuration", from.Version)
+			}
+		})
+	}
+}
+
+func mod(name string) v1alpha1.Addon {
+	return v1alpha1.Addon{Name: name, Kind: v1alpha1.AddonMod, URL: v1alpha1.HTTPSURL("https://cdn.modrinth.com/" + name + ".jar"),
+		Checksum: v1alpha1.Checksum("sha512:" + strings.Repeat("a", 128))}
+}
+
+func modpack(version string, exclude ...v1alpha1.ModpackPattern) *v1alpha1.Modpack {
+	return &v1alpha1.Modpack{URL: v1alpha1.HTTPSURL("https://cdn.modrinth.com/pack-" + version + ".mrpack"),
+		Checksum: v1alpha1.Checksum("sha512:" + strings.Repeat("e", 128)), Exclude: exclude}
+}
+
+// fabric is a Fabric server with mods and a modpack.
+func fabric(version v1alpha1.GameVersion, mods string, pack *v1alpha1.Modpack) Input {
+	in := input()
+	in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareFabric, Version: version}
+	in.Server.Spec.Addons = []v1alpha1.Addon{mod(mods)}
+	in.Server.Spec.Modpack = pack
+	return in
+}
+
+// The catalog's loader version reaches the runtime config and the status
+// the server reports.
+func TestComputeLoaderVersion(t *testing.T) {
+	in := fabric("1.21.4", "lithium", nil)
+	if rt := applied(t, in).Runtime; rt.Type != runtimev1.SoftwareFabric || rt.Image != fabricImage || rt.LoaderVersion != "0.16.10" {
+		t.Errorf("runtime = %+v, want Fabric 1.21.4 with loader 0.16.10", rt)
+	}
+	rt := runtimev1.Runtime{Type: runtimev1.SoftwareNeoForge, Version: "1.21.4", Image: neoForgeImage, DataVersion: 4189, LoaderVersion: "21.4.156"}
+	if got := runtimeOf(RuntimeStatus(rt)); got != rt {
+		t.Errorf("the status and the runtime config map back and forth: %+v, want %+v", got, rt)
+	}
+
+	// A held-back software keeps the loader the server ran.
+	in.Applied = applied(t, in)
+	in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4"}
+	in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+	if rt, held, _ := SelectRuntime(in); held == nil || rt.LoaderVersion != "0.16.10" {
+		t.Errorf("held back = %+v, runtime = %+v; want the applied loader 0.16.10", held, rt)
+	}
+}
+
+func TestComputeModpack(t *testing.T) {
+	t.Run("ZIP sources and runtime checks", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1"))
+		mp := in.Server.Spec.Modpack
+		legacy := applied(t, in)
+		mp.Format = "Modrinth"
+		if applied(t, in).Hash() != legacy.Hash() {
+			t.Fatal("explicit default changed the template")
+		}
+		in.Server.Spec.Software.LoaderVersion = "0.16.10"
+		mp.Format = "ServerZip"
+		remote := applied(t, in)
+		if remote.Server.Modpack.Format != "ServerZip" || remote.Pod.PackImportClaim != "" || SameModpack(legacy.Server.Modpack, remote.Server.Modpack) {
+			t.Fatal("lost HTTPS ZIP format")
+		}
+		mp.URL, mp.File = "", "server.zip"
+		in.WorldClaim = "active-world"
+		for _, name := range []v1alpha1.ObjectName{"", "active-world"} {
+			in.Class.Spec.PackImportClaim = name
+			if r := Compute(in); r.Blocked == nil || r.Blocked.Path != "spec.modpack.file" {
+				t.Fatalf("accepted import claim %q", name)
+			}
+		}
+		in.Class.Spec.PackImportClaim = "imports"
+		in.Catalog.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 21, Image: fabricImage}}
+		local := applied(t, in)
+		pin := Compute(in).RuntimeRequest
+		in.Class.Spec.PackImportClaim = "other-imports"
+		if pin == "" || Compute(in).RuntimeRequest == pin || applied(t, in).Hash() == local.Hash() {
+			t.Fatal("claim change reused old runtime check")
+		}
+		mp.File = "other.zip"
+		if SameModpack(local.Server.Modpack, applied(t, in).Server.Modpack) {
+			t.Fatal("filename change missed")
+		}
+	})
+
+	t.Run("rendered into the runtime config, exclude in order", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1", "mods/b-*.jar", "config/a/*"))
+		want := &runtimev1.Modpack{URL: "https://cdn.modrinth.com/pack-1.mrpack", Checksum: "sha512:" + strings.Repeat("e", 128),
+			Exclude: []string{"config/a/*", "mods/b-*.jar"}}
+		got := applied(t, in).Server.Modpack
+		if got == nil || got.URL != want.URL || got.Checksum != want.Checksum || !slices.Equal(got.Exclude, want.Exclude) {
+			t.Fatalf("modpack = %+v, want %+v", got, want)
+		}
+		// exclude is a set: its order changes neither the config nor its hash.
+		reordered := fabric("1.21.4", "lithium", modpack("1", "config/a/*", "mods/b-*.jar"))
+		if applied(t, reordered).Hash() != applied(t, in).Hash() {
+			t.Error("reordering spec.modpack.exclude changes the configuration")
+		}
+		if in.Server.Spec.Modpack.Exclude[0] != "mods/b-*.jar" {
+			t.Error("rendering sorted the spec's own list")
+		}
+	})
+	t.Run("held back with software and addons", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1"))
+		in.Applied = applied(t, in)
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4"}
+		in.Server.Spec.Addons = []v1alpha1.Addon{mod("ferritecore")}
+		in.Server.Spec.Modpack = modpack("2")
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+		r := Compute(in)
+		if r.Blocked != nil || len(r.Violations) != 3 || r.Violations[0].Reason != v1alpha1.ServerReasonIncompatibleSoftware ||
+			r.Violations[1].Path != "spec.addons" || r.Violations[2].Path != "spec.modpack" ||
+			r.Violations[2].Reason != v1alpha1.ServerReasonIncompatibleSoftware {
+			t.Fatalf("violations = %+v", r.Violations)
+		}
+		if r.Desired.Runtime.Image != fabricImage || r.Desired.Server.Addons[0].Name != "lithium" ||
+			r.Desired.Server.Modpack == nil || r.Desired.Server.Modpack.URL != "https://cdn.modrinth.com/pack-1.mrpack" {
+			t.Errorf("software, addons and modpack must keep their previous values: %+v", r.Desired.Server)
+		}
+	})
+	t.Run("a removed modpack is held back too", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1"))
+		in.Applied = applied(t, in)
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4"}
+		in.Server.Spec.Modpack = nil
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+		r := Compute(in)
+		if len(r.Violations) != 2 || r.Violations[1].Path != "spec.modpack" || r.Desired.Server.Modpack == nil {
+			t.Fatalf("violations = %+v, modpack = %+v", r.Violations, r.Desired.Server.Modpack)
+		}
+	})
+	t.Run("an unchanged modpack is not reported", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1", "b", "a"))
+		in.Applied = applied(t, in)
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4"}
+		in.Server.Spec.Modpack = modpack("1", "a", "b")
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+		onlyViolation(t, Compute(in), "spec.software", v1alpha1.ServerReasonIncompatibleSoftware)
+	})
+	t.Run("a newer game version takes the new mods and modpack", func(t *testing.T) {
+		in := fabric("1.21.4", "lithium", modpack("1"))
+		in.Applied = applied(t, in)
+		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+		next := fabric("1.21.5", "ferritecore", modpack("2"))
+		in.Server = next.Server
+		r := Compute(in)
+		if len(r.Violations) != 0 {
+			t.Fatalf("violations = %+v", r.Violations)
+		}
+		if s := r.Desired.Server; r.Desired.Runtime.Image != fabric5Image || r.Desired.Runtime.LoaderVersion != "0.16.14" ||
+			s.Addons[0].Name != "ferritecore" || s.Modpack.URL != "https://cdn.modrinth.com/pack-2.mrpack" {
+			t.Errorf("runtime = %+v, server = %+v", r.Desired.Runtime, s)
+		}
+	})
+}
+
+func TestComputeStorage(t *testing.T) {
+	in := input()
+	cur := resource.MustParse("20Gi")
+	in.VolumeSize = &cur
+	small := resource.MustParse("5Gi")
+	in.Server.Spec.Storage = &v1alpha1.Storage{Size: &small}
+	r := Compute(in)
+	if onlyViolation(t, r, "spec.storage.size", v1alpha1.ServerReasonStorageShrinkRejected); r.StorageSize.String() != "20Gi" {
+		t.Errorf("storage = %s, want the current 20Gi", r.StorageSize.String())
+	}
+
+	grow := resource.MustParse("30Gi")
+	in.Server.Spec.Storage.Size = &grow
+	if r := Compute(in); len(r.Violations) != 0 || r.StorageSize.String() != "30Gi" {
+		t.Errorf("growing: %+v %s", r.Violations, r.StorageSize.String())
+	}
+}
+
+// A restore Job fills the volume of a backup source before the first
+// start; the runtime refuses a bootstrap without a source it can apply.
+func TestComputeBootstrapFromBackup(t *testing.T) {
+	in := input()
+	in.Server.Spec.Bootstrap = &v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: "old", UID: "6f1c2b9e-3a4d-4e5f-8a7b-9c0d1e2f3a4b"}}
+	if b := applied(t, in).Server.Bootstrap; b != nil {
+		t.Errorf("bootstrap = %+v, want none", b)
+	}
+}
+
+// The access generation changes only with the lists: the runtime re-asserts
+// them when it changes, and a restart request or a MOTD change must not undo
+// in-game changes. An access file written before generations (0) takes
+// srv's.
+func TestAccessGeneration(t *testing.T) {
+	srv := server()
+	srv.Generation = 7
+	srv.Spec.Access = &v1alpha1.Access{Operators: []v1alpha1.ServerOperator{{UUID: "069a79f4-44e9-4726-a5be-fca90e38aaf5", Name: "Notch"}},
+		Allowlist: &v1alpha1.Allowlist{Enabled: true, Players: []v1alpha1.Player{{Name: "Dinnerbone"}}}}
+	live := Access(srv, nil)
+	if live.Generation != 7 || live.Operators[0].Level != 4 || !live.Allowlist.Enforce {
+		t.Fatalf("first access file must use the server generation and CRD defaults: %+v", live)
+	}
+	live.Generation = 3
+	if a := Access(srv, &live); a.Generation != 3 {
+		t.Errorf("unchanged lists: generation %d, want the live one, 3", a.Generation)
+	}
+	old := live
+	old.Generation = 0
+	if a := Access(srv, &old); a.Generation != 7 {
+		t.Errorf("unchanged lists without a generation: generation %d, want the server's, 7", a.Generation)
+	}
+	for name, change := range map[string]func(*v1alpha1.Access){
+		"operator level": func(a *v1alpha1.Access) { a.Operators[0].Level = 2 },
+		"player removed": func(a *v1alpha1.Access) { a.Allowlist.Players = nil },
+		"allowlist off":  func(a *v1alpha1.Access) { a.Allowlist.Enabled = false },
+		"no access":      func(a *v1alpha1.Access) { *a = v1alpha1.Access{} },
+	} {
+		changed := srv.DeepCopy()
+		change(changed.Spec.Access)
+		if a := Access(changed, &live); a.Generation != 7 {
+			t.Errorf("%s: generation %d, want the server's, 7", name, a.Generation)
+		}
+	}
+}
+
+func TestHash(t *testing.T) {
+	a := applied(t, input())
+	in := input()
+	in.Server.Spec.Hostnames = nil // live field
+	if applied(t, in).Hash() != a.Hash() {
+		t.Error("hostnames are applied live and must not change the hash")
+	}
+	in = input()
+	in.Server.Spec.Game = &v1alpha1.GameSettings{Hardcore: new(true)}
+	if applied(t, in).Hash() == a.Hash() {
+		t.Error("game settings need a restart and must change the hash")
+	}
+}
+
+// TestHashIsPinned fixes the hash of a full configuration. The hash names
+// the config a Pod runs, so any change to it (field names, order, JSON
+// escaping) restarts every server on an Immediate class at upgrade.
+func TestHashIsPinned(t *testing.T) {
+	in := input()
+	s := &in.Server.Spec
+	s.Game = &v1alpha1.GameSettings{MOTD: new(v1alpha1.MOTD("Tom & Jerry <3> ünïcode")), MaxPlayers: new(int32(50)),
+		Difficulty: new(v1alpha1.DifficultyHard), GameMode: new(v1alpha1.GameModeSurvival), Hardcore: new(true)}
+	s.Properties = []v1alpha1.ServerProperty{{Name: "view-distance", Value: "12"}}
+	s.Addons = []v1alpha1.Addon{{Name: "luckperms", Kind: v1alpha1.AddonPlugin, URL: "https://example.com/lp.jar?a=1&b=2",
+		Checksum: v1alpha1.Checksum("sha256:" + strings.Repeat("a", 64))}}
+	s.JVM = &v1alpha1.JVM{HeapPercentage: 80, SystemProperties: []v1alpha1.SystemProperty{{Name: "x", Value: "<y>"}}}
+	s.TimeZone = "Europe/Berlin"
+	cpuLimit := resource.MustParse("2")
+	s.Resources = &v1alpha1.ServerResources{Memory: resource.MustParse("4Gi"), CPU: resource.MustParse("1500m"), CPULimit: &cpuLimit}
+	in.Class.Spec.Placement = &v1alpha1.Placement{NodeSelector: map[string]string{"pool": "games"},
+		Tolerations:      []corev1.Toleration{{Key: "games", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}},
+		RuntimeClassName: new(v1alpha1.ObjectName("gvisor"))}
+	in.PullSecretName, in.CABundleName = "qumine-pull-default", "qumine-ca-bundle"
+	if got := applied(t, in).Hash(); got != "1967a0bc30" {
+		t.Errorf("Hash() = %q; a changed hash restarts servers on upgrade", got)
+	}
+}
+
+func TestComputePortsAndConfigs(t *testing.T) {
+	in := input()
+	in.Server.Spec.Ports = []v1alpha1.ServerPort{
+		{Name: "voice", Protocol: v1alpha1.PortProtocolUDP, Port: 30001},
+		{Name: "map", Protocol: v1alpha1.PortProtocolTCP, Port: 30002, AppProtocol: v1alpha1.AppProtocolHTTP},
+	}
+	in.Server.Spec.Configs = []v1alpha1.ConfigFile{
+		{Path: "plugins/voicechat/voicechat-server.properties", Format: v1alpha1.ConfigFormatProperties,
+			Set: []v1alpha1.ConfigKey{{Key: "port", Value: "30001"}, {Key: "voice_host", Value: ""}}},
+		{Path: "plugins/BlueMap/core.conf", Format: v1alpha1.ConfigFormatHOCON, Set: []v1alpha1.ConfigKey{{Key: "accept-download", Value: "true"}}},
+	}
+	s := applied(t, in).Server
+	wantPorts := []runtimev1.Port{
+		{Name: "voice", Protocol: runtimev1.PortProtocolUDP, Port: 30001},
+		{Name: "map", Protocol: runtimev1.PortProtocolTCP, Port: 30002, AppProtocol: "http"},
+	}
+	if !slices.Equal(s.Ports, wantPorts) {
+		t.Errorf("ports = %+v, want %+v", s.Ports, wantPorts)
+	}
+	wantConfigs := []runtimev1.ConfigFile{
+		{Path: "plugins/voicechat/voicechat-server.properties", Format: runtimev1.ConfigFormatProperties,
+			Set: []runtimev1.ConfigKey{{Key: "port", Value: "30001"}, {Key: "voice_host", Value: ""}}},
+		{Path: "plugins/BlueMap/core.conf", Format: runtimev1.ConfigFormatHOCON, Set: []runtimev1.ConfigKey{{Key: "accept-download", Value: "true"}}},
+	}
+	if !slices.EqualFunc(s.Configs, wantConfigs, func(a, b runtimev1.ConfigFile) bool {
+		return a.Path == b.Path && a.Format == b.Format && slices.Equal(a.Set, b.Set)
+	}) {
+		t.Errorf("configs = %+v, want %+v", s.Configs, wantConfigs)
+	}
+	// Ports and configs apply at the next start, like addons.
+	if applied(t, in).Hash() == applied(t, input()).Hash() {
+		t.Error("ports and configs need a restart and must change the hash")
+	}
+	// Without them the configuration leaves both out (TestHashIsPinned).
+	if s := applied(t, input()).Server; s.Ports != nil || s.Configs != nil {
+		t.Errorf("ports = %+v, configs = %+v, want nil", s.Ports, s.Configs)
+	}
+}
+
+func TestGatewayUnavailable(t *testing.T) {
+	in := input()
+	in.GatewayProblem = "gateway integration disabled"
+	got := Compute(in)
+	if got.Blocked == nil || got.Blocked.Reason != v1alpha1.ServerReasonGatewayUnavailable || len(got.Hostnames) != 0 {
+		t.Fatalf("gateway class must be blocked without publishing routes: %+v", got)
+	}
+	in.Class.Spec.Exposure = nil
+	if result := Compute(in); result.Blocked != nil || result.Desired == nil || len(result.Hostnames) != 0 {
+		t.Fatalf("private servers must work independently: %+v", result)
+	}
+}
+
+func TestNativeRuntime(t *testing.T) {
+	in := input()
+	in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1"}
+	in.Catalog.Spec.Images = []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1", Image: paperImage}}
+	if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonUnsupportedExposure {
+		t.Fatalf("a Java gateway cannot be the only way to reach Bedrock: %+v", r)
+	}
+	in.Class.Spec.Exposure.Gateway.BedrockSectionName = "bedrock"
+	in.Server.Spec.RunStrategy = v1alpha1.RunOnDemand
+	if a := applied(t, in); a.Pod.NodeSelector[corev1.LabelArchStable] != "amd64" || a.Server.ProxyProtocol != runtimev1.ProxyProtocolNone || Compute(in).Accepted.RunStrategy != v1alpha1.RunOnDemand {
+		t.Fatal("native gateway exposure must keep amd64 placement, on-demand run mode and no Java PROXY header")
+	}
+	in.Class.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: corev1.ServiceTypeLoadBalancer}}
+	in.Class.Spec.Placement = &v1alpha1.Placement{NodeSelector: map[string]string{"pool": "games"}}
+	a := applied(t, in)
+	if a.Pod.NodeSelector[corev1.LabelArchStable] != "amd64" || a.Pod.NodeSelector["pool"] != "games" || len(in.Class.Spec.Placement.NodeSelector) != 1 {
+		t.Fatal("Bedrock placement must preserve the class and add amd64 only to the Pod")
+	}
+	for _, native := range []v1alpha1.SoftwareType{v1alpha1.SoftwareBedrock, v1alpha1.SoftwarePumpkin} {
+		if !CompatibleSoftware(native, native) || CompatibleSoftware(v1alpha1.SoftwareVanilla, native) || CompatibleSoftware(native, v1alpha1.SoftwareVanilla) || CompatibleSoftware(native, v1alpha1.SoftwareFabric) {
+			t.Fatalf("unsafe world compatibility for %s", native)
+		}
+	}
+}
+
+// The controller may discover a version, but only inside a published
+// family. Verify the returned data version before opening the old world.
+func TestFlexibleCatalog(t *testing.T) {
+	in := input()
+	in.CatalogMirror = "http://game-mirror.qumine-cache.svc:8090"
+	in.DownloadProxy = "https://other.example.net"
+	in.Catalog.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 21, Image: fabricImage}}
+	in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareFabric, Version: "1.21.1", LoaderVersion: "0.18.2"}
+	r := Compute(in)
+	if r.Desired == nil || !r.Desired.Runtime.Resolve || r.RuntimeRequest == "" || r.Desired.Runtime.Image != fabricImage {
+		t.Fatalf("no check planned for an unlisted version: %+v", r)
+	}
+	if r.Desired.Pod.DownloadProxy != in.DownloadProxy {
+		t.Fatal("custom loader was sent to the bundled-only cache")
+	}
+	if _, _, starts := SelectRuntime(in); starts {
+		t.Fatal("restore accepted an unchecked runtime")
+	}
+	in.Server.Status.CheckedRuntime = &v1alpha1.CheckedRuntime{Request: r.RuntimeRequest, Runtime: v1alpha1.RuntimeStatus{
+		Type: v1alpha1.SoftwareFabric, Version: "1.21.1", LoaderVersion: "0.18.2", Image: fabricImage, InstallSHA256: strings.Repeat("a", 64), DataVersion: 3955,
+	}}
+	in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareFabric, DataVersion: 4189}
+	if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonDowngradeRejected {
+		t.Fatalf("accepted a downgrade: %+v", r)
+	}
+	in.World = nil
+	if r := Compute(in); r.RuntimeRequest != "" || r.Desired == nil || r.Desired.Runtime.DataVersion != 3955 || r.Desired.Pod.DownloadProxy != in.DownloadProxy {
+		t.Fatal("did not reuse the checked pin")
+	}
+	in.Server.Spec.Software.LoaderVersion = "0.18.4"
+	if r := Compute(in); r.RuntimeRequest == "" || r.RuntimeRequest == in.Server.Status.CheckedRuntime.Request {
+		t.Fatal("stale check authorized another loader")
+	}
+	for _, sw := range []v1alpha1.Software{
+		{Type: v1alpha1.SoftwareQuilt, Version: "1.21.1"},
+		{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1"},
+		{Type: v1alpha1.SoftwareFabric, Version: "26.4"},
+		{Type: v1alpha1.SoftwarePaper, Version: "1.20.4"},
+	} {
+		in.Server.Spec.Software = sw
+		if r := Compute(in); r.Blocked == nil {
+			t.Fatalf("unavailable or deprecated selection was enabled: %+v", sw)
+		}
+	}
+}
+
+func TestDownloadMirrorUsesEffectiveSoftware(t *testing.T) {
+	in := input()
+	in.DownloadProxy = "https://default.example/games"
+	in.CatalogMirror = "http://game-mirror.qumine-cache.svc:8090"
+	if got := applied(t, in).Pod.DownloadProxy; got != in.CatalogMirror {
+		t.Fatal(got)
+	}
+	in.DownloadMirrors = map[string]string{"Paper": "https://paper.example", "Vanilla": ""}
+	if got := applied(t, in).Pod.DownloadProxy; got != "https://paper.example" {
+		t.Fatal(got)
+	}
+	in.DownloadMirrors["Paper"] = ""
+	if got := applied(t, in).Pod.DownloadProxy; got != "" {
+		t.Fatalf("explicit direct override: %s", got)
+	}
+	delete(in.DownloadMirrors, "Paper")
+	in.CatalogMirror = ""
+	if got := applied(t, in).Pod.DownloadProxy; got != in.DownloadProxy {
+		t.Fatal(got)
+	}
+}
+
+func TestGeyserMigrationPreservesBackend(t *testing.T) {
+	spec := v1alpha1.MinecraftServerSpec{
+		Software: v1alpha1.Software{Type: v1alpha1.SoftwarePaper, Version: "26.3"},
+		Addons:   []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "mr-wKkoqHrH"}, {Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}},
+	}
+	original := RequestedContentSHA256(&spec)
+	spec.Bedrock = &v1alpha1.Bedrock{}
+	migrated := requestedContent(&spec)
+	if len(migrated.Addons) != 1 || migrated.Addons[0].Name != "geysermc-floodgate" || len(spec.Addons) != 2 || original == RequestedContentSHA256(&spec) {
+		t.Fatal("the content update must retire only managed Geyser")
+	}
+	spec.Addons = spec.Addons[1:]
+	if RequestedContentSHA256(&spec) != ContentSHA256(migrated) {
+		t.Fatal("Hosting and Operator disagree about the migrated content")
+	}
+}
+
+func TestServerMetricsPort(t *testing.T) {
+	in := input()
+	before := applied(t, in)
+	in.ServerMetrics = true
+	after := applied(t, in)
+	if !after.Pod.ServerMetrics || before.Pod.ServerMetrics {
+		t.Fatal("metrics must be opt-in")
+	}
+	for _, p := range []v1alpha1.ServerPort{{Name: "web", Port: 9090, Protocol: "TCP"}, {Name: "metrics", Port: 9000, Protocol: "TCP"}} {
+		in.Server.Spec.Ports = []v1alpha1.ServerPort{p}
+		if r := Compute(in); r.Blocked == nil || r.Blocked.Path != "spec.ports" {
+			t.Errorf("allowed conflict with %+v", p)
+		}
+	}
+}

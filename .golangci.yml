@@ -1,0 +1,33 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - dupword
+    - durationcheck
+    - gocritic
+    - misspell
+    - modernize
+    - nolintlint
+    - perfsprint
+    - predeclared
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    revive:
+      enable-default-rules: true
+      rules:
+        # Document behavior and constraints without requiring boilerplate on every field or constant.
+        - name: exported
+          disabled: true
+  exclusions:
+    presets:
+      # Closing a finished socket or writing CLI diagnostics is best effort.
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

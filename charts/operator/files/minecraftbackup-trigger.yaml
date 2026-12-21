@@ -1,0 +1,48 @@
+# Only the QuMine operator may create MinecraftBackups with a trigger other
+# than Manual, so nobody can get a backup pruned as a scheduled one or kept
+# as a final one. CRD validation cannot see who makes a request, so this rule
+# is a ValidatingAdmissionPolicy (GA since Kubernetes 1.30).
+#
+# The binding passes the operator's ServiceAccount as the parameter; without
+# it, every backup is refused.
+# Status is not covered here: only the operator may be granted the
+# minecraftbackups/status subresource (and the other /status subresources of
+# qumine.io) through RBAC.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: minecraftbackup-trigger.qumine.io
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ServiceAccount
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["qumine.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE"]
+      resources: ["minecraftbackups"]
+  variables:
+  - name: isOperator
+    expression: >-
+      request.userInfo.username == 'system:serviceaccount:' + params.metadata.namespace + ':' + params.metadata.name
+  - name: isManual
+    expression: >-
+      !has(object.spec.trigger) || object.spec.trigger == 'Manual'
+  validations:
+  - expression: variables.isManual || variables.isOperator
+    message: only the QuMine operator may create backups with a trigger other than Manual
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: minecraftbackup-trigger.qumine.io
+spec:
+  policyName: minecraftbackup-trigger.qumine.io
+  paramRef:
+    name: qumine-operator
+    namespace: qumine-system
+    parameterNotFoundAction: Deny
+  validationActions: [Deny]

@@ -1,0 +1,22 @@
+{{- /* Share generated RBAC with Kustomize. Standalone installs need no gateway grants. */ -}}
+{{- range $file := list "files/role.yaml" "files/user-roles.yaml" }}
+{{- range $doc := splitList "---\n" ($.Files.Get $file) }}
+{{- if trim $doc }}
+{{- $role := fromYaml $doc }}
+{{- if eq $role.kind "Role" }}
+{{- $_ := set $role.metadata "namespace" $.Release.Namespace }}
+{{- end }}
+{{- $rules := list }}
+{{- range $rule := $role.rules }}
+{{- if or $.Values.gateway.enabled (not (or (has "gateway.qumine.io" $rule.apiGroups) (has "gateway.networking.k8s.io" $rule.apiGroups))) }}
+{{- $rules = append $rules $rule }}
+{{- end }}
+{{- end }}
+{{- $_ := set $role "rules" $rules }}
+---
+{{ toYaml $role }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+{{ .Files.Get "files/minecraftbackup-trigger.yaml" | replace "qumine-system" .Release.Namespace }}

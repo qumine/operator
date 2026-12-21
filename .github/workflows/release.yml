@@ -1,0 +1,171 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: 'Leave empty to rehearse. To publish, run on the version tag and enter the reviewed full commit SHA.'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag before building
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+        run: bash hack/check-release.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - run: make package-chart
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --snapshot --clean
+      - run: make verify-snapshot
+      - name: Check both Linux binaries against Go advisories
+        run: |
+          GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for arch in amd64 arm64; do
+            "$RUNNER_TEMP/govulncheck" -mode=binary dist/operator_linux_"$arch"*/operator
+          done
+  publish:
+    # All stable versions update the same latest image and GitHub release.
+    concurrency: operator-publish
+    needs: [checks, rehearse]
+    if: >-
+      github.repository == 'qumine/operator' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'tag' && inputs.approved_commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Recheck approved tag before publication
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+        run: bash hack/check-release.sh --publish
+      - run: make package-chart
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the images and attach the chart and manifests to a draft release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the release files and identify the pushed image index
+        id: image
+        run: |
+          make verify-release-files
+          digest=$(awk -v ref="ghcr.io/qumine/operator:$VERSION" '$2 == ref {print "sha256:" $1}' dist/digests.txt)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the chart archive, Kubernetes manifests and checksums
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/qumine-operator-${{ env.VERSION }}.tgz
+            dist/qumine-crds.yaml
+            dist/qumine-install.yaml
+            dist/checksums.txt
+      - name: Attest the multi-platform image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/qumine/operator
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Publish the chart and verify the download
+        id: chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          file="qumine-operator-$VERSION.tgz"
+          helm push "dist/$file" oci://ghcr.io/qumine/charts 2>&1 | tee "$RUNNER_TEMP/push.log"
+          helm pull oci://ghcr.io/qumine/charts/qumine-operator --version "$VERSION" --destination "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/pull.log"
+          cmp "dist/$file" "$RUNNER_TEMP/$file"
+          # Helm's OCI manifest digest differs from the archive checksum.
+          digest=$(awk '$1 == "Digest:" {print $2}' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$digest" = "$(awk '$1 == "Digest:" {print $2}' "$RUNNER_TEMP/pull.log")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the Helm OCI manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/qumine/charts/qumine-operator
+          subject-digest: ${{ steps.chart.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Update the latest alias and publish the verified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          # A patch for an older series must not move the stable channel backwards.
+          stable=$(helm show chart oci://ghcr.io/qumine/charts/qumine-operator | awk '$1 == "version:" {print $2}')
+          test -n "$stable"
+          latest=false
+          if [[ "$VERSION" == "$stable" ]]; then
+            image="ghcr.io/qumine/operator@$IMAGE_DIGEST"
+            docker buildx imagetools create --tag ghcr.io/qumine/operator:latest "$image"
+            latest=true
+          fi
+          gh release edit "$GITHUB_REF_NAME" --verify-tag --draft=false --latest="$latest"
+
+  announce:
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/discord.yml
+    with:
+      published: true
+    secrets:
+      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}

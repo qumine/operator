@@ -1,0 +1,21 @@
+{
+  "name": "qumine-operator-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node prepare.mjs && astro dev",
+    "build": "node prepare.mjs && astro build && node check.mjs",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.3",
+    "@fontsource-variable/outfit": "5.3.1",
+    "astro": "7.5.2",
+    "parse5": "8.1.1",
+    "yaml": "2.9.1"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
+}

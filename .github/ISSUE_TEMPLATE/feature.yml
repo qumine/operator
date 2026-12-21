@@ -1,0 +1,47 @@
+name: Feature request
+description: Describe a problem and the outcome you need.
+labels:
+- enhancement
+title: '[Feature] '
+body:
+- type: markdown
+  attributes:
+    value: For sensitive reports, use [the private reporting instructions](https://github.com/qumine/operator/blob/main/SECURITY.md).
+      Keep kubeconfigs, signed URLs, bucket credentials, player data or real worlds out of issues.
+- type: dropdown
+  id: area
+  attributes:
+    label: Area
+    description: Choose the closest match.
+    options:
+    - Server lifecycle or provisioning
+    - Backups and restores
+    - Storage or file management
+    - Gateway integration
+    - Console, proxy or access
+    - Helm or API validation
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: goal
+  attributes:
+    label: What are you trying to do?
+    description: Describe who needs this and what prevents it today.
+    placeholder: An administrator needs to see why a wake is waiting for a backup to finish.
+  validations:
+    required: true
+- type: textarea
+  id: outcome
+  attributes:
+    label: What would success look like?
+    description: Give a concrete example of the behavior you want.
+  validations:
+    required: true
+- type: textarea
+  id: alternatives
+  attributes:
+    label: Workarounds and compatibility
+    description: What have you tried? Which existing behaviors should stay the same?
+  validations:
+    required: false

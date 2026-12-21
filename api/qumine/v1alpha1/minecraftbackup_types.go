@@ -1,0 +1,261 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// BackupTrigger records why a backup was taken.
+// +kubebuilder:validation:Enum=Manual;Scheduled;BeforeUpdate;BeforeRestore;Final
+type BackupTrigger string
+
+const (
+	// BackupManual was requested by a person or a tool.
+	BackupManual BackupTrigger = "Manual"
+	// BackupScheduled was created by the server's backup schedule and is
+	// pruned according to spec.backups.keep.
+	BackupScheduled BackupTrigger = "Scheduled"
+	// BackupBeforeUpdate was taken before a software change.
+	BackupBeforeUpdate BackupTrigger = "BeforeUpdate"
+	// BackupBeforeRestore was taken before a MinecraftRestore replaced the
+	// server's data.
+	BackupBeforeRestore BackupTrigger = "BeforeRestore"
+	// BackupFinal was taken when the server was deleted.
+	BackupFinal BackupTrigger = "Final"
+)
+
+// BackupCapturer is the component that captured a backup's data.
+// +kubebuilder:validation:Enum=Agent;Operator
+type BackupCapturer string
+
+const (
+	// BackupCapturedByAgent: captured by the agent of the running server.
+	BackupCapturedByAgent BackupCapturer = "Agent"
+	// BackupCapturedByOperator: captured by an operator Job from the stopped
+	// volume.
+	BackupCapturedByOperator BackupCapturer = "Operator"
+)
+
+// MinecraftBackup is a consistent backup of a server's data directory,
+// stored in the MinecraftBackupLocation its server's class names when the
+// backup starts. Running servers are backed up without stopping them,
+// except Folia, which cannot pause saves: a running Folia server is backed
+// up from its volume once it stops or sleeps. A restart is not enough, as
+// the new Pod uses the volume right away; stop the server to back it up
+// now.
+//
+// Backups are not owned by their server: they outlive it and are deleted,
+// with their stored data, when status.expirationTime passes, when
+// backups.keep prunes them, or when deleted. A Completed or Failed phase is
+// final, and a Completed backup's artifact never changes. Completed
+// ObjectStore backups can be downloaded through the operator's proxy API.
+//
+// Backups and restores of one server run one at a time, in creation order;
+// deleting a Pending one cancels it.
+//
+// Deleting a namespace: delete its MinecraftServers first and wait until
+// they are gone, or no final backups are taken. Object-store archives of
+// backups deleted with a namespace are kept until their expirationTime, or
+// for the location's orphanRetention; VolumeSnapshots are deleted with the
+// namespace.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=mcbackup,categories=qumine;minecraft
+// +kubebuilder:printcolumn:name="Server",type=string,JSONPath=`.spec.serverName`
+// +kubebuilder:printcolumn:name="Trigger",type=string,JSONPath=`.spec.trigger`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Size",type=integer,JSONPath=`.status.sizeBytes`,priority=1
+// +kubebuilder:printcolumn:name="Expires",type=date,JSONPath=`.status.expirationTime`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.status) || !has(oldSelf.status.phase) || !(oldSelf.status.phase in ['Completed', 'Failed']) || (has(self.status) && has(self.status.phase) && self.status.phase == oldSelf.status.phase)`,message="the phase of a completed or failed backup is final"
+// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.status) || !has(oldSelf.status.phase) || oldSelf.status.phase != 'Completed' || (has(self.status) && has(self.status.locationName) == has(oldSelf.status.locationName) && (!has(oldSelf.status.locationName) || self.status.locationName == oldSelf.status.locationName) && has(self.status.capturedBy) == has(oldSelf.status.capturedBy) && (!has(oldSelf.status.capturedBy) || self.status.capturedBy == oldSelf.status.capturedBy) && has(self.status.method) == has(oldSelf.status.method) && (!has(oldSelf.status.method) || self.status.method == oldSelf.status.method) && has(self.status.objectStore) == has(oldSelf.status.objectStore) && (!has(oldSelf.status.objectStore) || self.status.objectStore == oldSelf.status.objectStore) && has(self.status.volumeSnapshot) == has(oldSelf.status.volumeSnapshot) && (!has(oldSelf.status.volumeSnapshot) || self.status.volumeSnapshot == oldSelf.status.volumeSnapshot) && has(self.status.runtime) == has(oldSelf.status.runtime) && (!has(oldSelf.status.runtime) || self.status.runtime == oldSelf.status.runtime) && has(self.status.sizeBytes) == has(oldSelf.status.sizeBytes) && (!has(oldSelf.status.sizeBytes) || self.status.sizeBytes == oldSelf.status.sizeBytes))`,message="the artifact of a completed backup cannot change"
+// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.spec.serverUID) || has(self.spec.serverUID)`,message="spec.serverUID cannot be removed"
+// +kubebuilder:validation:XValidation:rule=`!has(self.status) || !has(self.status.objectStore) || (has(self.spec.serverUID) && self.status.objectStore.key.matches('/' + self.spec.serverUID + '/[^/]+$'))`,message="status.objectStore.key must end in <server UID>/<backup UID> of spec.serverUID"
+type MinecraftBackup struct {
+	metav1.TypeMeta `json:",inline"`
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// spec describes the backup to take.
+	// +required
+	Spec MinecraftBackupSpec `json:"spec"`
+
+	// status is the observed state of the backup.
+	// +optional
+	Status MinecraftBackupStatus `json:"status,omitempty"`
+}
+
+// MinecraftBackupSpec describes a backup.
+type MinecraftBackupSpec struct {
+	// serverName is the MinecraftServer in the same namespace to back up.
+	// +required
+	// +kubebuilder:validation:XValidation:rule=`self == oldSelf`,message="serverName is immutable"
+	ServerName ServerName `json:"serverName"`
+
+	// serverUID pins the server: the backup fails if the server named
+	// serverName has another UID. When omitted, the operator sets it when it
+	// first sees the backup; tools should set it to close that window.
+	// Pruning and UIs match backups to servers by it. Once set, it is
+	// immutable.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule=`self == oldSelf`,message="serverUID is immutable"
+	ServerUID UID `json:"serverUID,omitempty"`
+
+	// trigger records why the backup was taken. Defaults to Manual. Only the
+	// operator may create backups with another trigger (enforced by a
+	// ValidatingAdmissionPolicy the operator's installation includes).
+	// +optional
+	// +kubebuilder:default=Manual
+	// +kubebuilder:validation:XValidation:rule=`self == oldSelf`,message="trigger is immutable"
+	Trigger BackupTrigger `json:"trigger,omitempty"`
+
+	// retainUntil asks the operator to delete the backup at this time. It may
+	// be changed at any time, but cannot extend retention the class bounds
+	// (see status.expirationTime). RFC 3339 in UTC or with an offset, with an
+	// upper-case T and Z, as typed clients require.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Format=date-time
+	// +kubebuilder:validation:Pattern=`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`
+	RetainUntil *metav1.Time `json:"retainUntil,omitempty"`
+}
+
+// Condition types and reasons of a MinecraftBackup.
+const (
+	// BackupConditionSucceeded is True once the backup completed and False
+	// once it failed.
+	BackupConditionSucceeded = "Succeeded"
+
+	BackupReasonServerNotFound    = "ServerNotFound"
+	BackupReasonServerUIDMismatch = "ServerUIDMismatch"
+	BackupReasonNoBackupLocation  = "NoBackupLocation"
+	BackupReasonUploadFailed      = "UploadFailed"
+)
+
+// MinecraftBackupStatus is the observed state of a MinecraftBackup. A
+// Completed backup always records what a restore needs.
+// +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || (has(self.locationName) && has(self.capturedBy) && has(self.method))`,message="a completed backup must record locationName, capturedBy and method"
+// +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || !has(self.method) || self.method != 'ObjectStore' || (has(self.objectStore) && has(self.objectStore.checksum) && !has(self.volumeSnapshot))`,message="a completed object-store backup must record its location and verified checksum, and no snapshot"
+// +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || !has(self.method) || self.method != 'VolumeSnapshot' || (has(self.volumeSnapshot) && !has(self.objectStore))`,message="a completed snapshot backup must record its VolumeSnapshot, and no object-store location"
+type MinecraftBackupStatus struct {
+	// observedGeneration is the spec generation the status was computed for.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// phase of the backup.
+	// +optional
+	Phase OperationPhase `json:"phase,omitempty"`
+
+	// conditions describe the backup state.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	// +kubebuilder:validation:MaxItems=8
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// startTime is when the backup started.
+	// +optional
+	StartTime *metav1.Time `json:"startTime,omitempty"`
+
+	// completionTime is when the backup completed or failed.
+	// +optional
+	CompletionTime *metav1.Time `json:"completionTime,omitempty"`
+
+	// expirationTime is when the operator deletes the backup: the earliest of
+	// spec.retainUntil and the class's bound, which is completionTime plus
+	// automaticBackupRetention for BeforeUpdate and BeforeRestore backups,
+	// completionTime plus finalBackupRetention for Final backups, and the
+	// server's deletion plus finalBackupRetention for other backups of a
+	// deleted server. Failed backups expire a week after they failed. Unset
+	// when none applies: the backup is kept until deleted or, if Scheduled,
+	// pruned by backups.keep.
+	// +optional
+	ExpirationTime *metav1.Time `json:"expirationTime,omitempty"`
+
+	// capturedBy records who captured the data: the agent of the running
+	// server (Agent), or the operator's Job from the stopped volume
+	// (Operator). Only Operator backups are independent of the server's
+	// plugin and mod code.
+	// +optional
+	CapturedBy BackupCapturer `json:"capturedBy,omitempty"`
+
+	// locationName is the MinecraftBackupLocation the backup is stored in,
+	// taken from the class when the backup started.
+	// +optional
+	LocationName ObjectName `json:"locationName,omitempty"`
+
+	// method of the location, recorded when the backup started.
+	// +optional
+	Method BackupMethod `json:"method,omitempty"`
+
+	// objectStore is the archive, for method ObjectStore.
+	// +optional
+	ObjectStore *BackupObjectStatus `json:"objectStore,omitempty"`
+
+	// volumeSnapshot is the VolumeSnapshot, for method VolumeSnapshot,
+	// pinned by UID. It lives in the backup's namespace and is deleted with
+	// it.
+	// +optional
+	VolumeSnapshot *VolumeSnapshotReference `json:"volumeSnapshot,omitempty"`
+
+	// sizeBytes is the size of the stored backup.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	SizeBytes int64 `json:"sizeBytes,omitempty"`
+
+	// runtime the server ran when the backup was taken. Restoring requires a
+	// runtime with at least runtime.dataVersion.
+	// +optional
+	Runtime *RuntimeStatus `json:"runtime,omitempty"`
+
+	// contentSHA256 is the fingerprint of the selection that last opened this
+	// world successfully. Pair it with runtime and a matching saved manifest.
+	// No download locations or credentials are stored here.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	ContentSHA256 string `json:"contentSHA256,omitempty"`
+
+	// unready marks a capture of an upgrade attempt that did not reach
+	// readiness. It is useful for diagnosis, not a known-good version.
+	// +optional
+	Unready bool `json:"unready,omitempty"`
+}
+
+// VolumeSnapshotReference identifies a VolumeSnapshot in the backup's
+// namespace.
+type VolumeSnapshotReference struct {
+	// name of the VolumeSnapshot.
+	// +required
+	Name ObjectName `json:"name"`
+
+	// uid of the VolumeSnapshot.
+	// +required
+	UID UID `json:"uid"`
+}
+
+// BackupObjectStatus is a backup archive in the bucket of the backup's
+// location.
+type BackupObjectStatus struct {
+	// key is the complete object key,
+	// <prefix>/<namespace>/<server UID>/<backup UID>, with the location's
+	// prefix as it was when the backup started; nothing is prepended to it.
+	// +required
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9!_.*'()-]+/)*[a-z0-9]([-a-z0-9]*[a-z0-9])?/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+	// +kubebuilder:validation:XValidation:rule=`!self.split('/').exists(s, s == '.' || s == '..')`,message="key must not contain . or .. segments"
+	Key string `json:"key"`
+
+	// checksum of the archive as verified by the operator before it marked
+	// the backup Completed. Restores verify it again before replacing data.
+	// +optional
+	Checksum Checksum `json:"checksum,omitempty"`
+}
+
+// MinecraftBackupList is a list of MinecraftBackup.
+// +kubebuilder:object:root=true
+type MinecraftBackupList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []MinecraftBackup `json:"items"`
+}

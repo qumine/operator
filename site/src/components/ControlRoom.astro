@@ -1,0 +1,23 @@
+---
+import { getImage } from 'astro:assets';
+import daylight from '../assets/control-room.webp';
+import dusk from '../assets/control-room-dusk.webp';
+
+// CSS selects one scene from the active Starlight theme, including manual overrides.
+async function sources(src: ImageMetadata) {
+  const [standard, retina] = await Promise.all(
+    [720, 1368].map((width) => getImage({ src, width, format: 'webp', quality: 88 }))
+  );
+  return `image-set(url("${standard.src}") 1x, url("${retina.src}") 2x)`;
+}
+const [day, night] = await Promise.all([sources(daylight), sources(dusk)]);
+---
+<figure>
+  <div class="worlds" style={{ '--day': day, '--night': night }} role="img"
+    aria-label="A redstone console controls two server racks by a clock tower and a waterfall."></div>
+</figure>
+<style>
+  figure { width: 100%; margin: 0; }
+  .worlds { width: 100%; aspect-ratio: 3 / 2; background: center / contain no-repeat var(--day); }
+  :global([data-theme="dark"]) .worlds { background-image: var(--night); }
+</style>

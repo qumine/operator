@@ -1,0 +1,92 @@
+version: 2
+
+project_name: operator
+
+before:
+  hooks:
+    - make bundle VERSION={{ .Version }}
+
+# Binaries take their file times from the commit, never the build clock
+# ({{ .Date }}), so a commit always builds the same bytes.
+builds:
+  - id: operator
+    main: ./cmd/operator
+    binary: operator
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# The binaries ship in the images only.
+archives:
+  - formats: [none]
+
+# A snapshot loads one image per platform, its tags suffixed with the
+# architecture; a release pushes one multi-arch image. The release
+# workflow only moves latest after the matching chart is available.
+dockers_v2:
+  - id: operator
+    ids: [operator]
+    dockerfile: Dockerfile
+    images: [ghcr.io/qumine/operator]
+    tags: ["{{ .Version }}", "{{ .ShortCommit }}"]
+    platforms: [linux/amd64, linux/arm64]
+    sbom: true
+
+checksum:
+  name_template: checksums.txt
+  extra_files:
+    - glob: bin/release/qumine-*.yaml
+    - glob: bin/qumine-operator-*.tgz
+
+# The squash title is the public change description. The first matching
+# group wins, so a breaking fix must precede both fixes and features.
+changelog:
+  use: git
+  abbrev: 8
+  format: >-
+    {{- $head := index (split .Message ": ") 0 -}}
+    {{- if and (contains .Message ": ") (contains $head "(") -}}
+    **{{ trimsuffix (trimsuffix (index (split $head "(") 1) "!") ")" }}** ·
+    {{ end -}}
+    {{ trimprefix .Message (printf "%s: " $head) }}{{ if not (contains .Message "(#") }} ({{ .SHA }}){{ end }}
+  groups:
+    - title: Breaking changes
+      regexp: '^[a-z]+(\([^)]+\))?!:'
+      order: 0
+    - title: Security
+      regexp: '^(security(\([^)]+\))?|[a-z]+\(security\)):'
+      order: 1
+    - title: Features
+      regexp: '^feat(\([^)]+\))?:'
+      order: 2
+    - title: Fixes
+      regexp: '^fix(\([^)]+\))?:'
+      order: 3
+    - title: Performance
+      regexp: '^perf(\([^)]+\))?:'
+      order: 4
+    - title: Documentation
+      regexp: '^docs(\([^)]+\))?:'
+      order: 5
+    - title: Maintenance
+      order: 6
+
+# Publication is separate from the read-only CI checks.
+release:
+  name_template: "QuMine Operator {{ .Tag }}"
+  header: |
+    [Upgrade notes](https://github.com/qumine/operator/blob/{{ .Tag }}/CHANGELOG.md) · [Install with Helm](https://operator.qumine.io/docs/helm/) · [Documentation](https://operator.qumine.io/docs/)
+  footer: |
+    {{ if .PreviousTag }}[Compare {{ .PreviousTag }} with {{ .Tag }}](https://github.com/qumine/operator/compare/{{ .PreviousTag }}...{{ .Tag }}){{ end }}
+  github:
+    owner: qumine
+    name: operator
+  prerelease: auto
+  # The workflow publishes the release once the OCI chart passes a pull check.
+  draft: true
+  extra_files:
+    - glob: bin/release/qumine-*.yaml
+    - glob: bin/qumine-operator-*.tgz

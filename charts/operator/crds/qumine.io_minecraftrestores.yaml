@@ -1,0 +1,369 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: minecraftrestores.qumine.io
+spec:
+  group: qumine.io
+  names:
+    categories:
+    - qumine
+    - minecraft
+    kind: MinecraftRestore
+    listKind: MinecraftRestoreList
+    plural: minecraftrestores
+    shortNames:
+    - mcrestore
+    singular: minecraftrestore
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.serverName
+      name: Server
+      type: string
+    - jsonPath: .spec.source.backup.name
+      name: Backup
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MinecraftRestore replaces the data directory of an existing server: from a
+          backup, from an archive, or with a new world ("reset").
+
+          The operator stops the server, takes a safety backup (unless disabled) and
+          restores into a new volume, so the old data stays intact until the
+          restored data is in place; then the server returns to its runStrategy.
+          Operations on one server run one at a time, in creation order. A
+          Completed or Failed phase is final; the object can be deleted afterwards.
+
+          Before replacing anything, the operator checks the server's spec.software
+          against the restored world with the rules of a software change, and fails
+          the restore (IncompatibleSoftware, DowngradeRejected) if it does not fit.
+          To restore a backup made with other software or an older version, first
+          set spec.software to match it (it is held back while the current world is
+          in place), then restore, for example to roll back an upgrade from its
+          BeforeUpdate backup. A reset to a new world accepts any software.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec describes the restore. It is immutable.
+            properties:
+              expectedPackImportClaim:
+                description: |-
+                  expectedPackImportClaim pins the class-selected ZIP source verified
+                  before recovery. It is independent of the saved content identity.
+                maxLength: 253
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+              expectedSelection:
+                description: |-
+                  expectedSelection is set by spec.recovery. The controller rechecks the
+                  authorized runtime and managed content immediately before commitment.
+                pattern: ^[a-f0-9]{64}$
+                type: string
+              resetDimension:
+                description: |-
+                  resetDimension regenerates terrain, entities and points of interest
+                  in one dimension of a restored Java archive. The saved copy is unchanged.
+                enum:
+                - nether
+                - end
+                type: string
+              safetyBackup:
+                default: true
+                description: |-
+                  safetyBackup first takes a MinecraftBackup (trigger BeforeRestore) of
+                  the current data from the stopped volume. Defaults to true. Without a
+                  backup location in the server's class, the restore then fails
+                  (NoBackupLocation) before touching any data; set it to false to
+                  restore anyway.
+                type: boolean
+              serverName:
+                description: |-
+                  serverName is the MinecraftServer in the same namespace whose data is
+                  replaced.
+                maxLength: 52
+                minLength: 1
+                pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              serverUID:
+                description: |-
+                  serverUID pins the server: the restore fails if the server named
+                  serverName has another UID, checked again right before data is
+                  replaced. When omitted, the operator sets it when it first sees the
+                  restore; tools should set it to close that window.
+                maxLength: 36
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              source:
+                description: source of the new data.
+                properties:
+                  archive:
+                    description: |-
+                      archive downloads and extracts an archive (.zip, .tar.gz or .tar.zst)
+                      with the server's data directory at its root, the layout of a backup
+                      download. A zstd window over 32 MiB ("zstd --long", "--ultra -21" or
+                      "-22") is refused. The download runs in the server's own Pod, under
+                      its network policy.
+                    properties:
+                      checksum:
+                        description: checksum of the archive. Extraction is refused
+                          on mismatch.
+                        maxLength: 135
+                        pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
+                        type: string
+                      url:
+                        description: url of the archive, typically a pre-signed URL.
+                        maxLength: 4096
+                        minLength: 9
+                        pattern: ^https://[A-Za-z0-9._~!$&'()*+,;=%:\[\]-]+([/?#][A-Za-z0-9._~!$&'()*+,;=%:@/?#\[\]-]*)?$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must be an absolute https:// URL with a host and
+                            without credentials
+                          rule: isURL(self) && size(url(self).getHostname()) > 0
+                    required:
+                    - checksum
+                    - url
+                    type: object
+                  backup:
+                    description: |-
+                      backup restores a completed MinecraftBackup from the same namespace.
+                      Its world must be compatible with the server's spec.software (see
+                      MinecraftRestore).
+                    properties:
+                      name:
+                        description: name of the MinecraftBackup.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      uid:
+                        description: |-
+                          uid of the MinecraftBackup. The operator refuses a backup with the
+                          same name but a different UID, for example one that was deleted and
+                          recreated after this reference was written.
+                        maxLength: 36
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    - uid
+                    type: object
+                  newWorld:
+                    description: |-
+                      newWorld starts from an empty data directory and lets the server
+                      generate a new world with the given settings.
+                    properties:
+                      generateStructures:
+                        description: |-
+                          generateStructures controls whether structures such as villages are
+                          generated. When omitted, the game's default (true) applies.
+                        type: boolean
+                      generatorSettings:
+                        description: |-
+                          generatorSettings is the JSON generator configuration used by flat and
+                          custom level types, on a single line.
+                        maxLength: 8192
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not contain control characters
+                          rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                      levelType:
+                        description: |-
+                          levelType is the namespaced world preset id, for example
+                          "minecraft:normal", "minecraft:flat", "minecraft:large_biomes" or
+                          "minecraft:amplified". When omitted, the game's default
+                          (minecraft:normal) applies.
+                        maxLength: 128
+                        pattern: ^[a-z0-9_.-]+:[a-z0-9_./-]+$
+                        type: string
+                      seed:
+                        description: |-
+                          seed for world generation. When omitted, the server picks a random
+                          seed. Numeric seeds are used as is; any other string is hashed by the
+                          server, as in vanilla.
+                        maxLength: 64
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not contain control characters
+                          rule: '!self.matches(''[\\x00-\\x1f\\x7f]'')'
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: exactly one of newWorld, backup or archive must be set
+                  rule: '[has(self.newWorld), has(self.backup), has(self.archive)].filter(x,
+                    x).size() == 1'
+            required:
+            - serverName
+            - source
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable (serverUID can only be set once); create
+                a new MinecraftRestore instead
+              rule: self.serverName == oldSelf.serverName && self.source == oldSelf.source
+                && has(self.expectedSelection) == has(oldSelf.expectedSelection) &&
+                (!has(self.expectedSelection) || self.expectedSelection == oldSelf.expectedSelection)
+                && has(self.safetyBackup) == has(oldSelf.safetyBackup) && (!has(self.safetyBackup)
+                || self.safetyBackup == oldSelf.safetyBackup) && (!has(oldSelf.serverUID)
+                || (has(self.serverUID) && self.serverUID == oldSelf.serverUID))
+            - message: terrain reset requires a backup source and safety backup outside
+                version recovery
+              rule: '!has(self.resetDimension) || (has(self.source.backup) && has(self.safetyBackup)
+                && self.safetyBackup && !has(self.expectedSelection))'
+            - message: resetDimension is immutable
+              rule: has(self.resetDimension) == has(oldSelf.resetDimension) && (!has(self.resetDimension)
+                || self.resetDimension == oldSelf.resetDimension)
+            - message: expectedPackImportClaim requires expectedSelection
+              rule: '!has(self.expectedPackImportClaim) || has(self.expectedSelection)'
+            - message: expectedPackImportClaim is immutable
+              rule: has(self.expectedPackImportClaim) == has(oldSelf.expectedPackImportClaim)
+                && (!has(self.expectedPackImportClaim) || self.expectedPackImportClaim
+                == oldSelf.expectedPackImportClaim)
+          status:
+            description: status is the observed state of the restore.
+            properties:
+              completionTime:
+                description: completionTime is when the restore completed or failed.
+                format: date-time
+                type: string
+              conditions:
+                description: conditions describe the restore state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: observedGeneration is the spec generation the status
+                  was computed for.
+                format: int64
+                minimum: 0
+                type: integer
+              phase:
+                description: phase of the restore.
+                enum:
+                - Pending
+                - Running
+                - Completed
+                - Failed
+                type: string
+              safetyBackup:
+                description: safetyBackup is the backup taken before the data was
+                  replaced.
+                properties:
+                  completionTime:
+                    description: completionTime of the backup.
+                    format: date-time
+                    type: string
+                  name:
+                    description: name of the MinecraftBackup.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  uid:
+                    description: uid of the MinecraftBackup.
+                    maxLength: 36
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - name
+                type: object
+              startTime:
+                description: startTime is when the restore started.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: the phase of a completed or failed restore is final
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.phase) || !(oldSelf.status.phase
+            in [''Completed'', ''Failed'']) || (has(self.status) && has(self.status.phase)
+            && self.status.phase == oldSelf.status.phase)'
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,29 @@
+image:
+  repository: ghcr.io/qumine/operator
+  # Defaults to the chart appVersion, matching the GoReleaser image tag.
+  tag: ""
+  pullPolicy: IfNotPresent
+# Existing Kubernetes registry Secrets in the release namespace, e.g. [{name: ghcr-pull}].
+imagePullSecrets: []
+replicaCount: 2
+extraArgs: []
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+# Enable after installing QuMine Gateway to publish MinecraftRoutes and wake on join.
+gateway:
+  enabled: false
+# Optional base URL for the server Pods' cache of verified runtime downloads.
+downloadProxy: ""
+# Optional QuMine mirror service, e.g. game-mirror.qumine-cache. Bundled pins only.
+catalogMirrorService: ""
+# Empty disables server metrics. Requires agents with --metrics-bind-address.
+serverMetricsNamespace: ""
+# Override the default per runtime. An explicit empty URL selects direct downloads.
+# downloadMirrors:
+#   Paper: https://cache.example.net/games
+#   Forge: ""
+downloadMirrors: {}

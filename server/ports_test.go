@@ -1,0 +1,790 @@
+package server
+
+import (
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+
+	"github.com/qumine/operator/optest"
+	"github.com/qumine/operator/sandbox"
+)
+
+var (
+	voicePort = v1alpha1.ServerPort{Name: "voice", Protocol: v1alpha1.PortProtocolUDP, Port: 31000}
+	mapPort   = v1alpha1.ServerPort{Name: "map", Protocol: v1alpha1.PortProtocolTCP, Port: 31001, AppProtocol: v1alpha1.AppProtocolHTTP}
+	highPort  = v1alpha1.ServerPort{Name: "high", Protocol: v1alpha1.PortProtocolTCP, Port: 40000}
+)
+
+func portsClass(typ corev1.ServiceType) *v1alpha1.MinecraftServerClass {
+	class := optest.Class()
+	class.Spec.Exposure.Ports = &v1alpha1.ExposurePorts{Type: typ, Annotations: map[string]string{"metallb.io/allow-shared-ip": "qumine"}}
+	return class
+}
+
+func serviceClass(typ corev1.ServiceType) *v1alpha1.MinecraftServerClass {
+	class := optest.Class()
+	class.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: typ}}
+	return class
+}
+
+func bedrockClass() *v1alpha1.MinecraftServerClass {
+	class := optest.Class()
+	class.Spec.Exposure.Gateway.BedrockSectionName = "bedrock"
+	return class
+}
+
+func withPorts(ports ...v1alpha1.ServerPort) *v1alpha1.MinecraftServer {
+	srv := optest.Server()
+	srv.Spec.Ports = ports
+	return srv
+}
+
+func withBedrock() *v1alpha1.MinecraftServer {
+	srv := optest.Server()
+	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
+	return srv
+}
+
+func envOf(c corev1.Container) map[string]string {
+	m := map[string]string{}
+	for _, e := range c.Env {
+		m[e.Name] = e.Value
+	}
+	return m
+}
+
+// The container opens the applied configuration's ports, which apply at the
+// next start, and the Bedrock ports with Geyser's environment.
+func TestContainerPorts(t *testing.T) {
+	a := optest.Applied()
+	a.Server.Ports = []runtimev1.Port{{Name: "voice", Protocol: runtimev1.PortProtocolUDP, Port: 31000}}
+	env := bedrockPodFor(withBedrock(), optest.Class(), nil).env
+	pod := StatefulSet(optest.Server(), StatefulSetInput{Applied: a, Hash: "h", Replicas: 1, BedrockEnv: env}).Spec.Template.Spec
+	if len(pod.Containers) != 2 {
+		t.Fatal("missing translator")
+	}
+	c, side := pod.Containers[0], pod.Containers[1]
+	want := []corev1.ContainerPort{
+		{Name: "minecraft", ContainerPort: 25565, Protocol: corev1.ProtocolTCP},
+		{Name: "agent", ContainerPort: 8080, Protocol: corev1.ProtocolTCP},
+		{Name: "voice", ContainerPort: 31000, Protocol: corev1.ProtocolUDP},
+		{Name: "bedrock", ContainerPort: 19132, Protocol: corev1.ProtocolTCP},
+		{Name: "bedrock-rtc", ContainerPort: 19132, Protocol: corev1.ProtocolUDP},
+	}
+	if !reflect.DeepEqual(c.Ports, want[:3]) || !reflect.DeepEqual(side.Ports, want[3:]) {
+		t.Errorf("container ports = %+v, want %+v", c.Ports, want)
+	}
+	if envOf(c)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
+		t.Errorf("Geyser's environment is missing: %+v", c.Env)
+	}
+	plain := StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
+	if len(plain.Ports) != 2 || len(templateBedrockEnv(StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h"}))) != 0 {
+		t.Errorf("a server without extra ports or Bedrock keeps its Pod: %+v %+v", plain.Ports, plain.Env)
+	}
+}
+
+func servicePortNames(svc *corev1.Service) []string {
+	var names []string
+	for _, p := range svc.Spec.Ports {
+		names = append(names, p.Name+"/"+string(p.Protocol))
+	}
+	return names
+}
+
+func TestServicePorts(t *testing.T) {
+	srv := withPorts(voicePort, mapPort)
+	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
+	tests := []struct {
+		name  string
+		class *v1alpha1.MinecraftServerClass
+		want  []string
+	}{
+		{"gateway", portsClass(corev1.ServiceTypeLoadBalancer), []string{"minecraft/TCP", "bedrock/TCP", "bedrock-rtc/UDP"}},
+		{"LoadBalancer Service", serviceClass(corev1.ServiceTypeLoadBalancer), []string{"minecraft/TCP", "voice/UDP", "bedrock/TCP", "bedrock-rtc/UDP"}},
+		{"NodePort Service", serviceClass(corev1.ServiceTypeNodePort), []string{"minecraft/TCP", "voice/UDP"}},
+		{"no exposure", &v1alpha1.MinecraftServerClass{}, []string{"minecraft/TCP", "bedrock/TCP", "bedrock-rtc/UDP"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := Service(srv, tt.class, nil, false)
+			if exp := tt.class.Spec.Exposure; exp != nil && exp.Service != nil {
+				if IsHeadless(svc) || svc.Spec.Type != exp.Service.Type {
+					t.Fatalf("direct service: %+v", svc.Spec)
+				}
+			} else if !IsHeadless(svc) {
+				t.Fatal("a private or gateway Service must be headless")
+			}
+			if got := servicePortNames(svc); !slices.Equal(got, tt.want) {
+				t.Errorf("ports = %v, want %v", got, tt.want)
+			}
+			for _, p := range svc.Spec.Ports {
+				if p.Name == "voice" && (p.Port != 31000 || p.TargetPort.IntVal != 31000) {
+					t.Errorf("an extra port keeps its number: %+v", p)
+				}
+				if p.Name == "voice" && svc.Spec.Type == corev1.ServiceTypeNodePort && p.NodePort != 31000 {
+					t.Errorf("a NodePort Service asks for the port's own number: %+v", p)
+				}
+			}
+		})
+	}
+}
+
+func TestPortsService(t *testing.T) {
+	srv := withPorts(voicePort, mapPort, highPort)
+	if PortsService(srv, optest.Class(), nil, false) != nil {
+		t.Error("a gateway without exposure.ports publishes no ports")
+	}
+	if PortsService(srv, serviceClass(""), nil, false) != nil {
+		t.Error("Service exposure adds the ports to the server's own Service")
+	}
+	if PortsService(withPorts(mapPort), portsClass(""), nil, false) != nil {
+		t.Error("http ports are reached through the operator's proxy only")
+	}
+
+	lb := PortsService(srv, portsClass(""), nil, false)
+	if lb.Name != "srv-ports" || lb.Spec.Type != corev1.ServiceTypeLoadBalancer || lb.Annotations["metallb.io/allow-shared-ip"] != "qumine" ||
+		len(lb.OwnerReferences) != 1 || lb.Spec.Selector[v1alpha1.LabelServerUID] != string(srv.UID) {
+		t.Fatalf("ports Service = %+v", lb)
+	}
+	if got := servicePortNames(lb); !slices.Equal(got, []string{"voice/UDP", "high/TCP"}) {
+		t.Errorf("ports = %v; http ports are never published", got)
+	}
+	for _, p := range lb.Spec.Ports {
+		if p.NodePort != 0 {
+			t.Errorf("a LoadBalancer asks for no node port: %+v", p)
+		}
+	}
+
+	nodePorts := func(svc *corev1.Service) []int32 {
+		var out []int32
+		for _, p := range svc.Spec.Ports {
+			out = append(out, p.NodePort)
+		}
+		return out
+	}
+	np := PortsService(srv, portsClass(corev1.ServiceTypeNodePort), nil, false)
+	if got := nodePorts(np); !slices.Equal(got, []int32{31000, 0}) {
+		t.Errorf("node ports = %v: the port's own number inside the node port range, allocated outside it", got)
+	}
+	live := np.DeepCopy()
+	live.Spec.Ports[0].NodePort, live.Spec.Ports[1].NodePort = 30123, 30124
+	if got := nodePorts(PortsService(srv, portsClass(corev1.ServiceTypeNodePort), live, false)); !slices.Equal(got, []int32{30123, 30124}) {
+		t.Errorf("node ports = %v: the ones the cluster allocated stay", got)
+	}
+	if got := nodePorts(PortsService(srv, portsClass(corev1.ServiceTypeNodePort), nil, true)); !slices.Equal(got, []int32{0, 0}) {
+		t.Errorf("node ports = %v: after a refusal no new one is asked for", got)
+	}
+}
+
+// Who reaches Bedrock and the extra ports.
+func TestNetworkPolicyPorts(t *testing.T) {
+	opts := optest.Network
+	namespace := []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector("games"), PodSelector: &metav1.LabelSelector{}}}
+	gatewayPods := []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector("qumine-system"),
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{gatewayNameLabel: "minecraft"}}}}
+	operator := sandbox.AgentIngress(opts).From
+	type rule struct {
+		from  []networkingv1.NetworkPolicyPeer
+		ports []string
+	}
+	srv := withPorts(voicePort, mapPort)
+	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
+	tests := []struct {
+		name  string
+		class *v1alpha1.MinecraftServerClass
+		want  []rule
+	}{
+		{"gateway without exposure.ports", optest.Class(), []rule{
+			{gatewayPods, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {namespace, []string{"UDP/31000"}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+		{"gateway with exposure.ports", portsClass(""), []rule{
+			{gatewayPods, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {nil, []string{"UDP/31000"}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+		{"Service exposure", serviceClass(""), []rule{
+			{nil, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {nil, []string{"UDP/31000"}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []rule
+			for _, r := range NetworkPolicy(srv, tt.class, opts).Spec.Ingress {
+				var ports []string
+				for _, p := range r.Ports {
+					ports = append(ports, string(*p.Protocol)+"/"+p.Port.String())
+				}
+				got = append(got, rule{r.From, ports})
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ingress =\n%+v\nwant\n%+v", got, tt.want)
+			}
+		})
+	}
+	if in := NetworkPolicy(optest.Server(), optest.Class(), opts).Spec.Ingress; len(in) != 2 || len(in[0].Ports) != 1 {
+		t.Errorf("a server without ports or Bedrock opens the game port only: %+v", in)
+	}
+}
+
+func TestRouteAttachesToTheBedrockListener(t *testing.T) {
+	route := Route(withBedrock(), bedrockClass(), []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStarting})
+	refs := route.Spec.ParentRefs
+	if len(refs) != 2 || *refs[0].SectionName != "java" || *refs[1].SectionName != "bedrock" || refs[1].Name != "minecraft" ||
+		*refs[1].Namespace != "qumine-system" || ptr.Deref(route.Spec.BedrockPort, 0) != 19132 {
+		t.Fatalf("parentRefs = %+v, bedrockPort = %v", refs, route.Spec.BedrockPort)
+	}
+	if *bedrockClass().Spec.Exposure.Gateway.ParentRef.SectionName != "java" {
+		t.Error("the class's parentRef must not change")
+	}
+	route.ResourceVersion = "7"
+	if stopped := StoppedRoute(withBedrock(), bedrockClass(), route); len(stopped.Spec.ParentRefs) != 2 || stopped.Spec.BedrockPort == nil {
+		t.Errorf("the stopped route keeps the Bedrock listener: %+v", stopped.Spec)
+	}
+	for name, r := range map[string]*gatewayv1alpha1.MinecraftRoute{
+		"no listener": Route(withBedrock(), optest.Class(), []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{}),
+		"no bedrock":  Route(optest.Server(), bedrockClass(), []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{}),
+	} {
+		if len(r.Spec.ParentRefs) != 1 || r.Spec.BedrockPort != nil {
+			t.Errorf("%s: the route attaches to the Java listener only: %+v", name, r.Spec)
+		}
+	}
+}
+
+func parentStatus(section string, accepted bool, conflicted ...string) gatewayv1alpha1.RouteParentStatus {
+	status, reason := metav1.ConditionTrue, "Accepted"
+	if !accepted {
+		status, reason = metav1.ConditionFalse, "NotAllowedByListeners"
+	}
+	p := gatewayv1alpha1.RouteParentStatus{
+		ParentRef:      gwapiv1.ParentReference{Name: "minecraft", Namespace: new(gwapiv1.Namespace("qumine-system")), SectionName: new(gwapiv1.SectionName(section))},
+		ControllerName: gatewayv1alpha1.ControllerName,
+		Conditions: []metav1.Condition{
+			{Type: string(gwapiv1.RouteConditionAccepted), Status: status, Reason: reason, Message: "listener says no"},
+			{Type: string(gwapiv1.RouteConditionResolvedRefs), Status: metav1.ConditionTrue, Reason: "ResolvedRefs"},
+		},
+	}
+	for _, h := range conflicted {
+		p.ConflictedHostnames = append(p.ConflictedHostnames, gwapiv1.Hostname(h))
+	}
+	return p
+}
+
+func routeWith(parents ...gatewayv1alpha1.RouteParentStatus) *gatewayv1alpha1.MinecraftRoute {
+	r := Route(withBedrock(), bedrockClass(), []string{"a.example.com", "b.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{})
+	r.Status.Parents = parents
+	return r
+}
+
+// The Bedrock listener's outcome never makes Java players' server
+// unroutable: it is BedrockPublished's.
+func TestRoutableCountsTheJavaListenerOnly(t *testing.T) {
+	hosts := []string{"a.example.com", "b.example.com"}
+	tests := []struct {
+		name            string
+		route           *gatewayv1alpha1.MinecraftRoute
+		routable        metav1.ConditionStatus
+		published       metav1.ConditionStatus
+		publishedReason string
+		bedrock         []v1alpha1.ServerAddress
+	}{
+		{"both accepted", routeWith(parentStatus("java", true), parentStatus("bedrock", true, "b.example.com")),
+			metav1.ConditionTrue, metav1.ConditionTrue, reasonPublished, []v1alpha1.ServerAddress{{Hostname: "a.example.com", Port: 19132}}},
+		{"Bedrock refused", routeWith(parentStatus("java", true), parentStatus("bedrock", false)),
+			metav1.ConditionTrue, metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, nil},
+		{"Bedrock pending", routeWith(parentStatus("java", true)),
+			metav1.ConditionTrue, metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, nil},
+		{"Java pending", routeWith(parentStatus("bedrock", true)),
+			metav1.ConditionFalse, metav1.ConditionTrue, reasonPublished, []v1alpha1.ServerAddress{{Hostname: "a.example.com", Port: 19132}, {Hostname: "b.example.com", Port: 19132}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newStatusBuilder(withBedrock(), &observed{class: bedrockClass(), route: tt.route}, time.Now())
+			st.routable(hosts, 25565)
+			st.bedrock(hosts, 19132)
+			if c := meta.FindStatusCondition(st.next.Conditions, v1alpha1.ServerConditionRoutable); c.Status != tt.routable {
+				t.Errorf("Routable = %+v, want %s", c, tt.routable)
+			}
+			c := meta.FindStatusCondition(st.next.Conditions, v1alpha1.ServerConditionBedrockPublished)
+			if c.Status != tt.published || c.Reason != tt.publishedReason {
+				t.Errorf("BedrockPublished = %+v, want %s %s", c, tt.published, tt.publishedReason)
+			}
+			if tt.publishedReason == v1alpha1.ServerReasonNoBedrockListener && len(tt.route.Status.Parents) == 2 && !strings.Contains(c.Message, "listener says no") {
+				t.Errorf("the listener's message is passed on: %q", c.Message)
+			}
+			if !reflect.DeepEqual(st.next.BedrockAddresses, tt.bedrock) {
+				t.Errorf("bedrockAddresses = %+v, want %+v", st.next.BedrockAddresses, tt.bedrock)
+			}
+			for _, a := range st.next.Addresses {
+				if a.Port != 25565 {
+					t.Errorf("addresses are Java addresses only: %+v", st.next.Addresses)
+				}
+			}
+		})
+	}
+}
+
+// The addresses published to Bedrock players and the environment Geyser
+// starts with must agree, including while a load balancer has no IP.
+func TestBedrockPublished(t *testing.T) {
+	dedicated := optest.Server()
+	dedicated.Spec.Software.Type = v1alpha1.SoftwareBedrock
+	lb := func(ingress ...corev1.LoadBalancerIngress) *observed {
+		class := serviceClass("") // defaults to LoadBalancer
+		svc := Service(withBedrock(), class, nil, false)
+		svc.Status.LoadBalancer.Ingress = ingress
+		return &observed{class: class, svc: svc}
+	}
+	tests := []struct {
+		name    string
+		srv     *v1alpha1.MinecraftServer
+		obs     *observed
+		reason  string // "" removes the condition
+		wait    bool
+		env     map[string]string
+		bedrock []v1alpha1.ServerAddress
+	}{
+		{"without bedrock", optest.Server(), &observed{class: bedrockClass()}, "", false, nil, nil},
+		{"gateway without a Bedrock listener", withBedrock(), &observed{class: optest.Class()}, v1alpha1.ServerReasonNoBedrockListener, false,
+			map[string]string{"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES": "0.0.0.0/0,::/0",
+				"GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS": "true"}, nil},
+		{"no exposure", withBedrock(), &observed{class: &v1alpha1.MinecraftServerClass{}}, v1alpha1.ServerReasonUnsupportedExposure, false, nil, nil},
+		{"NodePort Service", withBedrock(), &observed{class: serviceClass(corev1.ServiceTypeNodePort)}, v1alpha1.ServerReasonUnsupportedExposure, false, nil, nil},
+		{"load balancer without an address", withBedrock(), lb(), v1alpha1.ServerReasonNoAddress, true, nil, nil},
+		{"dedicated server with a hostname only", dedicated, lb(corev1.LoadBalancerIngress{Hostname: "lb.example.com"}), v1alpha1.ServerReasonNoAddress, true, nil, nil},
+		{"load balancer with a hostname only", withBedrock(), lb(corev1.LoadBalancerIngress{Hostname: "lb.example.com"}),
+			v1alpha1.ServerReasonNoAddress, false, nil, nil},
+		{"load balancer", withBedrock(), lb(corev1.LoadBalancerIngress{IP: "203.0.113.7"}, corev1.LoadBalancerIngress{IP: "203.0.113.8"}),
+			reasonPublished, false, map[string]string{"GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES": "203.0.113.7"},
+			[]v1alpha1.ServerAddress{{Hostname: "203.0.113.7", Port: 19132}, {Hostname: "203.0.113.8", Port: 19132}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := bedrockPodFor(tt.srv, tt.obs.class, tt.obs.svc)
+			if nativeBedrock(tt.srv) {
+				pod = nativeBedrockPod(runtimev1.ServerConfig{}, tt.obs.class, tt.obs.svc)
+			}
+			if (pod.wait != "") != tt.wait {
+				t.Errorf("wait = %q, want %v", pod.wait, tt.wait)
+			}
+			want := map[string]string{}
+			if tt.srv.Spec.Bedrock != nil {
+				want = map[string]string{"GEYSER_JAVA_ADDRESS": "127.0.0.1", "GEYSER_JAVA_PORT": "25565", "GEYSER_JAVA_AUTH_TYPE": "online", "GEYSER_BEDROCK_PORT": "19132", "GEYSER_BEDROCK_SIGNALING_MODE": "builtin",
+					"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY": "false"}
+				maps.Copy(want, tt.env)
+			}
+			if got := envOf(corev1.Container{Env: pod.env}); !maps.Equal(got, want) {
+				t.Errorf("Geyser environment = %v, want %v", got, want)
+			}
+
+			status := metav1.ConditionFalse
+			if tt.reason == reasonPublished {
+				status = metav1.ConditionTrue
+			}
+			tt.srv.Status.Conditions = []metav1.Condition{{Type: v1alpha1.ServerConditionBedrockPublished, Status: metav1.ConditionTrue, Reason: reasonPublished}}
+			tt.srv.Status.BedrockAddresses = []v1alpha1.ServerAddress{{Hostname: "old.example.com", Port: 19132}}
+			st := newStatusBuilder(tt.srv, tt.obs, time.Now())
+			st.bedrock([]string{"a.example.com"}, 19132)
+			c := meta.FindStatusCondition(st.next.Conditions, v1alpha1.ServerConditionBedrockPublished)
+			switch {
+			case tt.reason == "" && c != nil:
+				t.Errorf("the condition stays without spec.bedrock: %+v", c)
+			case tt.reason != "" && (c == nil || c.Reason != tt.reason || c.Status != status):
+				t.Errorf("BedrockPublished = %+v, want %s %s", c, status, tt.reason)
+			}
+			if !reflect.DeepEqual(st.next.BedrockAddresses, tt.bedrock) {
+				t.Errorf("bedrockAddresses = %+v, want %+v", st.next.BedrockAddresses, tt.bedrock)
+			}
+		})
+	}
+}
+
+func TestPortsExposed(t *testing.T) {
+	published := func(typ corev1.ServiceType, nodePorts []int32, ingress ...corev1.LoadBalancerIngress) *corev1.Service {
+		svc := PortsService(withPorts(voicePort, mapPort, highPort), portsClass(typ), nil, false)
+		for i := range svc.Spec.Ports {
+			if nodePorts != nil {
+				svc.Spec.Ports[i].NodePort = nodePorts[i]
+			}
+		}
+		svc.Status.LoadBalancer.Ingress = ingress
+		return svc
+	}
+	statuses := func(address string, voice, high int32) []v1alpha1.PortStatus {
+		return []v1alpha1.PortStatus{{Name: "voice", Protocol: v1alpha1.PortProtocolUDP, Address: address, Port: voice},
+			{Name: "high", Protocol: v1alpha1.PortProtocolTCP, Address: address, Port: high}}
+	}
+	srv := withPorts(voicePort, mapPort, highPort)
+	tests := []struct {
+		name   string
+		srv    *v1alpha1.MinecraftServer
+		obs    *observed
+		reason string // "" removes the condition
+		ports  []v1alpha1.PortStatus
+	}{
+		{"without ports", optest.Server(), &observed{class: portsClass("")}, "", nil},
+		{"http ports only", withPorts(mapPort), &observed{class: optest.Class()}, reasonExposed, nil},
+		{"gateway without exposure.ports", srv, &observed{class: optest.Class()}, v1alpha1.ServerReasonNotExposed, nil},
+		{"no exposure", srv, &observed{class: &v1alpha1.MinecraftServerClass{}}, v1alpha1.ServerReasonNotExposed, nil},
+		{"no Service yet", srv, &observed{class: portsClass("")}, v1alpha1.ServerReasonAddressPending, nil},
+		{"no address yet", srv, &observed{class: portsClass(""), portsSvc: published("", nil)}, v1alpha1.ServerReasonAddressPending, nil},
+		{"load balancer", srv, &observed{class: portsClass(""), portsSvc: published("", nil, corev1.LoadBalancerIngress{IP: "203.0.113.7"})},
+			reasonExposed, statuses("203.0.113.7", 31000, 40000)},
+		{"node ports pending", srv, &observed{class: portsClass(corev1.ServiceTypeNodePort), portsSvc: published(corev1.ServiceTypeNodePort, []int32{31000, 0})},
+			v1alpha1.ServerReasonAddressPending, nil},
+		{"node ports", srv, &observed{class: portsClass(corev1.ServiceTypeNodePort), portsSvc: published(corev1.ServiceTypeNodePort, []int32{31000, 40000})},
+			reasonExposed, statuses("", 31000, 40000)},
+		{"node port changed", srv, &observed{class: portsClass(corev1.ServiceTypeNodePort), portsSvc: published(corev1.ServiceTypeNodePort, []int32{31000, 30555})},
+			v1alpha1.ServerReasonNodePortChanged, statuses("", 31000, 30555)},
+		{"a port the Service lacks", withPorts(voicePort, highPort, v1alpha1.ServerPort{Name: "new", Protocol: v1alpha1.PortProtocolUDP, Port: 31002}),
+			&observed{class: portsClass(""), portsSvc: published("", nil, corev1.LoadBalancerIngress{IP: "203.0.113.7"})}, v1alpha1.ServerReasonAddressPending, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.srv.Status.Ports = []v1alpha1.PortStatus{{Name: "old", Protocol: v1alpha1.PortProtocolUDP, Port: 1}}
+			tt.srv.Status.Conditions = []metav1.Condition{{Type: v1alpha1.ServerConditionPortsExposed, Status: metav1.ConditionTrue, Reason: reasonExposed}}
+			st := newStatusBuilder(tt.srv, tt.obs, time.Now())
+			st.ports()
+			c := meta.FindStatusCondition(st.next.Conditions, v1alpha1.ServerConditionPortsExposed)
+			switch {
+			case tt.reason == "" && c != nil:
+				t.Errorf("the condition stays without spec.ports: %+v", c)
+			case tt.reason != "" && (c == nil || c.Reason != tt.reason || (c.Status == metav1.ConditionTrue) != (tt.reason == reasonExposed)):
+				t.Errorf("PortsExposed = %+v, want reason %s", c, tt.reason)
+			}
+			if !reflect.DeepEqual(st.next.Ports, tt.ports) {
+				t.Errorf("status.ports = %+v, want %+v", st.next.Ports, tt.ports)
+			}
+		})
+	}
+	// Service exposure publishes the ports on the server's own Service.
+	svc := Service(srv, serviceClass(""), nil, false)
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{Hostname: "lb.example.com"}}
+	st := newStatusBuilder(srv, &observed{class: serviceClass(""), svc: svc}, time.Now())
+	st.ports()
+	if want := statuses("lb.example.com", 31000, 40000); !reflect.DeepEqual(st.next.Ports, want) {
+		t.Errorf("status.ports = %+v, want %+v", st.next.Ports, want)
+	}
+}
+
+// A Service named like the ports Service that the server does not own is
+// left alone.
+func TestPortsServiceNameTaken(t *testing.T) {
+	srv := withPorts(voicePort)
+	other := &corev1.Service{Namespace: "games", Name: "srv-ports",
+		Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "minecraft", Port: 25565}}}}
+	c := fakeClient(srv, other)
+	r := &Reconciler{Client: c, APIReader: c}
+	if err := r.reconcilePortsService(t.Context(), srv, &observed{class: portsClass("")}); err != nil {
+		t.Fatal(err)
+	}
+	got := &corev1.Service{}
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(other), got); err != nil || len(got.Spec.Ports) != 1 || len(got.OwnerReferences) != 0 {
+		t.Errorf("another server's Service was taken over: %+v, %v", got, err)
+	}
+}
+
+func geyserEnv(c *optest.Cluster, name string) map[string]string {
+	sts := c.StatefulSet(name)
+	m := map[string]string{}
+	for _, e := range templateBedrockEnv(sts) {
+		m[e.Name] = e.Value
+	}
+	return m
+}
+
+// With a LoadBalancer Service, a Bedrock server starts once the load
+// balancer has the address Geyser advertises.
+func TestBedrockWaitsForTheLoadBalancer(t *testing.T) {
+	c := scenario(t)
+	c.Fixtures("lb-class", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "lb-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: corev1.ServiceTypeLoadBalancer}}
+	})
+	srv := optest.NewServer("geyser", "lb-class")
+	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
+	c.MustCreate(srv)
+	c.Settle()
+	if r := *c.StatefulSet("geyser").Spec.Replicas; r != 0 {
+		t.Fatalf("replicas = %d; the server waits for the load balancer's address", r)
+	}
+	s := c.Server("geyser")
+	if s.Status.Phase != v1alpha1.ServerProvisioning {
+		t.Errorf("phase while waiting for the load balancer = %s, want Provisioning", s.Status.Phase)
+	}
+	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionBedrockPublished, metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress); err != nil {
+		t.Fatal(err)
+	}
+	if c := optest.Condition(s, v1alpha1.ServerConditionReady); !strings.Contains(c.Message, "load balancer") {
+		t.Errorf("Ready says why the server waits: %+v", c)
+	}
+
+	svc := &corev1.Service{Namespace: "games", Name: "geyser"}
+	c.Read(svc)
+	if got := servicePortNames(svc); !slices.Equal(got, []string{"minecraft/TCP", "bedrock/TCP", "bedrock-rtc/UDP"}) {
+		t.Errorf("Service ports = %v", got)
+	}
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "203.0.113.7"}}
+	if err := c.Status().Update(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	if r := *c.StatefulSet("geyser").Spec.Replicas; r != 1 {
+		t.Fatalf("replicas = %d; the server starts once the address exists", r)
+	}
+	if env := geyserEnv(c, "geyser"); env["GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES"] != "203.0.113.7" {
+		t.Errorf("Geyser advertises the load balancer's address: %v", env)
+	}
+	s = c.Server("geyser")
+	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionBedrockPublished, metav1.ConditionTrue, reasonPublished); err != nil {
+		t.Fatal(err)
+	}
+	if want := []v1alpha1.ServerAddress{{Hostname: "203.0.113.7", Port: 19132}}; !reflect.DeepEqual(s.Status.BedrockAddresses, want) {
+		t.Errorf("bedrockAddresses = %+v", s.Status.BedrockAddresses)
+	}
+}
+
+// Turning Bedrock on or off changes a running server's Pod at once, with the
+// configuration it runs.
+func TestBedrockRestartsARunningServer(t *testing.T) {
+	c := scenario(t)
+	c.Fixtures("gw-class", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "gw-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Exposure.Gateway.BedrockSectionName = "bedrock"
+	})
+	srv := c.RunningServer("gb", "gw-class", nil)
+	hash := c.StatefulSet("gb").Spec.Template.Annotations[AnnotationConfigHash]
+	if len(geyserEnv(c, "gb")) != 0 {
+		t.Fatal("Geyser's environment without spec.bedrock")
+	}
+
+	optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) { s.Spec.Bedrock = &v1alpha1.Bedrock{} })
+	c.Settle()
+	sts := c.StatefulSet("gb")
+	if env := geyserEnv(c, "gb"); env["GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS"] != "true" {
+		t.Fatalf("turning Bedrock on sets Geyser's environment: %v", env)
+	}
+	if sts.Spec.Template.Annotations[AnnotationConfigHash] != hash || *sts.Spec.Replicas != 1 {
+		t.Errorf("the server keeps its configuration and runs: hash %s, replicas %d", sts.Spec.Template.Annotations[AnnotationConfigHash], *sts.Spec.Replicas)
+	}
+	route := &gatewayv1alpha1.MinecraftRoute{Namespace: "games", Name: "gb"}
+	c.Read(route)
+	if len(route.Spec.ParentRefs) != 2 || route.Spec.BedrockPort == nil {
+		t.Errorf("the route attaches to the Bedrock listener: %+v", route.Spec)
+	}
+	np := &networkingv1.NetworkPolicy{Namespace: "games", Name: "gb"}
+	c.Read(np)
+	if len(np.Spec.Ingress[0].Ports) != 3 {
+		t.Errorf("the gateway reaches the Bedrock ports: %+v", np.Spec.Ingress[0])
+	}
+
+	optest.Edit(c, c.Server("gb"), func(s *v1alpha1.MinecraftServer) { s.Spec.Bedrock = nil })
+	c.Settle()
+	if env := geyserEnv(c, "gb"); len(env) != 0 {
+		t.Errorf("turning Bedrock off removes Geyser's environment: %v", env)
+	}
+	if meta.FindStatusCondition(c.Server("gb").Status.Conditions, v1alpha1.ServerConditionBedrockPublished) != nil {
+		t.Error("BedrockPublished is set only while spec.bedrock is")
+	}
+}
+
+// The ports Service follows spec.ports at once, and goes with the last
+// published port.
+func TestPortsServiceFollowsTheSpec(t *testing.T) {
+	c := scenario(t)
+	c.Fixtures("ports-class", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "ports-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Exposure.Ports = &v1alpha1.ExposurePorts{Type: corev1.ServiceTypeLoadBalancer}
+	})
+	srv := c.RunningServer("pv", "ports-class", func(s *v1alpha1.MinecraftServer) { s.Spec.Ports = []v1alpha1.ServerPort{voicePort, highPort} })
+	key := optest.Key("pv-ports")
+	svc := &corev1.Service{}
+	if !c.Exists(key, svc) || !slices.Equal(servicePortNames(svc), []string{"voice/UDP", "high/TCP"}) {
+		t.Fatalf("ports Service = %+v", svc.Spec)
+	}
+	if err := optest.ExpectCondition(c.Server("pv"), v1alpha1.ServerConditionPortsExposed, metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending); err != nil {
+		t.Fatal(err)
+	}
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "203.0.113.9"}}
+	if err := c.Status().Update(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	s := c.Server("pv")
+	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionPortsExposed, metav1.ConditionTrue, reasonExposed); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Status.Ports) != 2 || s.Status.Ports[0].Address != "203.0.113.9" {
+		t.Errorf("status.ports = %+v", s.Status.Ports)
+	}
+
+	optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) { s.Spec.Ports = []v1alpha1.ServerPort{voicePort} })
+	c.Settle()
+	c.Read(svc)
+	if !slices.Equal(servicePortNames(svc), []string{"voice/UDP"}) {
+		t.Errorf("a removed port leaves the Service at once: %v", servicePortNames(svc))
+	}
+	optest.Edit(c, c.Server("pv"), func(s *v1alpha1.MinecraftServer) { s.Spec.Ports = nil })
+	c.Settle()
+	if c.Exists(key, &corev1.Service{}) {
+		t.Error("the ports Service goes with the last port")
+	}
+	if s := c.Server("pv"); s.Status.Ports != nil || meta.FindStatusCondition(s.Status.Conditions, v1alpha1.ServerConditionPortsExposed) != nil {
+		t.Errorf("status.ports and PortsExposed go with spec.ports: %+v", s.Status)
+	}
+}
+
+func TestNativeBedrockPorts(t *testing.T) {
+	srv := optest.Server()
+	srv.Spec.Software.Type = v1alpha1.SoftwareBedrock
+	class := serviceClass(corev1.ServiceTypeLoadBalancer)
+	svc := Service(srv, class, nil, false)
+	if !reflect.DeepEqual(svc.Spec.Ports, bedrockServicePorts()) {
+		t.Fatalf("dedicated ports: %+v", svc.Spec.Ports)
+	}
+	a := optest.Applied()
+	a.Runtime.Type = runtimev1.SoftwareBedrock
+	if v := nativeBedrockPod(a.Server, class, svc); v.wait == "" {
+		t.Fatal("started before the load balancer had an address")
+	}
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "192.0.2.8"}}
+	bds := nativeBedrockPod(a.Server, class, svc)
+	env := templateBedrockEnv(StatefulSet(srv, StatefulSetInput{Applied: a, Hash: "h", Replicas: 1, BedrockEnv: bds.env}))
+	if bds.wait != "" || len(env) != 1 || env[0].Name != runtimev1.EnvBedrockPublicIP || env[0].Value != "192.0.2.8" {
+		t.Fatalf("BDS must advertise the LB IP without Geyser: %+v", bds)
+	}
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{Hostname: "bds.example.net"}}
+	if v := nativeBedrockPod(a.Server, class, svc); v.wait == "" {
+		t.Fatal("advertised a hostname instead of an IP")
+	}
+	a.Server.Properties = []runtimev1.Property{{Name: "server-public-ip", Value: "192.0.2.9"}}
+	if v := nativeBedrockPod(a.Server, class, svc); v.wait != "" || len(v.env) > 0 {
+		t.Fatal("overrode an explicit public address")
+	}
+	a.Pod.DownloadProxy = "https://mirror.example.net/games"
+	container := StatefulSet(srv, StatefulSetInput{Applied: a, Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
+	if !slices.ContainsFunc(container.Env, func(e corev1.EnvVar) bool {
+		return e.Name == runtimev1.EnvDownloadProxy && e.Value == a.Pod.DownloadProxy
+	}) {
+		t.Fatalf("Pod missing download proxy: %v", container.Env)
+	}
+	ports := container.Ports
+	if len(ports) != 3 || ports[0].Name != "agent" || ports[1].ContainerPort != 19132 || ports[2].ContainerPort != 19132 || ports[1].Protocol != corev1.ProtocolTCP || ports[2].Protocol != corev1.ProtocolUDP {
+		t.Fatalf("Bedrock Pod ports: %+v", ports)
+	}
+	policy := NetworkPolicy(srv, class, sandbox.NetworkOptions{})
+	if game := policy.Spec.Ingress[0].Ports; len(game) != 2 || game[0].Port.IntVal != 19132 || game[1].Port.IntVal != 19132 {
+		t.Fatalf("Bedrock traffic policy: %+v", game)
+	}
+}
+
+func TestGeyserUsesManagedFloodgate(t *testing.T) {
+	s := optest.Server()
+	s.Spec.Bedrock = &v1alpha1.Bedrock{}
+	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
+	if got := bedrockPodFor(s, optest.Class(), nil); !slices.Contains(got.env, corev1.EnvVar{Name: "GEYSER_JAVA_AUTH_TYPE", Value: "floodgate"}) {
+		t.Fatalf("missing Floodgate authentication: %v", got.env)
+	}
+}
+
+func TestDedicatedBedrockGateway(t *testing.T) {
+	s := optest.Server()
+	s.Spec.Software.Type = v1alpha1.SoftwareBedrock
+	class := bedrockClass()
+	hosts := []string{"birch.example.org", "custom.example.org"}
+	r := Route(s, class, hosts, gatewayv1alpha1.ProxyProtocolV2, RouteOptions{State: RouteSleeping, WakeOnJoin: true, HoldTimeout: time.Minute})
+	if len(r.Spec.ParentRefs) != 1 || !isBedrockParent(class, r.Spec.ParentRefs[0]) || r.Spec.BackendRef.Port != 19132 || r.Spec.BedrockPort == nil || *r.Spec.BedrockPort != 19132 ||
+		r.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolNone || r.Spec.Unavailable.HoldTimeout != nil || !r.Spec.Unavailable.WakeOnJoin {
+		t.Fatalf("native route: %+v", r.Spec)
+	}
+	svc := Service(s, class, nil, false)
+	if !IsHeadless(svc) || !reflect.DeepEqual(svc.Spec.Ports, bedrockServicePorts()) {
+		t.Fatalf("backend: %+v", svc.Spec)
+	}
+	if b := nativeBedrockPod(runtimev1.ServerConfig{}, class, svc); b.wait != "" || len(b.env) != 0 {
+		t.Fatal("gateway must advertise its own address")
+	}
+	r.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("bedrock", true)}
+	r.Status.Parents[0].Conditions = append(r.Status.Parents[0].Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue})
+	st := newStatusBuilder(s, &observed{class: class, route: r}, time.Now())
+	st.routable(hosts, 19132)
+	st.bedrock(hosts, 19132)
+	if !meta.IsStatusConditionTrue(st.next.Conditions, v1alpha1.ServerConditionRoutable) || !meta.IsStatusConditionTrue(st.next.Conditions, v1alpha1.ServerConditionBedrockPublished) || len(st.next.BedrockAddresses) != 2 || !reflect.DeepEqual(st.next.Addresses, st.next.BedrockAddresses) {
+		t.Fatalf("missing Bedrock endpoints: %+v", st.next)
+	}
+	r.Generation++
+	st.bedrock(hosts, 19132)
+	if len(st.next.BedrockAddresses) != 0 || meta.IsStatusConditionTrue(st.next.Conditions, v1alpha1.ServerConditionBedrockPublished) {
+		t.Fatal("accepted stale publication")
+	}
+}
+
+func TestPrivateGeyserKeyAndReadiness(t *testing.T) {
+	s := withBedrock()
+	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
+	a := optest.Applied()
+	a.Server.ProxyProtocol = runtimev1.ProxyProtocolV2
+	settings := bedrockPodFor(s, bedrockClass(), nil).env
+	sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
+	side := sts.Spec.Template.Spec.Containers[1]
+	if side.ReadinessProbe.HTTPGet.Path != "/v1/join" || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
+		t.Fatal("sidecar configuration drift")
+	}
+	if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != "plugins/floodgate" || side.VolumeMounts[0].Name != "geyser-tmp" {
+		t.Fatalf("unexpected translator mounts: %+v", side.VolumeMounts)
+	}
+}
+
+func TestBedrockGatewaySleepWake(t *testing.T) {
+	c := scenario(t)
+	c.Fixtures("nethernet", false)
+	obj := metav1.ObjectMeta{Name: "nethernet"}
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{ObjectMeta: obj}, func(cl *v1alpha1.MinecraftServerClass) { cl.Spec.Exposure.Gateway.BedrockSectionName = "bedrock" })
+	optest.Edit(c, &v1alpha1.MinecraftRuntimeCatalog{ObjectMeta: obj}, func(cat *v1alpha1.MinecraftRuntimeCatalog) {
+		cat.Spec.Images = append(cat.Spec.Images, v1alpha1.RuntimeImage{Type: "Bedrock", Version: "1.26.71.1", Image: optest.PaperImage})
+	})
+	s := c.RunningServer("native", "nethernet", func(s *v1alpha1.MinecraftServer) {
+		s.Spec.Software = v1alpha1.Software{Type: "Bedrock", Version: "1.26.71.1"}
+		s.Spec.RunStrategy = "OnDemand"
+	})
+	optest.Edit(c, s, func(s *v1alpha1.MinecraftServer) { s.Spec.SleepRequest = "2026-12-19T00.00.00Z" })
+	c.Settle()
+	route := &gatewayv1alpha1.MinecraftRoute{Name: "native", Namespace: "games"}
+	c.Read(route)
+	if !route.Spec.Drain || len(route.Spec.ParentRefs) != 1 || route.Spec.BedrockPort == nil {
+		t.Fatalf("drain: %+v", route.Spec)
+	}
+	parent := parentStatus("bedrock", true)
+	parent.Conditions = append(parent.Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue, ObservedGeneration: route.Generation})
+	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parent}
+	if err := c.Status().Update(t.Context(), route); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	c.StopPodWhenScaledDown("native")
+	c.Settle()
+	c.Read(route)
+	if c.Server("native").Status.Phase != v1alpha1.ServerSleeping || !route.Spec.Unavailable.WakeOnJoin || route.Spec.Unavailable.HoldTimeout != nil {
+		t.Fatalf("sleep: %+v", route.Spec)
+	}
+	route.Status.WakeRequests++
+	if err := c.Status().Update(t.Context(), route); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	if *c.StatefulSet("native").Spec.Replicas != 1 || c.Server("native").Status.Phase != v1alpha1.ServerProvisioning {
+		t.Fatal("native join did not start provisioning")
+	}
+}

@@ -1,0 +1,118 @@
+package server
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+
+	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/resolve"
+	"github.com/qumine/operator/sandbox"
+	"github.com/qumine/operator/workload"
+)
+
+// gatewayNameLabel is the Gateway API's label on a Gateway's Pods.
+const gatewayNameLabel = "gateway.networking.k8s.io/gateway-name"
+
+// NetworkPolicy admits the game port and spec.bedrock's ports from the
+// gateway's Pods (gateway exposure), from anywhere (Service exposure) or
+// from the server's namespace (no exposure); the published spec.ports from
+// anywhere when the class publishes them and from the namespace otherwise;
+// ports with appProtocol http from the namespace and the operator, whose
+// proxy forwards to them; and the agent port from the operator only.
+func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
+	game := networkingv1.NetworkPolicyIngressRule{Ports: []networkingv1.NetworkPolicyPort{sandbox.Port(runtimev1.GamePort, corev1.ProtocolTCP)}}
+	if nativeBedrock(srv) {
+		game.Ports = nil
+	}
+	if nativeBedrock(srv) || srv.Spec.Bedrock != nil {
+		game.Ports = append(game.Ports, sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolTCP), sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolUDP))
+	}
+	namespace := []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector(srv.Namespace), PodSelector: &metav1.LabelSelector{}}}
+	switch {
+	case resolve.Gateway(class) != nil:
+		if srv.Spec.VoiceChat && !nativeBedrock(srv) {
+			game.Ports = append(game.Ports, sandbox.Port(voiceBridgePort, corev1.ProtocolTCP), sandbox.Port(voiceBridgePort, corev1.ProtocolUDP))
+		}
+		ref := resolve.Gateway(class).ParentRef
+		gwNamespace := srv.Namespace
+		if ref.Namespace != nil {
+			gwNamespace = string(*ref.Namespace)
+		}
+		game.From = []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: sandbox.NamespaceSelector(gwNamespace),
+			PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{gatewayNameLabel: string(ref.Name)}},
+		}}
+	case resolve.ServiceExposure(class) != nil:
+		// Load balancers and node ports reach the Pod from addresses the
+		// cluster does not know in advance.
+	default:
+		game.From = namespace
+	}
+	ingress := []networkingv1.NetworkPolicyIngressRule{game}
+	var published, http []networkingv1.NetworkPolicyPort
+	if ns := opts.ServerMetricsNamespace; ns != "" {
+		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{
+			From:  []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector(ns), PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"qumine.io/scrape": "true"}}}},
+			Ports: []networkingv1.NetworkPolicyPort{sandbox.Port(resolve.ServerMetricsPort, corev1.ProtocolTCP)},
+		})
+	}
+	for _, p := range srv.Spec.Ports {
+		// Never widen access while a port change waits for a new Pod.
+		if opts.ServerMetricsNamespace != "" && p.Port == resolve.ServerMetricsPort {
+			continue
+		}
+		port := sandbox.Port(int(p.Port), corev1.Protocol(p.Protocol))
+		if p.AppProtocol == "" {
+			published = append(published, port)
+		} else {
+			http = append(http, port)
+		}
+	}
+	if len(published) > 0 {
+		rule := networkingv1.NetworkPolicyIngressRule{Ports: published}
+		if !portsExposed(class) {
+			rule.From = namespace
+		}
+		ingress = append(ingress, rule)
+	}
+	if len(http) > 0 {
+		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{From: namespace, Ports: http}, sandbox.OperatorIngress(opts, http...))
+	}
+	egress := []networkingv1.NetworkPolicyEgressRule{{}}
+	if class.Spec.Network == nil || class.Spec.Network.Egress != v1alpha1.EgressUnrestricted {
+		egress = sandbox.DownloadEgress(opts)
+	}
+	return networkPolicy(srv, policyName(srv), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
+}
+
+func networkPolicy(srv *v1alpha1.MinecraftServer, name, component string, pods map[string]string,
+	ingress []networkingv1.NetworkPolicyIngressRule, egress []networkingv1.NetworkPolicyEgressRule) *networkingv1.NetworkPolicy {
+	return &networkingv1.NetworkPolicy{
+		APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy",
+		ObjectMeta: workload.ObjectMeta(srv, name, component, true),
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: pods},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress:     ingress,
+			Egress:      egress,
+		},
+	}
+}
+
+func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
+	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "files"}
+	return networkPolicy(srv, srv.Name+"-files", "files", pods,
+		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
+}
+
+func JobNetworkPolicyName(srv *v1alpha1.MinecraftServer) string { return srv.Name + "-jobs" }
+
+// JobNetworkPolicy gives Job Pods public egress: restores download archives.
+func JobNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
+	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "job"}
+	return networkPolicy(srv, JobNetworkPolicyName(srv), "job", pods, nil, sandbox.DownloadEgress(opts))
+}

@@ -1,0 +1,126 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import ControlRoom from './ControlRoom.astro';
+const { hero } = Astro.locals.starlightRoute.entry.data;
+const strategies = [
+  ['Always', 'Keep the server running between sessions.'],
+  ['OnDemand', 'Sleep after the idle timeout. Wake on join with Gateway.'],
+  ['Stopped', 'Stop the game and keep the world on disk.'],
+];
+const guides = [
+  ['Connect through Gateway', 'Give worlds their own hostnames and enable wake-on-join.', 'helm/#pair-with-qumine-gateway'],
+  ['Welcome Bedrock players', 'Choose a dedicated Bedrock world or cross-play on Java.', 'reference/#bedrock-players-on-java'],
+  ['Import a server pack', 'Use a verified ZIP archive or update a Modrinth pack.', 'reference/#server-zip-imports'],
+  ['Recover a world', 'Choose a backup and follow the restore to a new volume.', 'lifecycle/#versioned-recovery'],
+  ['Track performance', 'Find tick times, memory use and player counts.', 'stats/'],
+  ['Troubleshoot startup', 'Check progress, storage and the game logs.', 'troubleshooting/'],
+];
+---
+<section class="intro">
+  <div>
+    <h1 id="_top" data-page-title>{hero?.title}</h1>
+    <p class="tagline">{hero?.tagline}</p>
+    <div class="start">
+      <a href="/docs/">Create your first server</a>
+      <a href="#strategy">See how it works <span aria-hidden="true">↓</span></a>
+    </div>
+  </div>
+  <ControlRoom />
+</section>
+
+<section id="strategy">
+  <div>
+    <h2>When should the server run?</h2>
+    <p>Try a different run strategy for the quickstart world. Run the command in your terminal to apply it.</p>
+    <fieldset>
+      <legend>Choose a run strategy</legend>
+      {strategies.map(([name, detail], i) => (
+        <label>
+          <input type="radio" name="strategy" value={name} checked={i === 0} />
+          <span><code>{name}</code><small>{detail}</small></span>
+        </label>
+      ))}
+    </fieldset>
+    <a class="guide" href="/docs/lifecycle/">Explore the server lifecycle</a>
+  </div>
+  <div class="example" aria-live="polite">
+    {strategies.map(([name]) => (
+      <div data-strategy={name}>
+        <Code wrap lang="sh" title="survival" code={`kubectl -n default patch minecraftserver survival --type=merge -p '${JSON.stringify({ spec: { runStrategy: name } })}'`} />
+        {name === 'OnDemand' && <p>Requires a <a href="/docs/helm/#pair-with-qumine-gateway">server class with Gateway enabled</a>. The quickstart’s local class keeps the server running.</p>}
+      </div>
+    ))}
+  </div>
+</section>
+
+<nav aria-label="Operator guides">
+  <h2>What would you like to do?</h2>
+  <div class="guides">
+    {guides.map(([title, detail, path]) => (
+      <a href={'/docs/' + path}><strong>{title}</strong><span>{detail}</span></a>
+    ))}
+  </div>
+  <div class="more">
+    <a href="/docs/reference/">Operator reference</a>
+    <a href="/docs/values/">Helm values</a>
+    <a href="/docs/changelog/">Changelog</a>
+    <a href="/docs/contributing/">Contribute</a>
+  </div>
+</nav>
+<small class="credit">Block textures by <a href="https://github.com/Poudingue/Vanilla-Normals-Renewed">Vanilla Normals Renewed</a> and <a href="https://opengameart.org/content/16x16-block-texture-set">ARoachIFoundOnMyPillow</a></small>
+
+<style>
+  .intro, #strategy {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: clamp(2rem, 4vw, 5rem);
+    align-items: center;
+    padding-block: clamp(2.25rem, 5vw, 4rem);
+  }
+  #strategy, nav { border-top: 1px solid var(--sl-color-hairline); }
+  h1,h2,strong { font-family: 'Outfit Variable', var(--sl-font); color: var(--sl-color-white); }
+  h1 { font-size: clamp(2.4rem, 4.65vw, 4rem); letter-spacing: -.048em; line-height: 1.02; text-wrap: balance; }
+  h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); letter-spacing: -.035em; line-height: 1.14; }
+  p { max-width: 44ch; font-size: 1.04rem; line-height: 1.6; margin: 1rem 0; }
+  .tagline { font-size: clamp(1.05rem, 1.4vw, 1.18rem); margin-block: 1.45rem 1.85rem; }
+  a { color: var(--sl-color-text-accent); font-weight: 600; text-underline-offset: .25em; }
+  .start, .more { display: flex; align-items: center; gap: 1rem 1.6rem; flex-wrap: wrap; }
+  .start a { text-decoration: none; }
+  .start a:first-child { background: var(--sl-color-text-accent); color: var(--sl-color-black); padding: .8rem 1.2rem; border-radius: .6rem; }
+  .start a:first-child:hover { filter: brightness(1.12); }
+  .start a:last-child { color: var(--sl-color-white); }
+  .start span { color: var(--sl-color-text-accent); padding-inline-start: .22em; }
+  .start a:last-child:hover, .more a:hover, .guides a:hover strong { text-decoration: underline; }
+  #strategy { scroll-margin-top: var(--sl-nav-height); }
+  fieldset { display: grid; gap: .45rem; min-width: 0; border: 0; padding: 0; margin: 1.4rem 0 1rem; }
+  legend { padding: 0; font-size: .92rem; margin-bottom: .55rem; font-weight: 600; }
+  label { display: flex; gap: .9rem; align-items: center; padding: .8rem 1rem; cursor: pointer; border-radius: .5rem; }
+  label:hover { background: var(--sl-color-bg-sidebar); }
+  label:has(:checked) { background: var(--sl-color-accent-low); }
+  label:focus-within { outline: 2px solid var(--sl-color-text-accent); outline-offset: 1px; }
+  input { width: 1.1rem; height: 1.1rem; accent-color: var(--sl-color-text-accent); flex-shrink: 0; }
+  code { font-size: .91em; color: var(--sl-color-white); }
+  label code { font-weight: 600; overflow-wrap: anywhere; }
+  small { display: block; font-size: .91rem; }
+  .guide { font-size: .97rem; }
+  .example { min-width: 0; }
+  #strategy:has([value="Always"]:checked) [data-strategy]:not([data-strategy="Always"]),
+  #strategy:has([value="OnDemand"]:checked) [data-strategy]:not([data-strategy="OnDemand"]),
+  #strategy:has([value="Stopped"]:checked) [data-strategy]:not([data-strategy="Stopped"]) { display: none; }
+  nav { padding-block: 3rem 1.5rem; }
+  .guides { display: grid; grid-template-columns: 1fr 1fr; gap: 0 4rem; margin: 1rem 0 2rem; }
+  .guides a { display: grid; gap: .22rem; padding: 1.2rem 0; border-bottom: 1px solid var(--sl-color-hairline); text-decoration: none; }
+  strong { font-size: 1.2rem; font-weight: 600; color: var(--sl-color-text-accent); }
+  .guides span { font-weight: 400; color: var(--sl-color-text); }
+  .more a { font-size: .95rem; text-decoration: none; }
+  .credit, .credit a { font-size: .82rem; color: var(--sl-color-gray-3); font-weight: 400; }
+  @media(max-width: 52rem) {
+    .intro,#strategy,.guides { grid-template-columns: minmax(0,1fr); }
+    h1 { font-size: clamp(2.25rem, 11.7vw, 3.5rem); }
+    .intro { padding-top: 1.4rem; }
+    .intro :global(figure) { max-width: 33rem; justify-self: center; }
+    .tagline { margin-block: 1rem 1.3rem; }
+    .start { gap: .8rem 1.25rem; }
+    #strategy { gap: 1.35rem; }
+  }
+</style>

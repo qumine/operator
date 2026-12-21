@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+- name: Ask the QuMine community on Discord
+  url: https://discord.gg/BaHJGws575
+  about: Ask about installation, managing worlds or restoring backups in the support forum.
+- name: Report a security concern privately
+  url: https://github.com/qumine/operator/blob/main/SECURITY.md
+  about: Use GitHub’s private reporting form for security concerns.

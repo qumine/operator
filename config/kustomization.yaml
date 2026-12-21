@@ -1,0 +1,7 @@
+resources:
+- rbac/role.yaml
+- rbac/user-roles.yaml
+- manager/manager.yaml
+- policy/minecraftbackup-trigger.yaml
+configurations:
+- kustomizeconfig.yaml

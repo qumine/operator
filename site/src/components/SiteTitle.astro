@@ -1,0 +1,13 @@
+---
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+<a class="wordmark" href={siteTitleHref} aria-label={siteTitle}>
+  <img src={import.meta.env.BASE_URL + 'images/operator-icon.png'} alt="" width="36" height="36" />
+  <span translate="no">QuMine <b>Operator</b></span>
+</a>
+<style>
+  .wordmark { display: flex; gap: .6rem; align-items: center; color: var(--sl-color-white); text-decoration: none;
+    font-size: 1.18rem; font-weight: 740; letter-spacing: -.05em; line-height: 1; white-space: nowrap; }
+  b { color: var(--sl-color-text-accent); font-weight: 630; }
+  @media(max-width: 25rem) { .wordmark { font-size: 1rem; gap: .35rem; } }
+</style>
