@@ -340,7 +340,11 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			u := rt.Spec.Unavailable
-			stopped := rt.Spec.Drain && u.HoldTimeout == nil && !u.WakeOnJoin && u.MOTD == "Offline"
+			want := gatewayv1alpha1.MOTD("Server failed to start")
+			if tt.replicas == 0 && tt.why == "" {
+				want = "Restoring the world"
+			}
+			stopped := rt.Spec.Drain && u.HoldTimeout == nil && !u.WakeOnJoin && u.MOTD == want
 			if stopped != (tt.replicas == 0) || rt.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 || len(rt.Spec.ParentRefs) != 1 {
 				t.Errorf("route drain %v, %+v, proxy %s, parents %v; want stopped %v with its references kept",
 					rt.Spec.Drain, *u, rt.Spec.ProxyProtocol, rt.Spec.ParentRefs, tt.replicas == 0)

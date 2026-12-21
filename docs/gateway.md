@@ -89,9 +89,38 @@ During startup or sleep the managed Java hold uses the class startup timeout cap
 
 If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Service exposure and the effective strategy is Always. Check [lifecycle status](lifecycle.md#control-a-world). For `GatewayUnavailable` check integration and CRDs.
 
+## Customize lifecycle messages
+
+Update the Operator CRDs and controller before using the new fields. Set `spec.messages` on a MinecraftServerClass for shared text or on a MinecraftServer for one world. Each nonempty world field overrides the corresponding class field. Missing fields use built-in text. For example, to change the list entry and retry instructions during a restore, add this to either resource.
+
+```yaml
+spec:
+  messages:
+    restoring:
+      motd: "Restoring survival"
+      disconnectMessage: "Try again after the restore finishes."
+    stopped:
+      motd: "Scheduled maintenance"
+      disconnectMessage: "Back at 18:00 UTC."
+```
+
+| Message | When Gateway uses it for an unavailable backend |
+| --- | --- |
+| `provisioning` | Waiting for the Pod or its first server container |
+| `starting` | The game is loading or retrying |
+| `updating` | Checking an update, taking its backup or rolling out the replacement |
+| `restoring` | A restore holds the world |
+| `stopped` | The owner stopped the server for maintenance |
+| `sleeping` | An OnDemand world is draining for sleep or asleep |
+| `failed` | Startup failed, for example during a crash loop or an image pull failure |
+
+A stopped, restoring or failed route asks Gateway to release held joins. A running retry can accept holds again. Operator keeps Pod errors and logs out of player messages. Treat all configured text as public. Check the server conditions for diagnostics. A world without a route, including a new backup import before initial provisioning, has no Gateway response.
+
+The legacy world `spec.stoppedMessage` still replaces the entire class stopped message. World `spec.messages.stopped` fields apply last. These settings leave the live game's MOTD, server list hints and standalone operation unchanged.
+
 ## Customize the server list
 
-Upgrade Gateway and its MinecraftRoute CRD to v0.3.1 and update the Operator CRDs and controller before setting `spec.serverList`. Existing worlds can leave it unset. The Operator continues to select the sleeping, starting and stopped messages from the class and honors the world's `spec.stoppedMessage`.
+Upgrade Gateway and its MinecraftRoute CRD to v0.3.1 and update the Operator CRDs and controller before setting `spec.serverList`. Existing worlds can leave it unset.
 
 For example, add these defaults to a MinecraftServerClass with Java and Bedrock listeners. Choose a Bedrock pair that matches your backend.
 

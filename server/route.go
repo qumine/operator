@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -18,21 +19,28 @@ import (
 type RouteState string
 
 const (
-	RouteStarting RouteState = "Starting"
-	RouteSleeping RouteState = "Sleeping"
-	RouteStopped  RouteState = "Stopped"
+	RouteProvisioning RouteState = "Provisioning"
+	RouteUpdating     RouteState = "Updating"
+	RouteRestoring    RouteState = "Restoring"
+	RouteFailed       RouteState = "Failed"
+	RouteStarting     RouteState = "Starting"
+	RouteSleeping     RouteState = "Sleeping"
+	RouteStopped      RouteState = "Stopped"
 )
 
 var (
-	defaultStarting = v1alpha1.StateMessage{MOTD: "Starting - try again in a moment", DisconnectMessage: "The server is starting. Try again in a moment."}
-	defaultSleeping = v1alpha1.StateMessage{MOTD: "Sleeping - join to wake it up", DisconnectMessage: "The server is starting. Try again in about a minute."}
-	defaultStopped  = v1alpha1.StateMessage{MOTD: "Offline", DisconnectMessage: "This server is offline."}
+	defaultProvisioning = v1alpha1.StateMessage{MOTD: "Preparing the server", DisconnectMessage: "The server is being prepared. Try again in a few minutes."}
+	defaultUpdating     = v1alpha1.StateMessage{MOTD: "Updating the server", DisconnectMessage: "The server is updating. Try again in a few minutes."}
+	defaultRestoring    = v1alpha1.StateMessage{MOTD: "Restoring the world", DisconnectMessage: "The world is being restored. Try again later."}
+	defaultFailed       = v1alpha1.StateMessage{MOTD: "Server failed to start", DisconnectMessage: "The server could not start. Try again later or contact the server owner."}
+	defaultStarting     = v1alpha1.StateMessage{MOTD: "Starting - try again in a moment", DisconnectMessage: "The server is starting. Try again in a moment."}
+	defaultSleeping     = v1alpha1.StateMessage{MOTD: "Sleeping - join to wake it up", DisconnectMessage: "The server is starting. Try again in about a minute."}
+	defaultStopped      = v1alpha1.StateMessage{MOTD: "Offline", DisconnectMessage: "This server is offline."}
 )
 
 type RouteOptions struct {
 	State RouteState
-	// HoldTimeout applies only while the server starts or sleeps, never
-	// while it is stopped.
+	// HoldTimeout applies to sleep and startup, including updates.
 	HoldTimeout      time.Duration
 	Drain            bool
 	WakeOnJoin       bool
@@ -98,10 +106,14 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 // StoppedRoute is route with the stopped response. It keeps the route's
 // references and proxy protocol, so it needs no class.
 func StoppedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute) *gatewayv1alpha1.MinecraftRoute {
+	return drainedRoute(srv, class, route, RouteStopped)
+}
+
+func drainedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute, state RouteState) *gatewayv1alpha1.MinecraftRoute {
 	m := workload.ObjectMeta(srv, RouteName(srv), "route", true)
 	m.ResourceVersion = route.ResourceVersion
 	spec := *route.Spec.DeepCopy()
-	spec.Unavailable = unavailable(srv, class, RouteOptions{State: RouteStopped}, spec.BedrockPort != nil)
+	spec.Unavailable = unavailable(srv, class, RouteOptions{State: state}, spec.BedrockPort != nil)
 	spec.Drain, spec.ActivityReportInterval = true, nil
 	return &gatewayv1alpha1.MinecraftRoute{
 		APIVersion: gatewayv1alpha1.SchemeGroupVersion.String(), Kind: "MinecraftRoute",
@@ -140,26 +152,91 @@ func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 }
 
 func routeHoldTimeout(opts RouteOptions) *metav1.Duration {
-	if opts.State == RouteStopped || opts.HoldTimeout <= 0 {
+	if opts.State == RouteStopped || opts.State == RouteFailed || opts.State == RouteRestoring || opts.HoldTimeout <= 0 {
 		return nil
 	}
 	return &metav1.Duration{Duration: opts.HoldTimeout}
 }
 
 func message(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, state RouteState) v1alpha1.StateMessage {
-	var msgs v1alpha1.ClassMessages
-	if class != nil && class.Spec.Messages != nil {
-		msgs = *class.Spec.Messages
+	var defaults *v1alpha1.ClassMessages
+	if class != nil {
+		defaults = class.Spec.Messages
 	}
-	def, set := defaultStarting, msgs.Starting
+	msg, set := stateText(defaults, state)
+	if state == RouteStopped && srv.Spec.StoppedMessage != nil {
+		// The legacy field replaces the whole class message.
+		set = srv.Spec.StoppedMessage
+	}
+	_, override := stateText(srv.Spec.Messages, state)
+	for _, layer := range []*v1alpha1.StateMessage{set, override} {
+		if layer != nil {
+			msg.MOTD = cmp.Or(layer.MOTD, msg.MOTD)
+			msg.DisconnectMessage = cmp.Or(layer.DisconnectMessage, msg.DisconnectMessage)
+		}
+	}
+	return msg
+}
+
+func stateText(m *v1alpha1.ClassMessages, state RouteState) (v1alpha1.StateMessage, *v1alpha1.StateMessage) {
+	if m == nil {
+		m = &v1alpha1.ClassMessages{}
+	}
 	switch state {
+	case RouteProvisioning:
+		return defaultProvisioning, m.Provisioning
+	case RouteUpdating:
+		return defaultUpdating, m.Updating
+	case RouteRestoring:
+		return defaultRestoring, m.Restoring
+	case RouteFailed:
+		return defaultFailed, m.Failed
 	case RouteSleeping:
-		def, set = defaultSleeping, msgs.Sleeping
+		return defaultSleeping, m.Sleeping
 	case RouteStopped:
-		def, set = defaultStopped, cmp.Or(srv.Spec.StoppedMessage, msgs.Stopped)
+		return defaultStopped, m.Stopped
+	default:
+		return defaultStarting, m.Starting
 	}
-	if set == nil {
-		return def
+}
+
+// startupState only refines the unavailable response for an awake route.
+// Ignore exits from an old template and previous attempts once a retry runs.
+func startupState(obs *observed, tmpl appliedTemplate, plan updatePlan) RouteState {
+	pod := obs.pod
+	if obs.sts != nil && tmpl.hash != obs.appliedHash ||
+		pod != nil && (pod.Annotations[AnnotationConfigHash] != "" && pod.Annotations[AnnotationConfigHash] != tmpl.hash ||
+			pod.Annotations[AnnotationRestartRequest] != tmpl.token) {
+		return RouteUpdating
 	}
-	return v1alpha1.StateMessage{MOTD: cmp.Or(set.MOTD, def.MOTD), DisconnectMessage: cmp.Or(set.DisconnectMessage, def.DisconnectMessage)}
+	if pod != nil && pod.DeletionTimestamp == nil && !workload.Ready(pod) {
+		if pod.Status.Phase == corev1.PodFailed || startupFailed(workload.ServerContainer(pod)) {
+			return RouteFailed
+		}
+	}
+	if plan.backupGate == gateRunning || plan.checkReason == v1alpha1.ServerReasonCheckingContent {
+		return RouteUpdating
+	}
+	if obs.sts != nil && obs.sts.Status.CurrentRevision != "" && obs.sts.Status.UpdateRevision != "" &&
+		obs.sts.Status.CurrentRevision != obs.sts.Status.UpdateRevision {
+		return RouteUpdating
+	}
+	if waitingForContainer(pod) {
+		return RouteProvisioning
+	}
+	return RouteStarting
+}
+
+func startupFailed(cs *corev1.ContainerStatus) bool {
+	if cs == nil || cs.State.Running != nil {
+		return false
+	}
+	if w := cs.State.Waiting; w != nil {
+		switch w.Reason {
+		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
+			return true
+		}
+	}
+	t := cmp.Or(cs.State.Terminated, cs.LastTerminationState.Terminated)
+	return t != nil && t.ExitCode != 0
 }

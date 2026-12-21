@@ -96,6 +96,8 @@ Omit exposure for namespace-only access. Use Always or Stopped with these classe
 
 ## Pair with QuMine Gateway
 
+Update the Operator CRDs and controller to configure [lifecycle messages](gateway.md#customize-lifecycle-messages) on classes and worlds. Standalone installs need no Gateway permissions.
+
 For optional [server list settings](gateway.md#customize-the-server-list), update the Operator CRDs and install Gateway v0.3.1 with its matching MinecraftRoute CRD. No additional Helm values or permissions are needed.
 
 Follow [Publish a world and wake it on join](gateway.md) to install the Gateway API prerequisites, restrict route attachment, enable integration and verify a managed hostname. The operator writes routes and observes activity. Gateway handles player traffic.

@@ -311,7 +311,7 @@ func TestFailedUpdateBackupNeverStartsAnOlderRuntime(t *testing.T) {
 			// a start that never comes.
 			route := &gatewayv1alpha1.MinecraftRoute{Namespace: "games", Name: "kept-back"}
 			w.Read(route)
-			if !route.Spec.Drain || route.Spec.Unavailable.MOTD != "Offline" || route.Spec.Unavailable.HoldTimeout != nil {
+			if !route.Spec.Drain || route.Spec.Unavailable.MOTD != "Server failed to start" || route.Spec.Unavailable.HoldTimeout != nil {
 				t.Errorf("route drain %v, motd %q, hold %v; want it stopped", route.Spec.Drain, route.Spec.Unavailable.MOTD, route.Spec.Unavailable.HoldTimeout)
 			}
 		})
