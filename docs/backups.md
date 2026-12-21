@@ -84,6 +84,8 @@ Final keys are `<prefix>/<namespace>/<server UID>/<backup UID>`. Preserve full k
 
 Server namespaces receive short-lived upload URLs. Allow multipart uploads for up to six hours. The archive must fit the volume size. Use snapshots above 500 GiB. Upgrade Operator before Server 0.1.0 so the agent receives its trusted backup origin. A live upload may wait for Secret projection.
 
+With Server v0.3.0 or later, the agent stops a [live backup](https://server.qumine.io/docs/backups/#live-backup) of a running Java world after 30 minutes, including all uploads. The backup then fails. Operator cannot change this limit yet. If a world needs longer, stop the server before the backup or use a [VolumeSnapshot location](#csi-snapshots-instead).
+
 ## Verification
 
 A verification Job in the operator namespace hashes the staged object before conditional copy. Restores check the archive checksum again. Inspect the backup conditions and Job events if verification stalls.
