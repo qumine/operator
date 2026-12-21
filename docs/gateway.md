@@ -99,8 +99,8 @@ For example, add these defaults to a MinecraftServerClass with Java and Bedrock 
 spec:
   serverList:
     javaMaxPlayers: 20
-    bedrockVersion: "1.21.0"
-    bedrockProtocol: 685
+    bedrockVersion: "26.60"
+    bedrockProtocol: 944
 ```
 
 To show 40 slots for one world, add the following to its MinecraftServer. It inherits the class's Bedrock hints and any class icon.
