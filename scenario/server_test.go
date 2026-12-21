@@ -291,7 +291,7 @@ func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
 	omitted := srv.DeepCopy()
 	mustCreate(t, srv)
 	stored := getServer(t, name)
-	if stored.Spec.JVM == nil || stored.Spec.JVM.HeapPercentage == 0 || stored.Spec.Resources == nil || stored.Spec.RunStrategy == "" {
+	if stored.Spec.JVM == nil || stored.Spec.JVM.HeapPercentage != 0 || stored.Spec.Resources == nil || stored.Spec.RunStrategy == "" {
 		t.Fatalf("the API server did not default the spec: %+v", stored.Spec)
 	}
 	in := resolve.Input{Class: &v1alpha1.MinecraftServerClass{}, Catalog: &v1alpha1.MinecraftRuntimeCatalog{}}
@@ -304,7 +304,7 @@ func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
 	want := resolve.Compute(in)
 	in.Server = stored
 	got := resolve.Compute(in)
-	if want.Desired == nil || !equality.Semantic.DeepEqual(got, want) {
+	if want.Desired == nil || !want.Desired.Server.JVM.AdaptiveHeap || !equality.Semantic.DeepEqual(got, want) {
 		g, _ := json.Marshal(got)
 		w, _ := json.Marshal(want)
 		t.Errorf("resolved from the defaulted server:\n%s\nfrom the server as created:\n%s", g, w)

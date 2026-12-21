@@ -16,7 +16,7 @@ The chart installs six qumine.io resource definitions, the controller, managemen
 
 ## Upgrade precautions
 
-Follow the [upgrade and rollback guide](upgrades.md) to apply CRDs and update the controller in order. Helm retains CRDs on uninstall.
+Follow the [upgrade and rollback guide](upgrades.md) to apply CRDs and update the controller in order. Helm retains CRDs on uninstall. The updated MinecraftServer CRD leaves the heap percentage unset for [adaptive Java heap sizing](software.md#java-heap-sizing).
 
 ## Server packs
 

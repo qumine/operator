@@ -34,7 +34,6 @@ const (
 	defaultIdleTimeout     = 15 * time.Minute
 	DefaultStopGracePeriod = 2 * time.Minute
 	DefaultStartupTimeout  = 10 * time.Minute
-	defaultHeapPercentage  = 75
 	defaultTimeZone        = "UTC"
 )
 
@@ -629,15 +628,18 @@ func game(in Input) runtimev1.Game {
 }
 
 func jvm(in Input) runtimev1.JVM {
-	j := runtimev1.JVM{GarbageCollector: runtimev1.GarbageCollectorG1, HeapPercentage: defaultHeapPercentage}
+	j := runtimev1.JVM{GarbageCollector: runtimev1.GarbageCollectorG1}
 	if s := in.Server.Spec.JVM; s != nil {
 		if s.GarbageCollector != "" {
 			j.GarbageCollector = runtimev1.GarbageCollector(s.GarbageCollector)
 		}
-		if s.HeapPercentage != 0 {
-			j.HeapPercentage = s.HeapPercentage
-		}
+		j.HeapPercentage = s.HeapPercentage
 		j.SystemProperties = systemPropertiesOf(s.SystemProperties)
+	}
+	if j.HeapPercentage == 0 {
+		// Older agents ignore AdaptiveHeap and require a numeric percentage.
+		j.AdaptiveHeap = true
+		j.HeapPercentage = 75
 	}
 	return j
 }

@@ -13,6 +13,8 @@ The [stats proxy](stats.md) can expose player names alongside TPS and MSPT. Revi
 
 For [terrain resets](backups.md#resetting-terrain-in-a-restored-world), upgrade the restore image, the MinecraftRestore CRD and every operator replica before enabling the option. No Gateway is required.
 
+For [adaptive Java heap sizing](software.md#java-heap-sizing), update the MinecraftServer CRD and controller and select a compatible Server image. The old CRD wrote `spec.jvm.heapPercentage: 75` even when the manifest omitted it. Stored percentages stay fixed. To switch an existing server, remove the field from the live resource and any managed manifest after upgrading the CRD. Check the stored spec after applying the change. The next rollout reuses the world volume. Older agents and controllers use 75% when the field is absent.
+
 The `qumine-operator` ServiceAccount disables automatic token mounting. The controller Pod explicitly requests its API token. Reserve this account for the controller. If you reuse it for a custom workload, review that workload’s identity before upgrading.
 
 Upgrading from a release without the explicit token mount restarts the controller Pods. Upgrade or roll back the complete Helm release so the Deployment and ServiceAccount stay together. A Deployment-only rollback to a template that inherits the account default can leave new Pods without API access. For staged manifest updates, see [controller identity](controllers.md#controller-identity).

@@ -6,6 +6,22 @@ Each `MinecraftRuntimeCatalog` entry names a game, version, world data version a
 
 Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. The optional `spec.bedrock` translator below is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
 
+## Java heap sizing
+
+Leave `spec.jvm.heapPercentage` unset to let the Server agent choose the maximum Java heap at startup from the container memory limit. The [Server sizing guide](https://server.qumine.io/docs/runtime/#jvm-sizing) describes the curve. At the default `spec.resources.memory: 2Gi`, a compatible agent targets 65%. At 8 GiB it targets 85%. The remaining memory covers the agent, JVM native allocations and other container costs.
+
+To keep a fixed share, supply an integer from 25 to 90 on the `MinecraftServer`. For example, this sets a 6 GiB maximum heap target in an 8 GiB container.
+
+```yaml
+spec:
+  resources:
+    memory: 8Gi
+  jvm:
+    heapPercentage: 75
+```
+
+The standalone Server chart accepts the string `auto`. On a `MinecraftServer`, remove the field to select adaptive sizing. The class update policy controls when changes roll out. Check [live stats](stats.md) for the actual maximum after startup.
+
 ## Flexible Java catalogs
 
 An administrator chooses which Java images can resolve additional versions. `spec.images` holds the tested defaults. Each active distribution in that list can request another exact version if the catalog also provides a matching digest under `spec.javaRuntimes`. A catalog without this field keeps its original restrictions. Deprecated entries cannot be selected through fallback. Bedrock and Pumpkin always need explicit native entries.

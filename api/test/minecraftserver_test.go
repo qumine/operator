@@ -231,7 +231,7 @@ spec:
 	if s.Spec.Storage == nil || s.Spec.Storage.Size == nil || s.Spec.Storage.Size.String() != "10Gi" {
 		t.Errorf("storage default = %+v", s.Spec.Storage)
 	}
-	if s.Spec.JVM == nil || s.Spec.JVM.HeapPercentage != 75 || s.Spec.JVM.GarbageCollector != quminev1alpha1.GarbageCollectorG1 {
+	if s.Spec.JVM == nil || s.Spec.JVM.HeapPercentage != 0 || s.Spec.JVM.GarbageCollector != quminev1alpha1.GarbageCollectorG1 {
 		t.Errorf("jvm defaults = %+v", s.Spec.JVM)
 	}
 	if s.Spec.IdleTimeout == nil || s.Spec.IdleTimeout.Duration.String() != "15m0s" {

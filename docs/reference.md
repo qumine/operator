@@ -9,7 +9,7 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 ## Configuration
 
 - [Helm values and defaults](https://operator.qumine.io/docs/values/) · [Controller flags](flags.md) · [Kubernetes manifests](manifests.md)
-- [Runtime selection and pack upgrades](software.md) · [Bedrock and cross-play](bedrock.md)
+- [Runtime selection and pack upgrades](software.md) · [Java heap sizing](software.md#java-heap-sizing) · [Bedrock and cross-play](bedrock.md)
 - [Controllers and storage](controllers.md) · [Management proxy](proxy.md) · [Backup storage](backups.md)
 - [Server lifecycle](lifecycle.md) · [Live stats](stats.md) · [Troubleshooting](troubleshooting.md)
 

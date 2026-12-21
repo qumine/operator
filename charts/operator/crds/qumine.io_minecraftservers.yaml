@@ -667,11 +667,10 @@ spec:
                     - ZGC
                     type: string
                   heapPercentage:
-                    default: 75
                     description: |-
-                      heapPercentage is the share of resources.memory given to the Java heap
-                      (-XX:MaxRAMPercentage). The rest covers metaspace, thread stacks,
-                      direct buffers and the agent. Defaults to 75.
+                      heapPercentage fixes the maximum Java heap as a percentage of
+                      resources.memory. Omit it for adaptive sizing at startup. Older
+                      runtime images use 75% when omitted.
                     format: int32
                     maximum: 90
                     minimum: 25
@@ -1001,9 +1000,8 @@ spec:
                     - type: string
                     default: 2Gi
                     description: |-
-                      memory is both the memory request and limit of the server container,
-                      so servers never compete for memory. The Java heap is
-                      jvm.heapPercentage of it. Defaults to 2Gi.
+                      memory is both the memory request and limit of the server container.
+                      Java runtimes size the heap from this limit. Defaults to 2Gi.
                     maxLength: 32
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1222,9 +1220,9 @@ spec:
                 && (!has(self.configs) || size(self.configs)==0))'
             - message: Bedrock and Pumpkin have no JVM settings to override
               rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || !has(self.jvm)
-                || (self.jvm.heapPercentage == 75 && self.jvm.garbageCollector ==
-                ''G1'' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties)
-                == 0))'
+                || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75)
+                && self.jvm.garbageCollector == ''G1'' && (!has(self.jvm.systemProperties)
+                || size(self.jvm.systemProperties) == 0))'
             - message: Bedrock supports Survival, Creative and Adventure as default
                 modes and cannot create hardcore worlds
               rule: self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore)
