@@ -129,6 +129,9 @@ func TestMinecraftServerClassInvalid(t *testing.T) {
 		{"tiny automatic backup retention", func(o map[string]any) {
 			set(o, "10m", "spec", "backups", "automaticBackupRetention")
 		}, "automaticBackupRetention must be between 1h and 8760h"},
+		{"live backup longer than its upload URLs", func(o map[string]any) {
+			set(o, "7h", "spec", "backups", "liveBackupTimeout")
+		}, "liveBackupTimeout must be between 1m and 6h"},
 		{"startup timeout too long", func(o map[string]any) { set(o, "3h", "spec", "lifecycle", "startupTimeout") }, "startupTimeout must be between 1m and 2h"},
 		{"stop grace period too short", func(o map[string]any) {
 			set(o, "5s", "spec", "lifecycle", "stopGracePeriod")

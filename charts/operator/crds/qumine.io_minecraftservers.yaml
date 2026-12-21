@@ -1385,6 +1385,18 @@ spec:
                   voiceChat enables the internal Simple Voice Chat relay. Requires
                   gateway exposure, a voice listener and a compatible runtime.
                 type: boolean
+              worldPolicy:
+                description: |-
+                  worldPolicy guards starts of an initialized world. RequireExisting
+                  makes the agent refuse to start when the saved world is missing or
+                  empty, for example after a wrong volume mount. First starts and
+                  new-world restores still create a world. Once it exists, the check
+                  applies from the next start. Needs Server 0.3.0 or newer. Older
+                  agents ignore it. Defaults to Auto, which starts without this check.
+                enum:
+                - Auto
+                - RequireExisting
+                type: string
             required:
             - software
             type: object

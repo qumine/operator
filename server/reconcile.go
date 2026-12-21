@@ -175,7 +175,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		ServerMetrics: r.Network.ServerMetricsNamespace != "",
 		Server:        &srv, Class: obs.class, Catalog: obs.catalog, ClassProblem: obs.classProblem,
 		GatewayProblem: r.gatewayProblem,
-		Applied:        obs.applied, World: obs.world, NewWorld: obs.newWorld, VolumeSize: obs.volumeSize,
+		Applied:        obs.applied, World: obs.world, Initialized: obs.dataInitialized != nil, NewWorld: obs.newWorld, VolumeSize: obs.volumeSize,
 		PullSecretName: pullSecret, CABundleName: caBundle, DownloadProxy: r.DownloadProxy,
 		DownloadMirrors: r.DownloadMirrors, CatalogMirror: r.Network.MirrorURL(),
 	}

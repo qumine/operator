@@ -318,6 +318,15 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`
 	TimeZone string `json:"timeZone,omitempty"`
 
+	// worldPolicy guards starts of an initialized world. RequireExisting
+	// makes the agent refuse to start when the saved world is missing or
+	// empty, for example after a wrong volume mount. First starts and
+	// new-world restores still create a world. Once it exists, the check
+	// applies from the next start. Needs Server 0.3.0 or newer. Older
+	// agents ignore it. Defaults to Auto, which starts without this check.
+	// +optional
+	WorldPolicy WorldPolicy `json:"worldPolicy,omitempty"`
+
 	// serverList overrides class defaults for unavailable Gateway responses. Omitted fields inherit the class settings.
 	// +optional
 	ServerList *ServerList `json:"serverList,omitempty"`

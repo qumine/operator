@@ -407,6 +407,10 @@ func TestServerMetricsIsolation(t *testing.T) {
 	if !slices.Contains(c.Args, "--metrics-bind-address=:9090") || !slices.ContainsFunc(c.Ports, func(p corev1.ContainerPort) bool { return p.Name == "metrics" && p.ContainerPort == 9090 }) {
 		t.Fatalf("missing metrics endpoint: %+v", c)
 	}
+	a.Pod.LiveBackupTimeout = "45m0s"
+	if got := pod().Args; !slices.Equal(got, []string{"run", "--live-backup-timeout=45m0s", "--metrics-bind-address=:9090"}) {
+		t.Fatalf("args = %q", got)
+	}
 	for _, p := range Service(srv, optest.Class(), nil, false).Spec.Ports {
 		if p.Port == 9090 || p.TargetPort.StrVal == "metrics" {
 			t.Fatal("leaked metrics through game service")

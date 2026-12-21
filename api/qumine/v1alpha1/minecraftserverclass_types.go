@@ -358,6 +358,19 @@ type ClassBackups struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule=`duration(self) >= duration('1h') && duration(self) <= duration('8760h')`,message="automaticBackupRetention must be between 1h and 8760h"
 	AutomaticBackupRetention *metav1.Duration `json:"automaticBackupRetention,omitempty"`
+
+	// liveBackupTimeout limits a live backup of a running Java server to an
+	// object store, from pausing saves through the last upload. Omit it for
+	// the agent's default (30 minutes in Server 0.3.0). Changes apply at each
+	// server's next start. Set it only when every runtime image of this class
+	// is from Server 0.3.0 or newer. Older agents exit on the setting.
+	// Upload URLs expire after six hours, so larger worlds need a snapshot
+	// or a stopped server.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule=`duration(self) >= duration('1m') && duration(self) <= duration('6h')`,message="liveBackupTimeout must be between 1m and 6h"
+	LiveBackupTimeout *metav1.Duration `json:"liveBackupTimeout,omitempty"`
 }
 
 // ClassNetwork configures the NetworkPolicy of server Pods.

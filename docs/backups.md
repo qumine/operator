@@ -84,7 +84,16 @@ Final keys are `<prefix>/<namespace>/<server UID>/<backup UID>`. Preserve full k
 
 Server namespaces receive short-lived upload URLs. Allow multipart uploads for up to six hours. The archive must fit the volume size. Use snapshots above 500 GiB. Upgrade Operator before Server 0.1.0 so the agent receives its trusted backup origin. A live upload may wait for Secret projection.
 
-With Server v0.3.0 or later, the agent stops a [live backup](https://server.qumine.io/docs/backups/#live-backup) of a running Java world after 30 minutes, including all uploads. The backup then fails. Operator cannot change this limit yet. If a world needs longer, stop the server before the backup or use a [VolumeSnapshot location](#csi-snapshots-instead).
+With Server v0.3.0 or later, the agent stops a [live backup](https://server.qumine.io/docs/backups/#live-backup) of a running Java world after 30 minutes, including all uploads. The backup then fails. For larger worlds or slow uploads, set a longer limit on the class.
+
+```yaml
+# MinecraftServerClass.spec
+backups:
+  locationName: worlds
+  liveBackupTimeout: 2h
+```
+
+Choose 1m to 6h. The upload URLs expire after six hours. The limit applies from each server’s next start, and omitting it keeps the agent’s default. **Set it only when every runtime image the class can select comes from Server v0.3.0 or later.** Older agents reject the option and the server fails to start. A longer backup leaves more unsaved play at risk if the game crashes. If six hours is too short, stop the server before the backup or use a [VolumeSnapshot location](#csi-snapshots-instead). The limit does not affect snapshots, stopped servers, Folia, Pumpkin or native Bedrock.
 
 ## Verification
 

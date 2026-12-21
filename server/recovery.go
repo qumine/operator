@@ -126,6 +126,7 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 	// Resolve the candidate against the approved catalog, not the current
 	// volume. It can be older than the live world but must match its backup.
 	in.Applied, in.World, in.NewWorld = nil, nil, source.NewWorld
+	in.Initialized = !req.NewWorld
 	in.Server = srv.DeepCopy()
 	in.Server.Status.CheckedRuntime = nil
 	candidate := resolve.Compute(in)
