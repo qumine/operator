@@ -88,3 +88,31 @@ kubectl -n default get minecraftroute public-world -o yaml
 During startup or sleep the managed Java hold uses the class startup timeout capped at five minutes. Only [supported protocol profiles](https://gateway.qumine.io/docs/hold/#who-is-held) within [Gateway limits](https://gateway.qumine.io/docs/hold/#limits) can wait and transfer. Unsupported clients, exhausted capacity or a timeout mean reconnecting after startup. Bedrock players retry too. A Stopped server needs an explicit start.
 
 If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Service exposure and the effective strategy is Always. Check [lifecycle status](lifecycle.md#control-a-world). For `GatewayUnavailable` check integration and CRDs.
+
+## Customize the server list
+
+Upgrade Gateway and its MinecraftRoute CRD to v0.3.1 and update the Operator CRDs and controller before setting `spec.serverList`. Existing worlds can leave it unset. The Operator continues to select the sleeping, starting and stopped messages from the class and honors the world's `spec.stoppedMessage`.
+
+For example, add these defaults to a MinecraftServerClass with Java and Bedrock listeners. Choose a Bedrock pair that matches your backend.
+
+```yaml
+spec:
+  serverList:
+    javaMaxPlayers: 20
+    bedrockVersion: "26.60"
+    bedrockProtocol: 944
+```
+
+To show 40 slots for one world, add the following to its MinecraftServer. It inherits the class's Bedrock hints and any class icon.
+
+```yaml
+spec:
+  serverList:
+    javaMaxPlayers: 40
+```
+
+- Modern Java clients see the configured capacity while the game is unavailable. Zero overrides an inherited capacity. This leaves the game's player limit unchanged.
+- Set `javaIcon` on either resource to a 64×64 PNG encoded as a `data:image/png;base64,` URI of at most 24,598 characters including the prefix. Gateway omits invalid images.
+- Set `bedrockVersion` and `bedrockProtocol` together. Each Gateway replica uses the hints until it receives status from the Bedrock backend.
+
+Remove a world override to inherit the class setting again. Remove the settings on both resources before downgrading the route CRD. Private and direct Service worlds ignore these fields.

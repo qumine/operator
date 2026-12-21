@@ -355,6 +355,19 @@ spec:
                   the server as incompatible. Without it, the gateway closes the
                   connection.
                 properties:
+                  bedrockProtocol:
+                    description: bedrockProtocol is the protocol number corresponding
+                      to bedrockVersion.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  bedrockVersion:
+                    description: |-
+                      bedrockVersion and bedrockProtocol supply the game version and protocol
+                      until this replica has a status from the backend.
+                    maxLength: 32
+                    pattern: ^[0-9]+([.][0-9]+)+$
+                    type: string
                   disconnectMessage:
                     description: disconnectMessage is shown to a player who tries
                       to join.
@@ -378,6 +391,18 @@ spec:
                     x-kubernetes-validations:
                     - message: holdTimeout must be positive and at most 10m
                       rule: duration(self) > duration('0s') && duration(self) <= duration('10m')
+                  javaIcon:
+                    description: javaIcon is a 64x64 PNG data URI for modern Java
+                      status. Invalid images are omitted.
+                    maxLength: 24598
+                    pattern: ^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$
+                    type: string
+                  javaMaxPlayers:
+                    description: javaMaxPlayers is the capacity shown in modern Java
+                      status. Defaults to zero.
+                    format: int32
+                    minimum: 0
+                    type: integer
                   motd:
                     description: |-
                       motd is shown in the multiplayer server list in place of the server's
@@ -389,16 +414,37 @@ spec:
                         control characters
                       rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'') && self.indexOf(''\n'')
                         == self.lastIndexOf(''\n'')'
+                  sleepingMOTD:
+                    description: sleepingMOTD overrides motd while joins can request
+                      a wake.
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at most two lines and must not contain other
+                        control characters
+                      rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'') && self.indexOf(''\n'')
+                        == self.lastIndexOf(''\n'')'
+                  startupMessage:
+                    description: startupMessage overrides disconnectMessage while
+                      joins can request a wake.
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must not contain control characters other than newlines
+                      rule: '!self.matches(''[\\x00-\\x09\\x0b-\\x1f\\x7f]'')'
                   wakeOnJoin:
                     description: |-
                       wakeOnJoin makes the gateway increment status.wakeRequests when a
-                      player tries to join (never for status pings) and gets the unavailable
+                      player tries to join (never for Java status pings) and gets the unavailable
                       response. Each replica counts at most once per route every 10 seconds.
                       The gateway cannot verify who joins, so anyone who knows a hostname can
                       wake its server, at the cost of one idle timeout of runtime; joins that
                       never complete a login are not activity, so they cannot keep it awake.
                     type: boolean
                 type: object
+                x-kubernetes-validations:
+                - message: set bedrockVersion and bedrockProtocol together
+                  rule: has(self.bedrockVersion) == has(self.bedrockProtocol)
               voiceChatPort:
                 description: |-
                   voiceChatPort is the private QuMine voice bridge on the same Service.
@@ -426,11 +472,11 @@ spec:
                 properties:
                   activeSequence:
                     description: |-
-                      activeSequence is incremented every spec.activityReportInterval by
-                      each replica that holds counted connections, and once more when its
-                      last one closes. A counted connection is a login (never a status ping)
-                      that sent its Encryption Response and stayed open for 60 seconds, so
-                      pings, probes and logins that never authenticate do not count.
+                      activeSequence advances when a replica counts its first connection,
+                      every spec.activityReportInterval while it holds counted connections,
+                      and when its last one closes. Java logins count 60 seconds after the
+                      Encryption Response. Bedrock media sessions count after 60 seconds.
+                      Status pings do not count.
                     format: int64
                     minimum: 0
                     type: integer

@@ -51,7 +51,6 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 	for _, h := range hostnames {
 		hs = append(hs, gwapiv1.Hostname(h))
 	}
-	msg := message(srv, class, opts.State)
 	m := workload.ObjectMeta(srv, RouteName(srv), "route", true)
 	m.ResourceVersion = opts.ResourceVersion
 	gw := resolve.Gateway(class)
@@ -83,14 +82,13 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 		APIVersion: gatewayv1alpha1.SchemeGroupVersion.String(), Kind: "MinecraftRoute",
 		ObjectMeta: m,
 		Spec: gatewayv1alpha1.MinecraftRouteSpec{
-			ParentRefs:    parents,
-			VoiceChatPort: voice,
-			BedrockPort:   bedrockPort,
-			Hostnames:     hs,
-			BackendRef:    gatewayv1alpha1.BackendRef{Name: ServiceName(srv), Port: port},
-			ProxyProtocol: proxy,
-			Unavailable: &gatewayv1alpha1.UnavailableResponse{MOTD: gatewayv1alpha1.MOTD(msg.MOTD), DisconnectMessage: gatewayv1alpha1.Message(msg.DisconnectMessage),
-				WakeOnJoin: opts.WakeOnJoin, HoldTimeout: routeHoldTimeout(opts)},
+			ParentRefs:             parents,
+			VoiceChatPort:          voice,
+			BedrockPort:            bedrockPort,
+			Hostnames:              hs,
+			BackendRef:             gatewayv1alpha1.BackendRef{Name: ServiceName(srv), Port: port},
+			ProxyProtocol:          proxy,
+			Unavailable:            unavailable(srv, class, opts, bedrockPort != nil),
 			Drain:                  opts.Drain,
 			ActivityReportInterval: opts.ActivityInterval,
 		},
@@ -100,17 +98,45 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 // StoppedRoute is route with the stopped response. It keeps the route's
 // references and proxy protocol, so it needs no class.
 func StoppedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute) *gatewayv1alpha1.MinecraftRoute {
-	msg := message(srv, class, RouteStopped)
 	m := workload.ObjectMeta(srv, RouteName(srv), "route", true)
 	m.ResourceVersion = route.ResourceVersion
 	spec := *route.Spec.DeepCopy()
-	spec.Unavailable = &gatewayv1alpha1.UnavailableResponse{MOTD: gatewayv1alpha1.MOTD(msg.MOTD), DisconnectMessage: gatewayv1alpha1.Message(msg.DisconnectMessage)}
+	spec.Unavailable = unavailable(srv, class, RouteOptions{State: RouteStopped}, spec.BedrockPort != nil)
 	spec.Drain, spec.ActivityReportInterval = true, nil
 	return &gatewayv1alpha1.MinecraftRoute{
 		APIVersion: gatewayv1alpha1.SchemeGroupVersion.String(), Kind: "MinecraftRoute",
 		ObjectMeta: m,
 		Spec:       spec,
 	}
+}
+
+func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, opts RouteOptions, bedrock bool) *gatewayv1alpha1.UnavailableResponse {
+	msg := message(srv, class, opts.State)
+	u := &gatewayv1alpha1.UnavailableResponse{
+		MOTD:              gatewayv1alpha1.MOTD(msg.MOTD),
+		DisconnectMessage: gatewayv1alpha1.Message(msg.DisconnectMessage),
+		WakeOnJoin:        opts.WakeOnJoin,
+		HoldTimeout:       routeHoldTimeout(opts),
+	}
+	var defaults *v1alpha1.ServerList
+	if class != nil {
+		defaults = class.Spec.ServerList
+	}
+	for _, list := range []*v1alpha1.ServerList{defaults, srv.Spec.ServerList} {
+		if list == nil {
+			continue
+		}
+		if !nativeBedrock(srv) {
+			u.JavaIcon = cmp.Or(list.JavaIcon, u.JavaIcon)
+			if list.JavaMaxPlayers != nil {
+				u.JavaMaxPlayers = *list.JavaMaxPlayers
+			}
+		}
+		if bedrock && list.BedrockVersion != "" {
+			u.BedrockVersion, u.BedrockProtocol = list.BedrockVersion, list.BedrockProtocol
+		}
+	}
+	return u
 }
 
 func routeHoldTimeout(opts RouteOptions) *metav1.Duration {

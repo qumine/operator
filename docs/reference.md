@@ -8,6 +8,8 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 ## Resource fields
 
+MinecraftServerClass and MinecraftServer accept [spec.serverList](gateway.md#customize-the-server-list) for Gateway Java icons, displayed capacity and Bedrock version and protocol hints. World settings override class defaults.
+
 - [MinecraftServer](https://operator.qumine.io/docs/minecraftserver/) · [MinecraftServerClass](https://operator.qumine.io/docs/minecraftserverclass/) · [MinecraftRuntimeCatalog](https://operator.qumine.io/docs/minecraftruntimecatalog/)
 - [MinecraftBackupLocation](https://operator.qumine.io/docs/minecraftbackuplocation/) · [MinecraftBackup](https://operator.qumine.io/docs/minecraftbackup/) · [MinecraftRestore](https://operator.qumine.io/docs/minecraftrestore/)
 

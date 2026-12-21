@@ -318,6 +318,7 @@ func TestMinecraftServerInvalid(t *testing.T) {
 		{"idleTimeout too short", func(o map[string]any) { set(o, "1m", "spec", "idleTimeout") }, "idleTimeout must be between 5m and 168h"},
 		{"idleTimeout not a duration", func(o map[string]any) { set(o, "soon", "spec", "idleTimeout") }, "spec.idleTimeout"},
 		{"padded idleTimeout", func(o map[string]any) { set(o, "15m"+strings.Repeat("0s", 16), "spec", "idleTimeout") }, "spec.idleTimeout: Too long"},
+		{"partial Bedrock hint", func(o map[string]any) { set(o, "1.21.0", "spec", "serverList", "bedrockVersion") }, "set bedrockVersion and bedrockProtocol together"},
 		{"motd with three lines", func(o map[string]any) { set(o, "a\nb\nc", "spec", "game", "motd") }, "must be at most two lines"},
 		{"motd with carriage return", func(o map[string]any) { set(o, "a\rserver-port=1", "spec", "game", "motd") }, "must be at most two lines"},
 		{"property value injecting a line", property("pvp", "true\nenable-rcon=true"), "must not contain control characters"},

@@ -318,6 +318,10 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`
 	TimeZone string `json:"timeZone,omitempty"`
 
+	// serverList overrides class defaults for unavailable Gateway responses. Omitted fields inherit the class settings.
+	// +optional
+	ServerList *ServerList `json:"serverList,omitempty"`
+
 	// stoppedMessage replaces the class's messages.stopped while
 	// runStrategy is Stopped, for example to tell players about maintenance.
 	// +optional

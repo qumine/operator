@@ -595,6 +595,39 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                 type: object
+              serverList:
+                description: serverList sets defaults for unavailable Gateway responses.
+                  Each world can override these settings.
+                properties:
+                  bedrockProtocol:
+                    description: bedrockProtocol is the protocol number corresponding
+                      to bedrockVersion.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  bedrockVersion:
+                    description: |-
+                      bedrockVersion and bedrockProtocol supply the game version and protocol
+                      until the Gateway replica has a status from the backend.
+                    maxLength: 32
+                    pattern: ^[0-9]+([.][0-9]+)+$
+                    type: string
+                  javaIcon:
+                    description: javaIcon is a 64x64 PNG data URI for modern Java
+                      status. Invalid images are omitted.
+                    maxLength: 24598
+                    pattern: ^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$
+                    type: string
+                  javaMaxPlayers:
+                    description: javaMaxPlayers is the capacity shown in modern Java
+                      status. Set zero to override a class capacity.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: set bedrockVersion and bedrockProtocol together
+                  rule: has(self.bedrockVersion) == has(self.bedrockProtocol)
               storageClassName:
                 description: |-
                   storageClassName of the servers' data volumes. When omitted, the
