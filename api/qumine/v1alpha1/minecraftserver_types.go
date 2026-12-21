@@ -86,7 +86,7 @@ type MinecraftServer struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// spec is the desired state of the server. runStrategy, idleTimeout,
-	// hostnames, access, backups, stoppedMessage and storage growth apply
+	// hostnames, access, backups, messages, stoppedMessage and storage growth apply
 	// live, and withdrawing eula acceptance stops a running server. Other
 	// changes wait for the next start (UpdatePending) or a new
 	// restartRequest, so they never interrupt players. What the server's
@@ -321,6 +321,11 @@ type MinecraftServerSpec struct {
 	// serverList overrides class defaults for unavailable Gateway responses. Omitted fields inherit the class settings.
 	// +optional
 	ServerList *ServerList `json:"serverList,omitempty"`
+
+	// messages overrides unavailable Gateway text per field. For maintenance,
+	// messages.stopped takes precedence over stoppedMessage.
+	// +optional
+	Messages *ClassMessages `json:"messages,omitempty"`
 
 	// stoppedMessage replaces the class's messages.stopped while
 	// runStrategy is Stopped, for example to tell players about maintenance.

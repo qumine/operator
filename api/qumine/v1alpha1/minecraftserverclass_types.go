@@ -343,6 +343,22 @@ type ClassNetwork struct {
 
 // ClassMessages are shown in place of a server that cannot take players.
 type ClassMessages struct {
+	// provisioning is shown before the first container start.
+	// +optional
+	Provisioning *StateMessage `json:"provisioning,omitempty"`
+
+	// updating is shown during a server update.
+	// +optional
+	Updating *StateMessage `json:"updating,omitempty"`
+
+	// restoring is shown while a restore holds the world.
+	// +optional
+	Restoring *StateMessage `json:"restoring,omitempty"`
+
+	// failed is shown when startup fails.
+	// +optional
+	Failed *StateMessage `json:"failed,omitempty"`
+
 	// sleeping is shown while an OnDemand server sleeps; joining wakes it.
 	// +optional
 	Sleeping *StateMessage `json:"sleeping,omitempty"`

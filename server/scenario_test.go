@@ -265,6 +265,15 @@ func TestSleepRequestSleeps(t *testing.T) {
 	if s := c.Server("asked"); s.Status.Phase != v1alpha1.ServerProvisioning {
 		t.Fatalf("phase after a join = %s, want Provisioning", s.Status.Phase)
 	}
+	checkRoute := func(motd gatewayv1alpha1.MOTD, hold bool) {
+		t.Helper()
+		c.Read(route)
+		u := route.Spec.Unavailable
+		if u.MOTD != motd || (u.HoldTimeout != nil) != hold || u.WakeOnJoin || route.Spec.Drain || strings.Contains(string(u.DisconnectMessage), "private") {
+			t.Fatalf("unexpected awake route: %+v", u)
+		}
+	}
+	checkRoute("Preparing the server", true)
 	pod := c.StartPod("asked")
 	pod.Status.ContainerStatuses[0].Ready = false
 	pod.Status.Conditions[0].Status = corev1.ConditionFalse
@@ -279,6 +288,21 @@ func TestSleepRequestSleeps(t *testing.T) {
 	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonStarting); err != nil {
 		t.Error(err)
 	}
+	checkRoute("Starting - try again in a moment", true)
+	running := pod.Status.ContainerStatuses[0].State
+	pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff", Message: "private failure"}}
+	pod.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ExitCode: 1, Message: "InvalidConfig: private details"}
+	if err := c.Status().Update(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	checkRoute("Server failed to start", false)
+	pod.Status.ContainerStatuses[0].State = running
+	if err := c.Status().Update(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	checkRoute("Starting - try again in a moment", true)
 	pod.Status.ContainerStatuses[0].Ready = true
 	pod.Status.Conditions[0].Status = corev1.ConditionTrue
 	if err := c.Status().Update(t.Context(), pod); err != nil {

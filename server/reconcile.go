@@ -240,10 +240,13 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		if obs.sts != nil && obs.applied == nil {
 			stop, st.cannotStart, st.replicas = true, configurationUnknown, new(int32(0))
 		}
-		// Joins then get the stopped response instead of being held for a
-		// start that cannot come.
+		// Never hold joins for a start that cannot come.
 		if stop && obs.route != nil {
-			if err := r.ensure(ctx, &srv, StoppedRoute(&srv, obs.class, obs.route)); err != nil {
+			state := RouteStopped
+			if st.cannotStart != "" && srv.Spec.RunStrategy != v1alpha1.RunStopped {
+				state = RouteFailed
+			}
+			if err := r.ensure(ctx, &srv, drainedRoute(&srv, obs.class, obs.route, state)); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -306,7 +309,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 				run.replicas = 0
 				if plan.checkReason == v1alpha1.ServerReasonContentCheckFailed {
 					st.cannotStart = plan.checkMessage
-					run.route = RouteOptions{State: RouteStopped, Drain: true}
+					run.route = RouteOptions{State: RouteFailed, Drain: true}
 				} else {
 					st.startWait = plan.checkMessage
 				}
@@ -367,7 +370,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	tmpl := plan.template(&srv, obs)
 	// A kept template stays stopped while its runtime cannot open the world
 	// on the volume (a restore brought back a newer one) or its
-	// configuration is unknown. Joins then get the stopped message instead
+	// configuration is unknown. Joins then get the failure message instead
 	// of being held for a start.
 	why := configurationUnknown
 	if tmpl.applied != nil {
@@ -378,7 +381,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if why != "" && run.replicas > 0 {
 		run.replicas, st.cannotStart = 0, why
-		run.route = RouteOptions{State: RouteStopped, Drain: true}
+		run.route = RouteOptions{State: RouteFailed, Drain: true}
 	}
 	// Bedrock must advertise the load balancer's address: a server that does
 	// not run yet waits for it. One that runs keeps its environment.
@@ -490,6 +493,12 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 			stateRV = fresh.ResourceVersion
 		}
 	}
+	if run.route.State == RouteStarting {
+		run.route.State = startupState(obs, tmpl, plan)
+		if run.route.State == RouteFailed {
+			run.route.WakeOnJoin = false
+		}
+	}
 	// The route goes first: the drain-start marker below must never be
 	// recorded for a drain that was not published. A template whose
 	// configuration is unknown never starts; the route follows the update.
@@ -558,13 +567,13 @@ func (r *Reconciler) holdForRestore(ctx context.Context, srv *v1alpha1.Minecraft
 		return ctrl.Result{}, err
 	}
 	if obs.applied != nil && len(p.Hostnames) > 0 {
-		if err := r.applyRoute(ctx, srv, obs, p.Hostnames, obs.applied, RouteOptions{State: RouteStopped, Drain: true}); err != nil {
+		if err := r.applyRoute(ctx, srv, obs, p.Hostnames, obs.applied, RouteOptions{State: RouteRestoring, Drain: true}); err != nil {
 			return ctrl.Result{}, err
 		}
 	} else if obs.route != nil {
 		// Without the configuration's PROXY protocol or hostnames, the route
-		// keeps its own, and joins still get the stopped response.
-		if err := r.ensure(ctx, srv, StoppedRoute(srv, obs.class, obs.route)); err != nil {
+		// keeps its own, and joins still get the restore response.
+		if err := r.ensure(ctx, srv, drainedRoute(srv, obs.class, obs.route, RouteRestoring)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}

@@ -213,6 +213,16 @@ func TestRouteMessages(t *testing.T) {
 	}
 }
 
+func TestWorldMessageInheritsClassRetry(t *testing.T) {
+	srv, class := optest.Server(), optest.Class()
+	class.Spec.Messages = &v1alpha1.ClassMessages{Updating: &v1alpha1.StateMessage{MOTD: "Updating", DisconnectMessage: "Retry after lunch."}}
+	srv.Spec.Messages = &v1alpha1.ClassMessages{Updating: &v1alpha1.StateMessage{MOTD: "Updating survival"}}
+	u := unavailable(srv, class, RouteOptions{State: RouteUpdating, HoldTimeout: time.Minute}, false)
+	if u.MOTD != "Updating survival" || u.DisconnectMessage != "Retry after lunch." || u.HoldTimeout == nil {
+		t.Fatalf("update response = %+v", u)
+	}
+}
+
 func TestCABundleIsTrustedAlongsideSystemRoots(t *testing.T) {
 	a := optest.Applied()
 	a.Pod.CABundle = sandbox.CABundleName
