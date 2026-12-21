@@ -1,56 +1,100 @@
-# Backup storage mechanics
+# Set up backup storage
 
-The API (`MinecraftBackupLocation`, `MinecraftBackup`) states the guarantees. This note describes how the operator meets them on S3-compatible stores. None of it is part of the API contract, so it can change per store.
+**Reserve a dedicated bucket or a unique, non-overlapping prefix for each installation.** The daily orphan sweep can delete another cluster’s archives if you share storage. It checks previous prefixes too. Keep independent copies outside all managed prefixes, including during migrations.
 
-For the kubectl commands to take a backup and recover a world, follow [Back up and restore](restore.md).
+Start with the [quickstart](quickstart.md) server. Choose one method below. Both work without Gateway. A cluster administrator sets up the location and class. A server owner can then [take a backup](restore.md#take-a-manual-backup) or [set a schedule](schedules.md).
+
+## S3-compatible storage
+
+Create a bucket and grant a dedicated identity bucket access for listing keys and multipart uploads, reading, writing, copying, tagging and deleting objects, listing parts and aborting uploads in the reserved area. Check support for presigned URLs and conditional copy by ETag. Allow trusted HTTPS from the controller, game Pods and Jobs. For private endpoints review [egress and CA settings](flags.md). Credential and CA rotation can take five minutes to reach the store client.
+
+Have your secret manager write the raw access key ID and secret key to protected files outside the checkout without trailing newlines. Substitute those file paths below. Keep values out of shell history, manifests and logs.
+
+```sh
+kubectl -n qumine-system create secret generic world-store \
+  --from-file=AWS_ACCESS_KEY_ID=/secure/access-key-id \
+  --from-file=AWS_SECRET_ACCESS_KEY=/secure/secret-access-key
+```
+
+Replace the endpoint, bucket, region and prefix in `location.yaml`. For AWS S3 omit the custom endpoint and path-style option.
+
+```yaml
+apiVersion: qumine.io/v1alpha1
+kind: MinecraftBackupLocation
+metadata:
+  name: worlds
+spec:
+  method: ObjectStore
+  objectStore:
+    endpoint: https://s3.example.org
+    bucket: minecraft-worlds
+    region: us-east-1
+    usePathStyle: true
+    prefix: production/cluster-a
+    credentialsSecretRef:
+      name: world-store
+  orphanRetention: 720h
+```
+
+## CSI snapshots instead
+
+For fast storage-local recovery, install the snapshot CRDs, snapshot controller and a compatible CSI driver with a VolumeSnapshotClass matching the world’s StorageClass. Check `kubectl get volumesnapshotclass`. Use this alternative `location.yaml` with your class name. Omit `volumeSnapshotClassName` for the driver default. The method is immutable. Use a new location to change methods.
+
+```yaml
+apiVersion: qumine.io/v1alpha1
+kind: MinecraftBackupLocation
+metadata:
+  name: worlds
+spec:
+  method: VolumeSnapshot
+  volumeSnapshotClassName: fast-snapshots
+```
+
+A live snapshot needs an agent that can pause and resume saves. Wait for snapshot readiness and backup success. Test restore on your driver. Snapshots depend on the storage system, have no proxy download and can disappear with the namespace. Arrange separate off-cluster protection.
+
+## Connect the class and verify
+
+```sh
+kubectl create -f location.yaml
+kubectl wait --for=condition=Ready minecraftbackuplocation/worlds --timeout=2m
+kubectl describe minecraftbackuplocation worlds
+```
+
+Check any failure before continuing. The patch below affects **every server using `local`**. Use a dedicated class if others need different storage. Changing a class location redirects new backups. Editing the store on a location also changes where existing backups are read.
+
+```sh
+kubectl patch minecraftserverclass local --type=merge \
+  -p '{"spec":{"backups":{"locationName":"worlds"}}}'
+kubectl wait --for=condition=Ready minecraftserverclass/local --timeout=2m
+```
+
+Follow [Take a manual backup](restore.md#take-a-manual-backup) for `default/survival`. Location readiness alone cannot prove upload, verification or restore access. Inspect the result.
+
+```sh
+kubectl -n default get minecraftbackup survival-before-update -o yaml
+```
+
+Expect `Succeeded=True`, `status.phase: Completed` and `status.locationName: worlds`. Check `status.objectStore.checksum` (verified SHA-256) or `status.volumeSnapshot`. [Test a separate world](import.md#start-from-a-backup) before relying on the copy.
 
 ## Keys
 
-| Purpose | Key |
-|---|---|
-| Staging upload | `<prefix>/.staging/<backup UID>/archive` |
-| Final archive | `<prefix>/<namespace>/<server UID>/<backup UID>` |
-
-Namespaces cannot start with `.`, so staging keys never collide with final keys.
+Final keys are `<prefix>/<namespace>/<server UID>/<backup UID>`. Preserve full keys when migrating. Changing a prefix only affects new writes.
 
 ## Upload
 
-Upgrade Operator before deploying Server 0.1.0. For a live backup the controller derives the exact HTTPS origin from the storage SDK’s presigned URLs. It writes the backup UID and origin, separated by a newline, to the `backup-origin` key in the server’s existing read-only agent Secret. Signed paths and queries stay out of that Secret. The agent waits for the matching projection before disabling saves and pins the origin for all parts. The controller retries while kubelet refreshes the projection. A location change affects the next backup without restarting the game.
-
-A stopped-server capture Job reads `QUMINE_BACKUP_ORIGIN` from a separate key in its request Secret. Both paths still need egress to the store and a trusted TLS certificate. Existing agent images ignore the extra key.
-
-Pods in server namespaces (the agent of a running server, or the backup Job on a stopped volume) never get credentials, only pre-signed URLs for the parts of one multipart upload to the staging key:
-
-- The operator derives the staging key from the backup's UID and the prefix its final key recorded when it started, and acts only on the uploads the store lists for that key. Namespace editors can write a backup's metadata, so nothing in it names storage.
-- The operator starts the multipart upload and pre-signs part URLs for the server's volume size (64 MiB parts, larger when that would take more than 1000 URLs, which must fit the Job request Secret), valid for six hours. Parts never exceed the agent's 512 MiB (`agent/v1` `MaxPartSize`), so a volume over 500 GiB fails its backup before anything is captured; back such servers up to a VolumeSnapshot location.
-- The uploader streams the archive into the parts in order (`agent/v1` `Upload`). A single mechanism covers every size; there is no separate single-request path.
-- The operator completes the upload itself by listing the parts, after checking that they are numbered from 1 without gaps and add up to no more than the volume size. Over the limit, it aborts the upload and fails the backup. When completing returns an error (a response lost after the store committed it), a staged object within the limit is verified and published like any other.
-- Part URLs only allow writing parts of that upload; once it is completed or aborted they are useless. A misbehaving uploader can at most store up to the volume size (parts are not size-checked by S3 individually) in a staging key, which the operator aborts and the lifecycle rule removes.
-- Implemented in `objectstore` and tested against a real S3 API (`TestMinIO`, run against RustFS).
+Server namespaces receive short-lived upload URLs. Allow multipart uploads for up to six hours. The archive must fit the volume size. Use snapshots above 500 GiB. Upgrade Operator before Server 0.1.0 so the agent receives its trusted backup origin. A live upload may wait for Secret projection.
 
 ## Verification
 
-A Job in the operator's namespace (`qumine-operator verify`) gets the location's credentials from its Secret. It streams the staged object once to compute the SHA-256 and reports size, checksum and ETag in its termination message. The operator then copies the object server-side to the final key with `x-amz-copy-source-if-match` on that ETag (a multipart copy above 5 GB), records the checksum as object metadata and in the backup's status, marks the backup `Completed` and then deletes the staged object and the verification Job (retried until they are gone). A final key that already exists is never replaced.
-
-Backup data never passes through the operator process. No upload URL covers a final key.
+A verification Job in the operator namespace hashes the staged object before conditional copy. Restores check the archive checksum again. Inspect the backup conditions and Job events if verification stalls.
 
 ## Bucket lifecycle rules (set up by the platform team)
 
-- Expire objects under `<prefix>/.staging/` after one day.
-- Abort incomplete multipart uploads after one day.
-
-Final archives are never expired by lifecycle rules (see below).
+Expire staging objects under `<prefix>/.staging/` and abort incomplete multipart uploads after one day. Exclude final archives from bucket expiry.
 
 ## Expiry and the sweep
 
-Lifecycle rules filter on exact tag values and expire by object age or a fixed date. They cannot compare a timestamp in a tag with the current time, and some stores have no tag-filtered lifecycle at all. Expiry of final archives is therefore the operator's job:
-
-- Deleting a `MinecraftBackup` normally deletes its archive (key checked against the backup's namespace, server UID and UID).
-- While the backup's namespace terminates, the finalizer instead tags the archive `qumine-expires-at=<RFC 3339>` with `status.expirationTime`, or `orphanRetention` from now when the backup has none, and releases the object.
-- Once a day, the operator lists the final keys of every location, under its current prefix and every earlier one: changing the prefix leaves earlier archives in place, so the location records its prefixes and those of its backups' keys in the annotation `qumine.io/prefixes`. For each key without a `MinecraftBackup` of that UID in that namespace (looked up in the informer cache through a UID index; keys modified in the last hour are skipped to avoid racing new backups) it reads the tag, deletes the archive once it has passed, and tags untagged archives with `orphanRetention` from now. It records `status.lastSweepTime` and `status.orphanedArchives` on the location, and `Swept=False` when a sweep fails.
-- A location's bucket and prefix therefore belong to one installation: the sweep treats every archive without a `MinecraftBackup` in this cluster as orphaned, so two installations sharing a bucket and prefix (staging and production, or two clusters during a migration) delete each other's archives after `orphanRetention`.
-
-Listing costs one request per 1000 keys; tag lookups are only made for unreferenced archives.
+Deleting a backup normally deletes its archive. During namespace termination the operator instead tags archives with their expiry, falling back to `orphanRetention` (default 30 days). The sweep tags unreferenced archives without expiry and deletes expired orphans. Monitor `status.lastSweepTime`, `status.orphanedArchives` and the `Swept` condition. See [retention](schedules.md) and [cleanup](uninstall.md).
 
 ## Resetting terrain in a restored world
 

@@ -24,9 +24,9 @@
 
 [**Create your first Minecraft server →**](https://operator.qumine.io/docs/)
 
-Install the operator, choose a runtime catalog and join a Paper server on your local cluster. The world stays on a persistent volume when the server stops.
+Install the operator, choose a runtime catalog and join a Paper server on your local cluster. Stopping keeps the world. Deleting the quickstart server can remove its volume without a final backup. [Configure storage](https://operator.qumine.io/docs/backups/) before [cleanup](https://operator.qumine.io/docs/uninstall/).
 
-For a single world without a controller, see [QuMine Server](https://github.com/qumine/server#quickstart). Add [QuMine Gateway](https://github.com/qumine/gateway) for shared hostnames and wake-on-join.
+For a single world without a controller, see [QuMine Server](https://server.qumine.io/docs/). Add [QuMine Gateway](https://gateway.qumine.io/docs/) for shared hostnames and wake-on-join.
 
 ## What can I do with Operator?
 
@@ -34,10 +34,11 @@ For a single world without a controller, see [QuMine Server](https://github.com/
 | --- | --- |
 | Choose a Minecraft version or mod loader | [Runtime catalogs](https://operator.qumine.io/docs/software/#flexible-java-catalogs) |
 | Import a server ZIP or update a modpack | [Server packs](https://operator.qumine.io/docs/software/#server-zip-imports) · [Content upgrades](https://operator.qumine.io/docs/software/#content-upgrades) |
+| Bring an existing world into the cluster | [Archive or backup import](https://operator.qumine.io/docs/import/) |
 | Run a dedicated Bedrock world | [Native Bedrock](https://operator.qumine.io/docs/bedrock/#native-bedrock) |
 | Find out why a server is waiting | [Lifecycle](https://operator.qumine.io/docs/lifecycle/) · [Installation progress](https://operator.qumine.io/docs/stats/#installation-progress) |
 | Check players, tick performance and resource use | [Live stats](https://operator.qumine.io/docs/stats/) · [Player access](https://operator.qumine.io/docs/access/) |
-| Back up a world or roll back an update | [Backups](https://operator.qumine.io/docs/restore/) · [Recovery](https://operator.qumine.io/docs/lifecycle/#versioned-recovery) |
-| Let idle servers sleep and wake when players join | [Gateway integration](https://operator.qumine.io/docs/helm/#pair-with-qumine-gateway) |
+| Back up a world or roll back an update | [Backups](https://operator.qumine.io/docs/restore/) · [Recovery](https://operator.qumine.io/docs/recovery/) |
+| Let idle servers sleep and wake when players join | [Gateway integration](https://operator.qumine.io/docs/gateway/) |
 
 [API](https://operator.qumine.io/docs/api/) · [Chart values](https://operator.qumine.io/docs/values/) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

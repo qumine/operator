@@ -13,6 +13,12 @@ Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Registe
 
 Helm keys, types and defaults come from the [chart](../charts/operator/values.yaml). Update [the value descriptions](values.mjs) when adding or removing keys. The build rejects missing or duplicate entries. Keep publishing procedures in `docs/maintainers/`.
 
+## Reference generation
+
+The [CRD generator](crds.mjs) reads the storage version of each schema in the [chart](../charts/operator/crds/). Register each kind and its first complete example in [resources.mjs](resources.mjs). The example can be a YAML block or a shell heredoc. Keep controller-specific cautions alongside the generator. Edit schemas through their owning declarations and regenerate them following the [contributor guide](../CONTRIBUTING.md).
+
+The build compares [flag table](../docs/flags.md) entries with flag registrations in the [controller](../cmd/operator/). Put each flag in the first column, wrapped in backticks, and document binary defaults separately from Helm settings. When moving a section, keep an anchor and link at the original URL. Empty Unreleased sections keep their anchor on Pages.
+
 ## Artwork
 
 The clock tower overlooks two server racks connected by redstone to the Operator console. Use the [daylight scene](src/assets/control-room.webp) for the light theme and the [dusk scene](src/assets/control-room-dusk.webp) for the dark theme. Both are transparent 1800 × 1200 WebP renders with identical framing.

@@ -10,6 +10,50 @@ Read `MinecraftServer.status.phase` for a short label. Read the conditions for d
 
 See [how to stop and restart a server](quickstart.md#stop-and-restart-the-world) or [recover a saved world](restore.md).
 
+## Control a world
+
+Use the [quickstart](quickstart.md) server. Run each command separately when needed. **Stopping keeps the PVC. Deleting `survival` on the original `local` class can delete the PVC without a final backup.** An initialized world with [storage](backups.md) and final capture enabled normally waits for a completed backup during deletion. Deleting the namespace can bypass capture. [Retire worlds before uninstalling](uninstall.md).
+
+```sh
+# Stop and keep data
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"runStrategy":"Stopped"}}'
+```
+
+```sh
+# Start and stay online
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"runStrategy":"Always"}}'
+```
+
+```sh
+# Restart a running game or retry a failed start
+kubectl -n default patch minecraftserver survival --type=merge -p "{\"spec\":{\"restartRequest\":\"$(date +%s)\"}}"
+```
+
+For [Gateway-backed servers](gateway.md), substitute the routed name below. `idleTimeout` is 5m–168h (default 15m). Automatic sleep needs fresh Gateway activity reports. Forced sleep can disconnect players and waits for active agent capture.
+
+```sh
+kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"runStrategy":"OnDemand","idleTimeout":"10m"}}'
+```
+
+```sh
+# Force sleep while awake
+kubectl -n default patch minecraftserver public-world --type=merge -p "{\"spec\":{\"sleepRequest\":\"$(date +%s)\"}}"
+```
+
+```sh
+# Wake after Sleeping
+kubectl -n default patch minecraftserver public-world --type=merge -p "{\"spec\":{\"startRequest\":\"$(date +%s)\"}}"
+```
+
+Use a different token on each request (the examples change once per second). Check `status.observedStartRequest`, `observedRestartRequest` or `observedSleepRequest` and phase. A wake token does not start a Stopped world. Change its strategy. A restart token while stopped or asleep has no effect. An in-game `/stop` with a clean exit restarts an Always world and puts an OnDemand world to sleep.
+
+```sh
+kubectl -n default get minecraftserver survival -o yaml
+kubectl -n default describe minecraftserver survival
+```
+
+Compare `spec.runStrategy` with `status.unappliedFields`. On a private or direct class, OnDemand falls back to `Always` with `Accepted=False`, reason `SleepRequiresGateway` and `effectiveValue: Always`. Check `status.appliedClass`. For a failed start read `Ready`, `status.lastTermination`, [events and logs](troubleshooting.md), fix the cause and use a fresh restart token to reset backoff.
+
 ## What the phases mean
 
 - **Pending** covers a blocked initial configuration or a pending bootstrap restore. Check Accepted and DataInitialized. A valid creation can go straight to Provisioning.
@@ -37,32 +81,8 @@ A restore or offline backup takes precedence while a files Pod is being removed.
 
 ## Versioned recovery
 
-Keep the selected software and managed content for each revision. The Operator records the last ready selection on the persistent volume. Backups carry `status.runtime` and `status.contentSHA256`. The fingerprint covers the software request, addon names, kinds and checksums, pack sources and exclusions, and ordered Bedrock packs. The digest exposes no download URLs. A client can use `resolve.RequestedContentSHA256` to index its own manifests. An archive alone cannot reconstruct an unrecorded manifest.
-
-A backup with `status.unready` was captured after an upgrade began but before it became playable. Prefer the last working version named in `status.upgrade.backup`. A legacy backup without a content fingerprint still supports a conventional MinecraftRestore.
-
-To recover an initialized server, submit the matching `spec.software`, `spec.addons`, `spec.modpack` and `spec.bedrockPacks` together with a new request. For example, the following fragment assumes the server already has the saved content fields. Replace the example name and UID with those of the completed backup belonging to this server.
-
-```yaml
-spec:
-  recovery:
-    name: restore-survival-01
-    backup:
-      name: survival-update-0123456789
-      uid: 41b85919-6a09-4313-a7b9-cf64e808a35e
-```
-
-For an install that needs a fresh world, use `newWorld: true` in place of `backup`. Keep the name and target unchanged while recovery is active. The Operator checks the candidate without the data volume, then requests a MinecraftRestore with a mandatory safety backup. It stages data in a new claim and checks the runtime and content again before the switch. A failed check leaves the original claim in place. The runtime must still be authorized in the class catalog, and the required sources must be available.
-
-Wait for `status.recovery.name` to match the request. After `Completed`, clear `spec.recovery` while keeping the restored selection. After `Failed`, read the message and revert the proposed software and content together with the request, or submit a corrected request with a fresh name. The recovery result describes the volume switch. Wait for `Running` and the relevant route before inviting players.
+To undo a game or pack upgrade, [recover the matching software and world together](recovery.md). For a compatible data-only replacement, [restore a backup](restore.md).
 
 ## Upgrade
 
-Update consumers to recognize Provisioning alongside Starting. Install all updated CRDs before the new controller, including for Helm upgrades. Keep the expanded schemas in place until all recovery requests are finished and cleared.
-
-```sh
-kubectl apply --server-side -f charts/operator/crds/
-kubectl get minecraftservers -A --watch
-```
-
-An older CRD rejects the new phase. For a rollback, keep the expanded schema until no stored object uses Provisioning.
+Update clients to recognize Provisioning alongside Starting. [Upgrade CRDs and the controller together](upgrades.md#upgrade-the-helm-release). Keep the expanded schemas through rollback while any stored object uses the new phase or recovery fields.

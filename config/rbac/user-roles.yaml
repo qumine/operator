@@ -30,13 +30,13 @@ rules:
 - apiGroups: [qumine.io]
   resources: [minecraftservers, minecraftbackups, minecraftrestores]
   verbs: [get, list, watch]
-# A server's stats through the proxy: its state, players and the
-# container's CPU and memory, no more than kubectl top shows.
+# Stats can expose player names and roster, tick timings, installation and
+# voice diagnostics as well as CPU and memory. Review aggregated view grants.
 - apiGroups: [qumine.io]
   resources: [minecraftservers/stats]
   verbs: [get]
 # GET and HEAD through the proxy to a port the server's software serves
-# HTTP on (appProtocol http, such as a web map): what its players see.
+# HTTP on (appProtocol http). Review the content exposed to view holders.
 - apiGroups: [qumine.io]
   resources: [minecraftservers/http]
   verbs: [get]

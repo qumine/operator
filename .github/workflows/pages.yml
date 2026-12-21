@@ -12,6 +12,8 @@ on:
       - SECURITY.md
       - charts/operator/README.md
       - charts/operator/values.yaml
+      - charts/operator/crds/**
+      - cmd/operator/**
       - api/README.md
       - api/contracts.md
       - .github/workflows/pages.yml

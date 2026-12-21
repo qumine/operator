@@ -1,4 +1,36 @@
-# In-game access changes in `status.access`
+# Manage player access
+
+## Set operators and allowlist
+
+For a Java world, verify account identities before granting access. Native Bedrock and Pumpkin do not use these lists. Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
+
+Save this patch as `access.yaml`.
+
+```yaml
+spec:
+  access:
+    operators:
+      - {name: Alex, uuid: 11111111-2222-4333-8444-555555555555, level: 2}
+    allowlist:
+      enabled: true
+      enforce: true
+      players:
+        - {name: Sam, uuid: 22222222-3333-4444-8555-666666666666}
+```
+
+```sh
+kubectl -n default patch minecraftserver survival --type=merge --patch-file access.yaml
+```
+
+Operators can always join. Pick the lowest useful level (1–4, default 4). Operators need canonical lowercase UUIDs. Pin allowlist UUIDs too when possible. Enforcement defaults on and can kick online players when lists reload.
+
+## Add or remove a player
+
+Append `- {name: Robin}` under `players` and reapply the patch. For a Java name alone the agent resolves the account once. To revoke access, remove the entry from both lists where present and reapply. Use `operators: []` or `players: []` to clear the last entry. Keep `enabled: true` to restrict joins. Check the result in game.
+
+With [Floodgate](bedrock.md#bedrock-players-on-java), use the mapped name and UUID from the authenticated account, for example `{name: ".River", uuid: 33333333-4444-5555-8666-777777777777}`. Include the leading dot in the 16-character limit.
+
+## Review in-game differences
 
 Players with permission can change operator roles and the allowlist in game with `/op`, `/deop` and `/whitelist`. The runtime keeps those changes until you edit the lists in `spec.access`.
 
