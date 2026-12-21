@@ -8,6 +8,8 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 ## Resource fields
 
+For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`.
+
 MinecraftServerClass and MinecraftServer accept [spec.messages](gateway.md#customize-lifecycle-messages) for public Gateway MOTDs and disconnect text. World overrides apply per field, including over the legacy `spec.stoppedMessage`.
 
 MinecraftServerClass and MinecraftServer accept [spec.serverList](gateway.md#customize-the-server-list) for Gateway Java icons, displayed capacity and Bedrock version and protocol hints. World settings override class defaults.

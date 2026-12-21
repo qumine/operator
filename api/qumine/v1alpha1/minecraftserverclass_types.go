@@ -222,6 +222,12 @@ type ExposureGateway struct {
 	// +optional
 	BedrockSectionName gwapiv1.SectionName `json:"bedrockSectionName,omitempty"`
 
+	// voiceSectionName selects the SimpleVoiceChat listener on parentRef's
+	// Gateway for worlds with spec.voiceChat enabled.
+	// +optional
+	// +kubebuilder:default=voice
+	VoiceSectionName gwapiv1.SectionName `json:"voiceSectionName,omitempty"`
+
 	// proxyProtocol is sent to servers whose software can accept it (Paper,
 	// Purpur, Leaf, Folia), so they see players' real addresses for bans and rate
 	// limits. The operator configures the server to expect it. Other

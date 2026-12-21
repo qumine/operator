@@ -59,6 +59,7 @@ type statusBuilder struct {
 	now  metav1.Time
 	next v1alpha1.MinecraftServerStatus
 
+	voice     voiceHealth
 	blockedBy *resolve.Violation
 	// bootstrapping and bootstrapFailed describe the bootstrap restore.
 	bootstrapping   string
@@ -597,6 +598,7 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 	default:
 		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonPending, "the server is not provisioned")
 	}
+	b.voiceChat()
 	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
 	if stopped(phase) && !stopped(prevPhase) {
 		b.next.LastStopTime = &b.now

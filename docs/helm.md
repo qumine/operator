@@ -111,7 +111,7 @@ Follow [Publish a world and wake it on join](gateway.md) to install the Gateway 
 
 ## Shared Simple Voice Chat
 
-Follow the [voice setup](voice.md). Upgrade both projects’ CRDs. Enable the Gateway chart’s `voiceChat.enabled` listener and configure a gateway-backed class. For a server with the compatible Simple Voice Chat plugin or mod, set `spec.voiceChat: true`. The voice listener must be named `voice`. Set the plugin to bind to `127.0.0.1:24454` and advertise the Gateway's public host and port with `voice_host`. The operator configures the probe, internal TCP/UDP 24455, network isolation, and the route parent. Do not duplicate either port in `spec.ports`. Leave this off for a dedicated public UDP port.
+Follow the [voice setup](voice.md). Upgrade both projects’ CRDs. Enable the Gateway chart’s `voiceChat.enabled` listener and configure a gateway-backed class. For a server with the compatible Simple Voice Chat plugin or mod, set `spec.voiceChat: true`. The class field `spec.exposure.gateway.voiceSectionName` defaults to `voice`. Set it to match the Gateway listener. Set the plugin to bind to `127.0.0.1:24454` and advertise the Gateway's public host and port with `voice_host`. The operator configures the probe, internal TCP/UDP 24455, network isolation, and the route parent. Do not duplicate either port in `spec.ports`. Leave this off for a dedicated public UDP port.
 
 ## Choosing a release
 

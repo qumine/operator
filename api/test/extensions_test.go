@@ -239,6 +239,9 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 	if p := c.Spec.Exposure.Ports; p == nil || p.Type != corev1.ServiceTypeLoadBalancer || p.Annotations["metallb.io/allow-shared-ip"] != "qumine" {
 		t.Errorf("exposure.ports = %+v, want type LoadBalancer by default", p)
 	}
+	if got := c.Spec.Exposure.Gateway.VoiceSectionName; got != "voice" {
+		t.Errorf("voiceSectionName = %q, want voice by default", got)
+	}
 	if got := c.Spec.Exposure.Gateway.BedrockSectionName; got != "bedrock" {
 		t.Errorf("bedrockSectionName = %q", got)
 	}

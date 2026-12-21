@@ -689,6 +689,7 @@ func (r *Reconciler) report(ctx context.Context, srv *v1alpha1.MinecraftServer, 
 	if r.poller != nil {
 		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
 			st.players(a.players)
+			st.voice = a.currentVoice(obs.pod, time.Now())
 			if a.used {
 				st.usedBytes(a.usedBytes)
 			}
