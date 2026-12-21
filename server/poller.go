@@ -62,9 +62,11 @@ type pollTarget struct {
 // cadences; a restore drops them.
 type pollTimes struct{ read, used time.Time }
 
-// agentReading is the display-only status from a server's agent. usedBytes
+// agentReading is the latest successful status from a server's agent. usedBytes
 // is refreshed every usedBytesPollEvery.
 type agentReading struct {
+	session   string
+	readAt    time.Time
 	players   v1alpha1.PlayersStatus
 	usedBytes int64
 	used      bool
@@ -238,7 +240,7 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 	defer tick.Stop()
 	// Start dropped the reading of the poll before this one, so the first is
 	// published even when it equals the zero reading.
-	var last agentReading
+	last := agentReading{session: t.session}
 	first := true
 	for {
 		if !p.times(ctx, t.server, func(pt *pollTimes) { pt.read = time.Now() }) {
@@ -263,7 +265,7 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 					pt.used, next.usedBytes, next.used = now, max(s.DataUsedBytes, 0), true
 				}
 			})
-			if (first || next != last) && p.publish(ctx, t.server, epoch, next) {
+			if p.publish(ctx, t.server, epoch, next) && (first || next != last) {
 				last, first = next, false
 				p.enqueue(ctx, t.server)
 			}
@@ -293,6 +295,9 @@ func (p *poller) publish(ctx context.Context, server types.NamespacedName, epoch
 	if f := p.fences[server]; ctx.Err() != nil || f.held || f.epoch != epoch {
 		return false
 	}
+	// Stamp only the cached copy so unchanged polls refresh occupancy
+	// without enqueueing another reconciliation.
+	r.readAt = time.Now()
 	p.latest[server] = r
 	return true
 }

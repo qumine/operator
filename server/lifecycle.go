@@ -351,13 +351,24 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		idleSince = c.LastTransitionTime.Time
 	}
 	idleFor := p.Accepted.IdleTimeout.Duration
-	sleep := exited || reportSeen && reporting && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
+	idle := reportSeen && reporting && len(p.Hostnames) > 0 && !now.Before(idleSince.Add(idleFor))
+	sleep := exited || idle && !r.playersOnline(srv, obs.pod, now)
 	if !sleep || capturing {
 		d.after(interval)
 		d.after(idleSince.Add(idleFor).Sub(now) + time.Second)
 		return d
 	}
 	return drain()
+}
+
+// A recent agent reading can veto idle sleep for direct connections. Only
+// Gateway reports establish idleness. Stored status can outlive the process.
+func (r *Reconciler) playersOnline(srv *v1alpha1.MinecraftServer, pod *corev1.Pod, now time.Time) bool {
+	if r.poller == nil || !workload.Started(pod) {
+		return false
+	}
+	a, ok := r.poller.reading(types.NamespacedName{Namespace: srv.Namespace, Name: srv.Name})
+	return ok && a.session == workload.Session(pod) && a.players.Online > 0 && now.Sub(a.readAt) < 2*playersPollPeriod
 }
 
 // goingToSleep is why the server that d leaves awake is going to sleep, ""
