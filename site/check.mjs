@@ -2,11 +2,32 @@
 // rewritten repository Markdown. External sites stay out of the build.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { parse } from 'parse5';
-import { site } from './url.mjs';
+import { site, docSlug } from './url.mjs';
+import { schemas } from './crds.mjs';
+
+// Compare table entries (not incidental mentions) to every flag registration.
+const flags = new Set();
+for (const file of readdirSync('../cmd/operator')) {
+  if (!file.endsWith('.go') || file.endsWith('_test.go')) continue;
+  const source = readFileSync('../cmd/operator/' + file, 'utf8');
+  for (const [, name] of source.matchAll(/\bfs\.\w+\(\s*(?:&[^,]+,\s*)?"([\w-]+)"/g)) flags.add(name);
+}
+const rows = readFileSync('../docs/flags.md', 'utf8').split('\n').filter(line => line.startsWith('| `--'));
+for (const row of rows) {
+  for (const [, name] of row.split('|')[1].matchAll(/`--([\w-]+)`/g)) {
+    if (!flags.delete(name)) throw new Error('Unknown or duplicate controller flag: ' + name);
+  }
+}
+if (flags.size) throw new Error('Undocumented controller flags: ' + [...flags].join(', '));
 
 const anchors = new Map();
 const links = [];
+const code = new Map();
 function inspect(node, page) {
+  if (node.tagName === 'code' && node.childNodes.length === 1) {
+    const value = node.childNodes[0].value;
+    if (value) code.get(page).add(value);
+  }
   if (node.tagName === 'meta') {
     const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
     if (attrs.property === 'og:image' || attrs.name === 'twitter:image') {
@@ -26,7 +47,22 @@ for (const file of readdirSync('dist', { recursive: true })) {
   const route = file === '404.html' ? '404/' : file.replace(/index\.html$/, '');
   const page = new URL(route, site).href;
   anchors.set(page, new Set());
+  code.set(page, new Set());
   inspect(parse(readFileSync('dist/' + file, 'utf8')), page);
+}
+
+// A valid link check alone misses code that Markdown silently rewrites.
+for (const [kind, { schema }] of Object.entries(schemas)) {
+  const route = new URL(docSlug(kind.toLowerCase()) + '/', site).href;
+  function checkPatterns(field) {
+    if (field.pattern && !code.get(route)?.has(field.pattern)) {
+      throw new Error('Missing or altered validation pattern in ' + route + ': ' + field.pattern);
+    }
+    for (const child of Object.values(field.properties ?? {})) checkPatterns(child);
+    if (field.items) checkPatterns(field.items);
+    if (field.additionalProperties) checkPatterns(field.additionalProperties);
+  }
+  checkPatterns(schema);
 }
 
 // The repository and chart READMEs are also entry points to the published guides.

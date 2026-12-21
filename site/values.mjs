@@ -16,7 +16,7 @@ const groups = {
     'resources.limits.memory': 'Memory ceiling per controller Pod. Game resources are configured separately.',
   },
   'Networking and downloads': {
-    'gateway.enabled': 'Grant route access after [installing QuMine Gateway](helm.md#pair-with-qumine-gateway).',
+    'gateway.enabled': 'Grant route access after [installing QuMine Gateway](gateway.md).',
     serverMetricsNamespace: 'Enable [private scrapes](helm.md#game-pod-metrics) from the selected namespace.',
     downloadProxy: 'Base URL for verified downloads. Leave empty to use upstream sources.',
     catalogMirrorService: 'Bundled runtime cache in service.namespace form. See [mirror configuration](helm.md#runtime-mirrors).',

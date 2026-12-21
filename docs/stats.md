@@ -1,12 +1,14 @@
 # Server stats through the proxy
 
-The proxy serves the live state, players, tick performance, CPU and memory of a running server, for UIs, CLIs and other tools. The operator keeps no history and writes none of it to the server's status: a tool that wants graphs samples the route itself.
+Sample the proxy for live time series. The operator records selected observations such as player counts separately in server status.
 
 ```
 GET /v1/namespaces/{ns}/servers/{name}/stats        get minecraftservers/stats
 ```
 
-Access is ordinary RBAC on the subresource, like the proxy's other routes. `get minecraftservers/stats` is in `qumine-proxy` (aggregated into `edit` and `admin`) and in `qumine-view` (aggregated into `view`). This permission can reveal player names. Review grants before sharing access.
+Access is ordinary RBAC on the subresource, like the proxy's other routes. `get minecraftservers/stats` is in `qumine-proxy` (aggregated into `edit` and `admin`) and in `qumine-view` (aggregated into `view`). This exposes more than `kubectl top`, including potential player names, roster samples, tick performance, installation and voice diagnostics. Review inherited grants before sharing access or caching responses.
+
+Follow the [authenticated quickstart request](proxy.md#read-one-servers-stats) to query `default/survival` with a short-lived, single-server credential and the managed CA. Use the Service hostname even through a port forward. Check `state` first, then the timestamps on individual measurements.
 
 ## Responses
 
@@ -18,7 +20,7 @@ Access is ordinary RBAC on the subresource, like the proxy's other routes. `get 
 | 404 | No such server | `{"message":…}` |
 | 500 | The agent did not answer within 5 seconds, or failed | `{"message":"internal error; the operator logged the details"}`; the details are in the operator's log |
 
-The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `startedAt`, `resources` and `installation`. The agent's access report is the operator's input to `status.access` and does not pass, nor does any field the agent gains later until the proxy adds it.
+The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `startedAt`, `resources`, `voice` and `installation`. The agent's access report is the operator's input to `status.access` and does not pass, nor does any field the agent gains later until the proxy adds it.
 
 ```json
 {
@@ -42,7 +44,7 @@ The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `sta
 ```
 
 - `ticks` is optional. TPS measures completed ticks per second. MSPT measures mean work per tick and is absent on native Bedrock. Folia measures the global tick only. Treat missing measurements as gaps.
-- `roster` is optional. When `complete` is false the game supplied only a sample. Neither player names nor timing windows are persisted on the MinecraftServer resource. Sleeping, wake decisions and readiness are unchanged.
+- `roster` is optional. When `complete` is false the game supplied only a sample. The proxy does not persist roster samples or tick windows. The separate access lists and drift reports can contain names. Sleeping, wake decisions and readiness are unchanged.
 
 - `resources` is absent when the node has no cgroup v2, or the server runs an agent older than this field. Treat that as "not available", not as an error.
 - `cpuMillis` is the average over the agent's last ~10 seconds, 0 until it has two readings. For an exact average over a longer interval, take the difference of two `cpuUsageMicros` readings with the same `session` (a new session means the container restarted and the counter started again).
@@ -53,7 +55,7 @@ The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `sta
 
 `installation` is optional and describes the current boot. During startup, use `phase` and `phaseStartedAt` to distinguish content checks, cache verification, downloads, installation and starting the game. Once the first ping succeeds the phase stays `Ready`. Check `state` for current server health.
 
-A warm start reports `cache: verified`, `source: cache` and zero `downloads` and `downloadBytes`. Cold starts distinguish direct and mirrored transfers. The counters cover only verified game files the agent downloads. They omit image pulls, mods and third-party installer traffic. Mirror hits and misses require an explicit cache response header. See [all fields and timing boundaries](https://github.com/qumine/server/blob/main/docs/status.md#installation-diagnostics).
+A warm start reports `cache: verified`, `source: cache` and zero `downloads` and `downloadBytes`. Cold starts distinguish direct and mirrored transfers. The counters cover only verified game files the agent downloads. They omit image pulls, mods and third-party installer traffic. Mirror hits and misses require an explicit cache response header. See [all fields and timing boundaries](https://server.qumine.io/docs/status/#installation-diagnostics).
 
 ## Trust
 

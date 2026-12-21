@@ -24,7 +24,7 @@ git switch -c my-change
 go mod download
 ```
 
-See [API ownership](api/contracts.md) before changing runtime or gateway contracts. For storage changes, read the [backup notes](docs/backups.md) and [CSI test guide](docs/csi-test.md).
+See [API ownership](api/contracts.md) before changing runtime or gateway contracts. For storage changes, read the [storage transactions](docs/maintainers/transactions.md), [object store implementation and tests](docs/maintainers/object-store.md) and [CSI test guide](docs/csi-test.md).
 
 ## Test your changes
 
@@ -60,6 +60,8 @@ go mod verify
 make lint verify vet operator-build chart bundle
 make test
 ```
+
+API envtest installs CRDs and the backup admission policy into a real API server. It checks defaults, CEL rejections, object size, updates, status, timestamp read-back and trigger ownership.
 
 `make test` downloads isolated API server and etcd binaries for Kubernetes 1.36. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. CI runs the full race suite on 1.36 and repeats the API server tests on 1.35 and 1.37. Run `make test-1.35` or `make test-1.37` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior.
 

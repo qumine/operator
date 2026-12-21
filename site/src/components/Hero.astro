@@ -8,10 +8,10 @@ const strategies = [
   ['Stopped', 'Stop the game and keep the world on disk.'],
 ];
 const guides = [
-  ['Connect through Gateway', 'Give worlds their own hostnames and enable wake-on-join.', 'helm/#pair-with-qumine-gateway'],
+  ['Connect through Gateway', 'Give worlds their own hostnames and enable wake-on-join.', 'gateway/'],
   ['Welcome Bedrock players', 'Choose a dedicated Bedrock world or cross-play on Java.', 'bedrock/#bedrock-players-on-java'],
   ['Import a server pack', 'Use a verified ZIP archive or update a Modrinth pack.', 'software/#server-zip-imports'],
-  ['Recover a world', 'Choose a backup and follow the restore to a new volume.', 'lifecycle/#versioned-recovery'],
+  ['Recover a world', 'Choose a backup and follow the restore to a new volume.', 'restore/'],
   ['Track performance', 'Find tick times, memory use and player counts.', 'stats/'],
   ['Troubleshoot startup', 'Check progress, storage and the game logs.', 'troubleshooting/'],
 ];
@@ -31,7 +31,7 @@ const guides = [
 <section id="strategy">
   <div>
     <h2>When should the server run?</h2>
-    <p>Try a different run strategy for the quickstart world. Run the command in your terminal to apply it.</p>
+    <p>Start or stop the quickstart world, or set up a routed world for automatic sleep.</p>
     <fieldset>
       <legend>Choose a run strategy</legend>
       {strategies.map(([name, detail], i) => (
@@ -46,8 +46,9 @@ const guides = [
   <div class="example" aria-live="polite">
     {strategies.map(([name]) => (
       <div data-strategy={name}>
-        <Code wrap lang="sh" title="survival" code={`kubectl -n default patch minecraftserver survival --type=merge -p '${JSON.stringify({ spec: { runStrategy: name } })}'`} />
-        {name === 'OnDemand' && <p>Requires a <a href="/docs/helm/#pair-with-qumine-gateway">server class with Gateway enabled</a>. The quickstart’s local class keeps the server running.</p>}
+        {name === 'OnDemand' ? (
+          <p>OnDemand needs a Gateway class. The private quickstart class falls back to Always. <a href="/docs/gateway/">Create a Gateway-backed world and test sleep and wake</a>.</p>
+        ) : <Code wrap lang="sh" title="survival" code={`kubectl -n default patch minecraftserver survival --type=merge -p '${JSON.stringify({ spec: { runStrategy: name } })}'`} />}
       </div>
     ))}
   </div>

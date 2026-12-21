@@ -2,12 +2,7 @@
 
 ## Upgrade precautions
 
-Before upgrading, update the CRDs using the command below. Helm retains CRDs on uninstall. Back up worlds before retiring a deployment.
-
-```sh
-helm show crds oci://ghcr.io/qumine/charts/qumine-operator |
-  kubectl apply --server-side -f -
-```
+Check your context and [back up every world](backups.md). Keep the source catalog, manifests and verified independent copies. Helm does not upgrade CRDs automatically and retains them on uninstall. For a manifest installation use the [two verified bundles from one release](manifests.md). For Helm use the sequence below.
 
 The [stats proxy](stats.md) can expose player names alongside TPS and MSPT. Review `minecraftservers/stats` grants, including the aggregated view role, when upgrading.
 
@@ -21,17 +16,23 @@ Upgrading from a release without the explicit token mount restarts the controlle
 
 For an initialized world, enable backups on its class. Set `spec.backups.requireBeforeUpdate: true` on the server to block upgrades if its class has no backup location. The check Job needs network access to the configured sources and temporary disk space. Keep the original catalog digests available for [recovery](lifecycle.md#versioned-recovery). Upgrade the CRDs before the controller and its clients.
 
-
 ## Upgrade the Helm release
 
-Check the [release notes](../CHANGELOG.md) and [verify the release](releases.md). Use the same chart version for CRDs and controller. For a pinned upgrade add `--version "$CHART_VERSION"` to both Helm commands. Keep your existing settings in a reviewed values file.
+Check the [release notes](../CHANGELOG.md). In an empty directory [verify and download the latest stable release](releases.md#verify-a-release) once. Continue in that same shell with its resolved `tag`, verified CRDs and chart archive. Supply your reviewed existing settings as `values.yaml`, including any explicit image overrides. Check those overrides are compatible with this release. Stop on any failure.
 
 ```sh
-helm upgrade manager oci://ghcr.io/qumine/charts/qumine-operator \
-  -n qumine-system -f values.yaml --wait
+kubectl config current-context
+version=${tag#v}
+chart="qumine-operator-${version:?Complete release verification first}.tgz"
+helm show chart "$chart"
+kubectl apply --server-side -f qumine-crds.yaml
+kubectl wait --for=condition=Established --timeout=90s -f qumine-crds.yaml
+helm upgrade manager "$chart" -n qumine-system -f values.yaml --wait
 kubectl -n qumine-system rollout status deployment/qumine-operator
 kubectl get minecraftservers -A
 ```
+
+Compare the server conditions and active claims with your inventory. Check that standalone servers remain private or Service-backed and that Gateway routes are still programmed where enabled. Keep existing PVCs in place. Older clients must tolerate Provisioning and preserve fields they do not understand.
 
 ## Roll back the controller
 

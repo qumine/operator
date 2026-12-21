@@ -6,11 +6,16 @@ QuMine Operator creates and manages the Kubernetes resources for each `Minecraft
 
 Choose a `MinecraftServerClass` by name or use the cluster default. The class selects the runtime catalog and determines how players reach the server. The Helm chart runs without QuMine Gateway by default. The binary and Kustomize installation detect `MinecraftRoute` at startup unless you set `--gateway-integration=false`.
 
+## Resource fields
+
+- [MinecraftServer](https://operator.qumine.io/docs/minecraftserver/) · [MinecraftServerClass](https://operator.qumine.io/docs/minecraftserverclass/) · [MinecraftRuntimeCatalog](https://operator.qumine.io/docs/minecraftruntimecatalog/)
+- [MinecraftBackupLocation](https://operator.qumine.io/docs/minecraftbackuplocation/) · [MinecraftBackup](https://operator.qumine.io/docs/minecraftbackup/) · [MinecraftRestore](https://operator.qumine.io/docs/minecraftrestore/)
+
 ## Configuration
 
 - [Helm values and defaults](https://operator.qumine.io/docs/values/) · [Controller flags](flags.md) · [Kubernetes manifests](manifests.md)
 - [Runtime selection and pack upgrades](software.md) · [Java heap sizing](software.md#java-heap-sizing) · [Bedrock and cross-play](bedrock.md)
-- [Controllers and storage](controllers.md) · [Management proxy](proxy.md) · [Backup storage](backups.md)
+- [Controllers and storage](controllers.md) · [Management proxy](proxy.md) · [Backup storage](backups.md) · [Schedules](schedules.md) · [Updates and ports](updates.md)
 - [Server lifecycle](lifecycle.md) · [Live stats](stats.md) · [Troubleshooting](troubleshooting.md)
 
 ## Requirements
@@ -25,8 +30,8 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 - **Single-cluster state in memory**: activity and usage ticking are in memory between persists, so an operator restart can delay a sleep by up to 15 minutes and lose up to 15 minutes of `runningSeconds`.
 - **Files Pod scheduling**: a files Pod and a starting server would share a ReadWriteOnce volume. The operator deletes the files Pod and scales up only once it is gone (a join waits meanwhile), a capture of the stopped volume waits until it is gone, and the proxy answers 409 while the server starts or stops, while a restore or a backup Job uses the volume, and while the server is deleted, also when that began (or the server was replaced under its name) while the files Pod started.
-- **VolumeSnapshot backups** are tested end to end only with csi-driver-host-path on a single node (`hack/e2e-csi.sh`, see the [CSI guide](csi-test.md)); envtest has no CSI snapshotter.
-- **Final backups that fail** block the server's deletion (data safety first), and so does another backup under the final backup's name (only a completed `Final` backup with the server's UID counts; the conflict is reported as a `FinalBackupConflict` event on the server), and so does a class that cannot be resolved while the server has an initialized volume: whether it would back up is unknown, so the volume is kept and a `FinalBackupBlocked` event says so (unless the namespace terminates, which deletes the volume anyway). Set `spec.backups.finalBackup: false` to delete it anyway.
+- **VolumeSnapshot backups** depend on your CSI driver. End-to-end coverage is limited to a single node with csi-driver-host-path. [Test recovery](backups.md#csi-snapshots-instead) before relying on snapshots.
+- **Deletion** can remove initialized PVCs without a final backup when storage is absent, capture is disabled or the namespace terminates. With storage, failed final backups, conflicting names and unresolved classes can block cleanup. [Check the finalizers and preserve a separate copy](uninstall.md).
 - **Service exposure on single-node load balancers.** k3s ServiceLB (also OrbStack's) binds each LoadBalancer's port on the node, so only one Service can hold 25565 there: a second server's load balancer (or one next to the gateway's) stays pending. Use the gateway, `type: NodePort`, or a load balancer that assigns an address per Service (MetalLB, a cloud).
 
 ## Topic index

@@ -29,4 +29,4 @@ Continue with [the runtime catalog and server class](quickstart.md#2-choose-the-
 
 The manifest deployment detects the MinecraftRoute CRD at startup. Set `--gateway-integration=false` in your overlay to disable that integration. Review [controller flags](flags.md) and [upgrade precautions](upgrades.md) before changing a running installation.
 
-Keep the CRDs and stored worlds when replacing the controller. Deleting the whole install bundle also deletes the CRDs and their custom resources.
+Keep the CRDs and stored worlds when replacing the controller. Deleting the whole install bundle also deletes the CRDs and their custom resources. Follow [safe removal](uninstall.md).

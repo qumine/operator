@@ -26,7 +26,7 @@ The standalone Server chart accepts the string `auto`. On a `MinecraftServer`, r
 
 An administrator chooses which Java images can resolve additional versions. `spec.images` holds the tested defaults. Each active distribution in that list can request another exact version if the catalog also provides a matching digest under `spec.javaRuntimes`. A catalog without this field keeps its original restrictions. Deprecated entries cannot be selected through fallback. Bedrock and Pumpkin always need explicit native entries.
 
-The [Server catalog builder](https://github.com/qumine/server/blob/main/docs/images.md#catalog) writes these groups by default. For a restricted installation, generate the catalog with `--upstream=false`. The fragment below shows how one Java image can support additional Fabric loaders while keeping one release default. Substitute the actual digest everywhere.
+The [Server catalog builder](https://server.qumine.io/docs/images/#catalog) writes these groups by default. For a restricted installation, generate the catalog with `--upstream=false`. The fragment below shows how one Java image can support additional Fabric loaders while keeping one release default. Substitute the actual digest everywhere.
 
 ```yaml
 # MinecraftRuntimeCatalog.spec
@@ -51,7 +51,7 @@ software:
   loaderVersion: "0.18.2"
 ```
 
-`spec.software.build` selects a Paper, Leaf or Folia build. An unbundled Purpur build also requires `spec.software.buildSHA256` from a trusted source. Check [supported sources and availability](https://github.com/qumine/server/blob/main/docs/compatibility.md) before choosing a version.
+`spec.software.build` selects a Paper, Leaf or Folia build. An unbundled Purpur build also requires `spec.software.buildSHA256` from a trusted source. Check [supported sources and availability](https://server.qumine.io/docs/compatibility/) before choosing a version.
 
 **Verifying the selection.** For a flexible request, the controller runs the candidate image in a Job without mounting the world. The agent uses the bundled lock when possible. Otherwise it asks the upstream provider for metadata, verifies the downloads, prepares a private installation and calculates its SHA-256. The game never starts in this Job. Allow egress to the distributor, metadata and artifact services. The optional mirror can serve verified game downloads for both the Job and the first game Pod.
 
@@ -80,7 +80,7 @@ The check Job allows 5 GiB of ephemeral storage for ZIP packs. For large wrapped
 
 For a local archive, the administrator sets `spec.packImportClaim: modpack-inputs` on the MinecraftServerClass. Provision a dedicated PVC with that name in the server namespace. Put the ZIP at its root and make it readable by UID 10001. The server owner replaces `url` with `file: server.zip`. The checksum, loader and optional `exclude` patterns work the same way. Leaving the class field unset disables local imports.
 
-The game and candidate check mount the entire claim read-only at `/imports`. Use storage that permits concurrent readers across nodes. Every game using the claim can read its contents, so keep credentials, private files and world volumes off it. The check never receives the world claim. Keep prior archives available for recovery. To change a pack, update the file or URL and checksum together. Remove `spec.modpack` to uninstall it. See [supported ZIP layouts](https://github.com/qumine/server/blob/main/docs/content.md#server-zip-files).
+The game and candidate check mount the entire claim read-only at `/imports`. Use storage that permits concurrent readers across nodes. Every game using the claim can read its contents, so keep credentials, private files and world volumes off it. The check never receives the world claim. Keep prior archives available for recovery. To change a pack, update the file or URL and checksum together. Remove `spec.modpack` to uninstall it. See [supported ZIP layouts](https://server.qumine.io/docs/content/#server-zip-files).
 
 Removing or replacing the class claim withdraws access. The controller scales the old workload down even if a replacement fails its check. Wait for the old game and check Pods to terminate before repurposing the claim. A local ZIP recovery pins the verified claim separately from the backup's content hash. The controller records a successful ZIP check in server status. A restore specification alone cannot stand in for that check. A change detected before the switch cancels it. If a grant changes during the switch, the controller checks again before deleting the old volume and retains it on a mismatch. Review the active volume before retrying recovery.
 
@@ -88,7 +88,7 @@ Before downgrading, migrate local packs to a compatible source, verify the repla
 
 ## Content upgrades
 
-The [standalone Server chart](https://github.com/qumine/server/tree/main/charts/server) has its own upgrade hook. The operator uses the following sequence for a managed upgrade. For a new server, bundled selections are prepared in the game Pod and flexible selections can use an initial check Job.
+The [standalone Server chart](https://server.qumine.io/docs/helm/) has its own upgrade hook. The operator uses the following sequence for a managed upgrade. For a new server, bundled selections are prepared in the game Pod and flexible selections can use an initial check Job.
 
 1. Software, loader, build, image, addon or pack changes can trigger a Job using the **candidate image and configuration**. It has no world claim, agent token or backup request. A running game can stay online during the check. Superseded checks release their quota. An unchanged restart skips the Job.
 2. `UpdatePending=True` with reason `CheckingContent` means the Job is running. `ContentCheckFailed` keeps the previous template and restart token. Check the message and Job logs. Fix an incompatible pin or missing file, or use a fresh `spec.restartRequest` for a transient download error.

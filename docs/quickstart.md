@@ -41,7 +41,7 @@ A runtime catalog maps game versions to images pinned by digest. On a new cluste
 kubectl apply --server-side -f https://github.com/qumine/server/releases/latest/download/catalog.yaml
 ```
 
-The server downloads and verifies the selected game on first boot. See [runtime downloads](helm.md#runtime-downloads) to use a shared cache or private registry.
+The server downloads and verifies the selected game on first boot. For production, save the reviewed catalog, exact game selection and image digest so you can reproduce the installation. See [runtime downloads](helm.md#runtime-downloads) to use a shared cache or private registry.
 
 ### Create a server class
 
@@ -59,6 +59,8 @@ YAML
 ```
 
 ## 3. Create a world and join
+
+**Stopping keeps your world. Deleting it can erase it.** The `local` class has no backup storage. Deleting `survival` can delete its persistent volume claim (PVC) without a final backup, even with the default `finalBackup: true`. Deleting the namespace can also bypass the backup. [Configure storage](backups.md) and verify a separate copy before cleanup.
 
 This example selects the Paper entry with the newest world format and creates a new world. Review the [Minecraft EULA](https://aka.ms/MinecraftEULA) first. Only run it if you accept the terms.
 
@@ -93,7 +95,7 @@ kubectl -n default port-forward \
 
 Keep the terminal open. In a **Minecraft Java Edition** client that matches that version, choose **Direct Connection** and enter **`localhost:25565`**. If startup stalls, run `kubectl -n default describe minecraftserver survival` to see the reason.
 
-Stopping the port forward closes your local connection. The server keeps running. See [server lifecycle](lifecycle.md) to manage it or [Gateway integration](helm.md#pair-with-qumine-gateway) to let other players join by hostname.
+Stopping the port forward closes your local connection. The server keeps running. See [server lifecycle](lifecycle.md) to manage it or [Gateway integration](gateway.md) to let other players join by hostname.
 
 ## Stop and restart the world
 
@@ -107,4 +109,4 @@ kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"run
 kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"runStrategy":"Always"}}'
 ```
 
-Wait for `Running` and reconnect through the port forward. Before deleting a server, check its storage policy and [back up the world](restore.md).
+Wait for `Running` and reconnect through the port forward. To retire the world or uninstall the controller, follow [safe cleanup](uninstall.md).

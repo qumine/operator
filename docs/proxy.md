@@ -1,10 +1,92 @@
-# Management proxy and permissions
+# Use the management proxy
 
-- **Proxy API** (`proxy`, `:8443`): `TokenReview` plus a `SubjectAccessReview` on `minecraftservers/console|logs|files|stats|http` and `minecraftbackups/download`. A files request passes its query to the agent as is (`ifMatch`, `ifNoneMatch`, `archive=zip`, see agent/v1) and the agent's `ETag` back. `POST` file operations need `update` (`?op=mkdir`), or `update` and `delete` (`?op=rename`: a move is also a delete, so a role that may write but not delete cannot move files away); any other op gets 400 before any review. `stats` is a running server's state, players, CPU and memory from its agent, 409 `not_running` without a running server Pod (see `docs/stats.md`). A request body must arrive within 30 seconds, except an authorized upload's. A 500 carries no details, which go to the operator's log; any 5xx from the agent's side, a mesh's 502 to 504 included, becomes such a 500. A files Pod the namespace's quota, LimitRange or Pod Security refuses is a 409 with the API server's reason, also logged.
-- **Proxy HTTP route** (`GET` and `HEAD /v1/namespaces/{ns}/servers/{name}/http/{port}/{path}`, `get minecraftservers/http`): forwards to a `spec.ports` entry with `appProtocol: http`, named by its number or its name (else 404), on the server's running Pod only, dialled directly at its Pod IP, not through the agent and never on a files Pod; a server whose process does not run gets 503 with `{"reason": "NotRunning", "message": …}`. Nothing else crosses:
-  - The path after the port and the query pass as they are. Request headers: only `Accept-Encoding`, `If-None-Match`, `If-Modified-Since`, `Range` and `If-Range`, never the bearer token or cookies. Response headers: only `Content-Type`, `Content-Encoding`, `Content-Length`, `Content-Range`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control` and `Vary` (no `Set-Cookie`), and the body as it was encoded.
-  - Redirects are not followed. A `Location` passes back only when it is a path, without scheme or host (no `//`, backslash, space or control character), as it is, so the client resolves it against the proxy's URL; any other redirect is a 502.
-  - 10 seconds to connect and 10 more for the response's headers (504 after a timeout, 502 when the port does not answer); the body is capped at 64 MiB: a larger `Content-Length` is a 502, and a longer body is cut off by aborting the connection, so a client never takes part of it for the whole.
-  - The port's software is the tenant's, so its failures go to the client as the error's message, and the operator logs only a debug line for a port that does not answer.
-- **Proxy TLS**: the proxy serves HTTPS only. By default the operator creates a self-signed CA and a certificate for `<service>.<namespace>.svc` and `<service>.<namespace>.svc.cluster.local` (`--proxy-service-name` in the operator's namespace) in the Secret `qumine-operator-proxy-tls`, which every replica serves (the replica that loses the race to create it serves the winner's). Each replica reads the Secret hourly: the certificate lasts 90 days, the first replica to find less than 30 days left renews it, and every replica serves the renewed one within the hour, without a restart. The CA lasts 10 years; one that would expire before a new certificate is replaced with it. The CA is published as `ca.crt` in the ConfigMap `qumine-operator-proxy-ca`, so clients in the cluster trust that and connect to `https://qumine-operator-proxy.qumine-system.svc:8443`, for example `kubectl -n qumine-system get configmap qumine-operator-proxy-ca -o jsonpath='{.data.ca\.crt}' > proxy-ca.crt` and `curl --cacert proxy-ca.crt`. For clients outside the cluster, or a CA of your own, mount a certificate for the names they use (a `kubernetes.io/tls` Secret, from cert-manager for example) and pass its directory as `--proxy-cert-dir`: the proxy serves its `tls.crt` and `tls.key`, reloaded when they change, and the operator manages no certificate.
-- **User roles** (`config/rbac/user-roles.yaml`): `qumine-edit` and `qumine-proxy` aggregate into the built-in `edit` and `admin` roles, `qumine-view` into `view` (with `get` on `minecraftservers/stats` and `minecraftservers/http`, what a server's players see anyway), so whoever may edit a namespace may run servers in it. If the catalog is meant to restrict the images tenants run, give them roles limited to QuMine's resources (these three) instead of `edit`, which can create Pods itself; the operator trusts an applied configuration only while it matches its hash, but that is an integrity check, not a boundary.
+The HTTPS proxy checks your Kubernetes bearer token with TokenReview and uses SubjectAccessReview for each namespace, object name, subresource and verb.
+
+## Read one server’s stats
+
+Start with the running [quickstart](quickstart.md) world. An administrator needs permission to read the CA, forward the Service, issue a token and create and bind this Role. Use fresh names and save as `stats-reader.yaml`.
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: survival-reader, namespace: default}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: survival-stats, namespace: default}
+rules:
+  - apiGroups: [qumine.io]
+    resources: [minecraftservers/stats]
+    resourceNames: [survival]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: survival-stats, namespace: default}
+subjects:
+  - {kind: ServiceAccount, name: survival-reader, namespace: default}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: survival-stats
+```
+
+Leave the forward running in one terminal.
+
+```sh
+kubectl create -f stats-reader.yaml
+kubectl -n qumine-system port-forward --address 127.0.0.1 service/qumine-operator-proxy 8443:8443
+```
+
+In another terminal, use a private temporary directory, a current curl and the same cluster context. Keep the certificate’s Service DNS name in the URL. `--resolve` directs the connection to loopback while preserving TLS verification. Pipe the temporary token directly into curl’s header input. Avoid tracing and verbose HTTP logs.
+
+```sh
+host=qumine-operator-proxy.qumine-system.svc
+base="https://$host:8443/v1/namespaces/default"
+kubectl -n qumine-system get configmap qumine-operator-proxy-ca \
+  -o jsonpath='{.data.ca\.crt}' > proxy-ca.crt
+kubectl -n default create token survival-reader --duration=10m |
+  awk 'NF {print "Authorization: Bearer " $0}' |
+  curl --disable --silent --show-error --fail-with-body --noproxy "$host" \
+    --cacert proxy-ca.crt --resolve "$host:8443:127.0.0.1" \
+    --header @- "$base/servers/survival/stats"
+```
+
+Expect HTTP 200 with JSON such as `{"state":"Running","players":{"online":1,"max":20}}` (excerpt). See [stats responses](stats.md#responses) for optional fields. A missing or expired token gives 401, insufficient permission gives 403 and a stopped server gives 409. Stop the forward with Ctrl+C and remove these temporary grants with `kubectl delete -f stats-reader.yaml`.
+
+## Effective access
+
+**The built-in `view` role can read more than `kubectl top`.** `qumine-view` aggregates into `view` and includes stats and forwarded HTTP content. Stats can include player names, roster samples, ticks, installation progress and voice diagnostics. HTTP applications may expose private data. `qumine-edit` and `qumine-proxy` aggregate into `edit` and `admin`, including powerful console, file and download access. RBAC grants add together. A narrow Role cannot subtract inherited permissions. With impersonation privileges check the intended identity.
+
+```sh
+kubectl auth can-i get minecraftservers.qumine.io/survival --subresource=stats \
+  -n default --as=system:serviceaccount:default:survival-reader
+```
+
+## Endpoint reference
+
+Append each path to `/v1/namespaces/{ns}/`. Permissions are in group `qumine.io`. The example above only grants stats for `default/survival`. Grant other actions separately and limit resource names. Console and file writes can change running code.
+
+| Method and path | Required permission | Request or result |
+| --- | --- | --- |
+| `POST servers/{name}/console` | `create minecraftservers/console` | JSON `{"command":"list"}` returns 204 once written. Read output in logs. |
+| `GET servers/{name}/logs?tail=50` | `get minecraftservers/logs` | Plain text, optional `follow=true` |
+| `GET servers/{name}/stats` | `get minecraftservers/stats` | Live JSON from the running container |
+| `GET servers/{name}/files/{path}` | `get minecraftservers/files` | Directory JSON or file bytes. Use `files/` for root or `?archive=zip` for ZIP. |
+| `PUT servers/{name}/files/{path}` | `update minecraftservers/files` | Raw bytes. Use `?ifNoneMatch=*` to avoid overwrite or `?ifMatch=<hex>` with a known file version. |
+| `POST servers/{name}/files/{path}?op=mkdir` | `update minecraftservers/files` | Create directory and parents |
+| `POST servers/{name}/files/{path}?op=rename&to=newname` | `update` and `delete minecraftservers/files` | Move without replacing destination |
+| `DELETE servers/{name}/files/{path}` | `delete minecraftservers/files` | Remove file or empty directory. Recursive deletion requires `?recursive=true`. |
+| `GET` or `HEAD servers/{name}/http/{port}/{path}` | `get minecraftservers/http` | Named or numeric HTTP port on the running Pod |
+| `GET backups/{name}/download` | `get minecraftbackups/download` | Completed object-store backups only. JSON `url` and `expiresAt`. Treat the signed URL as a secret for its 15-minute lifetime. |
+
+Use relative file paths. The proxy can mount a stopped or sleeping world on a temporary files Pod. During transitions, capture or restore, wait for [volume release](lifecycle.md#volume-use) after a 409. Console and logs need the running game Pod. Never forward your Kubernetes token to the object store.
+
+## HTTP forwarding and TLS
+
+The proxy dials the running Pod IP directly for ports marked `appProtocol: http`. A missing port gives 404. A stopped backend gives 503 with reason `NotRunning`. Connection and response-header timeouts are ten seconds each. A timeout gives 504 and a refused connection gives 502. Responses over 64 MiB are rejected or cut off.
+
+Paths and queries pass through. Only encoding, cache validators and range request headers pass. The proxy strips bearer tokens, cookies and response cookies. It does not follow redirects. Only safe path redirects can pass back. Treat all forwarded content as tenant-controlled.
+
+The default certificate covers `<service>.<namespace>.svc` and its `.cluster.local` form. All replicas share the managed certificate. The operator renews the 90-day certificate with less than 30 days remaining and checks hourly. Refresh clients’ trust from the CA ConfigMap after CA rotation. To manage TLS yourself mount `tls.crt` and `tls.key` and set `--proxy-cert-dir`. Use the matching hostname and your own trusted CA in the example.
