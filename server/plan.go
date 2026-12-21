@@ -65,9 +65,10 @@ type updatePlan struct {
 }
 
 func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, now time.Time) updatePlan {
+	running := workload.Started(obs.pod)
+	desired = holdWorldPolicy(srv, obs, desired, running)
 	p := updatePlan{desired: desired}
 	p.desiredHash, p.desiredDigest = desired.HashAndDigest()
-	running := workload.Started(obs.pod)
 	// A template that names the desired hash runs it even when its
 	// ConfigMap is missing or was edited; the full pass rewrites that.
 	p.same = obs.sts != nil && obs.sts.Spec.Template.Annotations[AnnotationConfigHash] == p.desiredHash
@@ -82,6 +83,22 @@ func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.A
 	delayed := updateOverdue(srv, obs.class, p.pendingSince, now)
 	p.full = obs.sts == nil || obs.applied == nil || !running || restartRequested || immediate || delayed
 	return p
+}
+
+// holdWorldPolicy keeps the first boot's template once its world exists.
+// The volume then asks for RequireExisting without any edit, which must not
+// restart the server or report an update. The next start applies it.
+func holdWorldPolicy(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, running bool) *resolve.Applied {
+	if !running || obs.applied == nil || obs.appliedGeneration != srv.Generation ||
+		desired.Server.WorldPolicy == obs.applied.Server.WorldPolicy {
+		return desired
+	}
+	held := *desired
+	held.Server.WorldPolicy = obs.applied.Server.WorldPolicy
+	if held.Hash() != obs.appliedHash {
+		return desired
+	}
+	return &held
 }
 
 func (p *updatePlan) waitForBackup(phase v1alpha1.OperationPhase) {

@@ -109,6 +109,9 @@ type PodSettings struct {
 	ImagePullSecret        string              `json:"imagePullSecret,omitempty"`
 	CABundle               string              `json:"caBundle,omitempty"`
 	DownloadProxy          string              `json:"downloadProxy,omitempty"`
+	// LiveBackupTimeout is empty for the agent's own default, which images
+	// before Server 0.3.0 need: they do not know the flag.
+	LiveBackupTimeout string `json:"liveBackupTimeout,omitempty"`
 }
 
 // Accepted are the effective live fields the run strategy depends on.
@@ -132,6 +135,8 @@ type Input struct {
 	Applied *Applied
 	// World is the world in the data directory, nil for a new world.
 	World *v1alpha1.WorldStatus
+	// Initialized means the volume holds a saved world.
+	Initialized bool
 	// NewWorld holds the settings of the newWorld restore that created the
 	// volume, which replace spec.bootstrap; nil for other volumes.
 	NewWorld *v1alpha1.NewWorld
@@ -234,6 +239,10 @@ func Compute(in Input) Result {
 		Ports:         portsOf(srv.Spec.Ports),
 		Configs:       configsOf(srv.Spec.Configs),
 	}
+	// A first start has no world to require yet.
+	if in.Initialized && srv.Spec.WorldPolicy == v1alpha1.WorldPolicyRequireExisting {
+		cfg.WorldPolicy = runtimev1.WorldPolicyRequireExisting
+	}
 	if sw.Type.Native() {
 		cfg.JVM = runtimev1.JVM{}
 		if b := cfg.Bootstrap; b != nil && b.NewWorld != nil {
@@ -281,6 +290,10 @@ func Compute(in Input) Result {
 		selector := map[string]string{corev1.LabelArchStable: "amd64"}
 		maps.Copy(selector, pod.NodeSelector)
 		pod.NodeSelector = selector
+	}
+	// Folia and native runtimes are only backed up while stopped.
+	if b := class.Spec.Backups; b != nil && b.LiveBackupTimeout != nil && !sw.Type.Native() && sw.Type != runtimev1.SoftwareFolia {
+		pod.LiveBackupTimeout = b.LiveBackupTimeout.Duration.String()
 	}
 	r.Desired = &Applied{Runtime: runtime, Server: cfg, Pod: pod}
 	r.Desired.Pod.CABundle = in.CABundleName

@@ -5,9 +5,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -676,6 +678,25 @@ func TestGeyserMigrationPreservesBackend(t *testing.T) {
 	spec.Addons = spec.Addons[1:]
 	if RequestedContentSHA256(&spec) != ContentSHA256(migrated) {
 		t.Fatal("Hosting and Operator disagree about the migrated content")
+	}
+}
+
+// Agents before Server 0.3.0 exit on the flag, and software that is only
+// backed up while stopped has no use for it.
+func TestLiveBackupTimeout(t *testing.T) {
+	in := input()
+	in.Class.Spec.Backups = &v1alpha1.ClassBackups{LocationName: "worlds"}
+	if got := applied(t, in).Pod.LiveBackupTimeout; got != "" {
+		t.Fatalf("an unset timeout reached the Pod as %q", got)
+	}
+	in.Class.Spec.Backups.LiveBackupTimeout = &metav1.Duration{Duration: 90 * time.Minute}
+	if got := applied(t, in).Pod.LiveBackupTimeout; got != "1h30m0s" {
+		t.Fatalf("timeout = %q", got)
+	}
+	in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareFolia, Version: "1.21.4", Image: paperImage, DataVersion: 4189})
+	in.Server.Spec.Software.Type = v1alpha1.SoftwareFolia
+	if got := applied(t, in).Pod.LiveBackupTimeout; got != "" {
+		t.Fatalf("Folia got a live backup timeout %q", got)
 	}
 }
 

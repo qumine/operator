@@ -81,6 +81,21 @@ A provisioning update is visible before the volume and workload are applied. It 
 
 A restore or offline backup takes precedence while a files Pod is being removed. If an older operator has not reported the condition, its value is unknown. Always use the operator's file and backup APIs for access. A status read cannot grant a lock.
 
+## Require the saved world
+
+By default a server with an empty or wrong volume starts and generates a new world. To make it refuse instead, set `worldPolicy` on the MinecraftServer.
+
+```sh
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"worldPolicy":"RequireExisting"}}'
+```
+
+Before writing anything, the agent then checks that the volume holds a nonempty world save. If the check fails, the game does not start and the [logs](monitoring.md#read-the-logs) name the missing file. Check the claim or [restore a backup](restore.md).
+
+- The setting applies from the next start. On a running server `UpdatePending` stays true until then.
+- A new server can still create its first world. The check begins with the next start after that world is saved. Restored backups are checked on their first start. A recovery with `newWorld` can create a world again.
+- If you delete the world files to generate a new world, set `worldPolicy: Auto` first.
+- The check needs a runtime from Server v0.3.0 or later. Older agents ignore the setting.
+
 ## Versioned recovery
 
 To undo a game or pack upgrade, [recover the matching software and world together](recovery.md). For a compatible data-only replacement, [restore a backup](restore.md).

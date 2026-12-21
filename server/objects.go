@@ -281,10 +281,18 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 		c.Env = append(c.Env, corev1.EnvVar{Name: "QUMINE_VOICE_RELAY", Value: "true"})
 	}
 	addPackImport(&spec, pod.PackImportClaim)
+	// Without options the image runs its default command.
+	var options []string
+	if pod.LiveBackupTimeout != "" {
+		options = append(options, "--live-backup-timeout="+pod.LiveBackupTimeout)
+	}
 	if pod.ServerMetrics {
+		options = append(options, fmt.Sprintf("--metrics-bind-address=:%d", resolve.ServerMetricsPort))
 		c := &spec.Containers[0]
-		c.Args = []string{"run", fmt.Sprintf("--metrics-bind-address=:%d", resolve.ServerMetricsPort)}
 		c.Ports = append(c.Ports, corev1.ContainerPort{Name: "metrics", ContainerPort: resolve.ServerMetricsPort, Protocol: corev1.ProtocolTCP})
+	}
+	if len(options) > 0 {
+		spec.Containers[0].Args = append([]string{"run"}, options...)
 	}
 	if pod.DownloadProxy != "" {
 		spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: runtimev1.EnvDownloadProxy, Value: pod.DownloadProxy})

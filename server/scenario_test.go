@@ -20,6 +20,7 @@ import (
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/resolve"
@@ -529,6 +530,43 @@ func TestResolvePackBeforeFirstStart(t *testing.T) {
 
 // Hosting opts into mandatory recovery points. Standalone servers using
 // this same class may still elect to run without backup storage.
+// Saving the first world turns the check on without an edit. A class that
+// applies platform changes immediately must not restart the server for it.
+func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
+	c := scenario(t)
+	c.Fixtures("guarded-class", false)
+	class := &v1alpha1.MinecraftServerClass{Name: "guarded-class"}
+	optest.Edit(c, class, func(k *v1alpha1.MinecraftServerClass) {
+		k.Spec.Lifecycle = &v1alpha1.ClassLifecycle{UpdatePolicy: v1alpha1.UpdateImmediate}
+	})
+	policy := func() runtimev1.WorldPolicy {
+		t.Helper()
+		a, _, err := AppliedConfig(t.Context(), c, c.Server("guarded"), c.StatefulSet("guarded"))
+		if err != nil || a == nil {
+			t.Fatalf("applied configuration: %v, %v", a, err)
+		}
+		return a.Server.WorldPolicy
+	}
+	srv := c.RunningServer("guarded", "guarded-class", func(s *v1alpha1.MinecraftServer) {
+		s.Spec.WorldPolicy = v1alpha1.WorldPolicyRequireExisting
+	})
+	if got := policy(); got != "" {
+		t.Fatalf("saving the first world changed the running template to worldPolicy %q", got)
+	}
+	if err := optest.ExpectCondition(srv, v1alpha1.ServerConditionUpdatePending, metav1.ConditionFalse, reasonUpToDate); err != nil {
+		t.Error(err)
+	}
+	optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
+	c.Settle()
+	c.StopPodWhenScaledDown("guarded")
+	c.Settle()
+	optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunAlways })
+	c.Settle()
+	if got := policy(); got != runtimev1.WorldPolicyRequireExisting {
+		t.Fatalf("the next start uses worldPolicy %q", got)
+	}
+}
+
 func TestRequiredBackupHoldsTheRunningVersion(t *testing.T) {
 	c := scenario(t)
 	c.Fixtures("no-storage", false)

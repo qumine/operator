@@ -10,6 +10,8 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`.
 
+On a MinecraftServer, `spec.worldPolicy: RequireExisting` [refuses to start without the saved world](lifecycle.md#require-the-saved-world). On a class, `spec.backups.liveBackupTimeout` [limits live backups](backups.md#upload). Both need Server v0.3.0 or later.
+
 MinecraftServerClass and MinecraftServer accept [spec.messages](gateway.md#customize-lifecycle-messages) for public Gateway MOTDs and disconnect text. World overrides apply per field, including over the legacy `spec.stoppedMessage`.
 
 MinecraftServerClass and MinecraftServer accept [spec.serverList](gateway.md#customize-the-server-list) for Gateway Java icons, displayed capacity and Bedrock version and protocol hints. World settings override class defaults.

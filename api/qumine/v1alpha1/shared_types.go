@@ -240,6 +240,15 @@ type MOTD string
 // +kubebuilder:validation:XValidation:rule=`!self.matches('[\\x00-\\x09\\x0b-\\x1f\\x7f]')`,message="must not contain control characters other than newlines"
 type Message string
 
+// WorldPolicy guards an initialized world against an unexpected volume.
+// +kubebuilder:validation:Enum=Auto;RequireExisting
+type WorldPolicy string
+
+const (
+	WorldPolicyAuto            WorldPolicy = "Auto"
+	WorldPolicyRequireExisting WorldPolicy = "RequireExisting"
+)
+
 // ServerList configures the server list while Gateway cannot reach the game.
 // +kubebuilder:validation:XValidation:rule=`has(self.bedrockVersion) == has(self.bedrockProtocol)`,message="set bedrockVersion and bedrockProtocol together"
 type ServerList struct {
