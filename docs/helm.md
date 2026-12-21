@@ -16,26 +16,11 @@ The chart installs six qumine.io resource definitions, the controller, managemen
 
 ## Upgrade precautions
 
-Before upgrading, update the CRDs using the command below. Helm retains CRDs on uninstall. Back up worlds before retiring a deployment.
-
-```sh
-helm show crds oci://ghcr.io/qumine/charts/qumine-operator |
-  kubectl apply --server-side -f -
-```
-
-The [stats proxy](stats.md) can expose player names alongside TPS and MSPT. Review `minecraftservers/stats` grants, including the aggregated view role, when upgrading.
-
-For [terrain resets](backups.md#resetting-terrain-in-a-restored-world), upgrade the restore image, the MinecraftRestore CRD and every operator replica before enabling the option. No Gateway is required.
-
-The `qumine-operator` ServiceAccount disables automatic token mounting. The controller Pod explicitly requests its API token. Reserve this account for the controller. If you reuse it for a custom workload, review that workload’s identity before upgrading.
-
-Upgrading from a release without the explicit token mount restarts the controller Pods. Upgrade or roll back the complete Helm release so the Deployment and ServiceAccount stay together. A Deployment-only rollback to a template that inherits the account default can leave new Pods without API access. For staged manifest updates, see [controller identity](reference.md#controller-identity).
-
-For an initialized world, enable backups on its class. Set `spec.backups.requireBeforeUpdate: true` on the server to block upgrades if its class has no backup location. The check Job needs network access to the configured sources and temporary disk space. Keep the original catalog digests available for [recovery](lifecycle.md#versioned-recovery). Upgrade the CRDs before the controller and its clients.
+Follow the [upgrade and rollback guide](upgrades.md) to apply CRDs and update the controller in order. Helm retains CRDs on uninstall.
 
 ## Server packs
 
-Upgrade the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs before selecting [ServerZip](reference.md#server-zip-imports). HTTPS imports need no extra storage. For local files the class administrator selects a dedicated read-only import claim in each server namespace.
+Upgrade the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs before selecting [ServerZip](software.md#server-zip-imports). HTTPS imports need no extra storage. For local files the class administrator selects a dedicated read-only import claim in each server namespace.
 
 ## Game Pod metrics
 
@@ -73,21 +58,21 @@ Check network policy before using a private cache. The default egress policy exc
 
 ### Flexible catalogs
 
-Install the new CRDs before importing a catalog with `spec.javaRuntimes`. The [runtime selection rules](reference.md#flexible-java-catalogs) allow one shared JVM image to check multiple game versions and exact loaders. The catalog must include the requested distribution and an approved Java image. Generated catalogs include these JVM groups by default. Administrators can omit the groups to keep a closed catalog. A check Job needs the new Server image, temporary disk and access to the relevant provider endpoints.
+Install the new CRDs before importing a catalog with `spec.javaRuntimes`. The [runtime selection rules](software.md#flexible-java-catalogs) allow one shared JVM image to check multiple game versions and exact loaders. The catalog must include the requested distribution and an approved Java image. Generated catalogs include these JVM groups by default. Administrators can omit the groups to keep a closed catalog. A check Job needs the new Server image, temporary disk and access to the relevant provider endpoints.
 
 ## Native servers
 
-For a content change, allow the runtime image to run a [preflight Job without the world volume](reference.md#content-upgrades) before the normal backup and rollout. Apply the new CRDs before using Quilt, Leaf or `spec.bedrockPacks`. The selected image must include `qumine-agent check`.
+For a content change, allow the runtime image to run a [preflight Job without the world volume](software.md#content-upgrades) before the normal backup and rollout. Apply the new CRDs before using Quilt, Leaf or `spec.bedrockPacks`. The selected image must include `qumine-agent check`.
 
 The managed Floodgate plugin enables Floodgate authentication on a Geyser listener. Configure the gateway’s separate Bedrock listener for both TCP and UDP.
 
-Use `spec.software.type: Bedrock` for a dedicated Bedrock world on amd64. Omit `spec.bedrock`, which enables [Geyser on a Java server](reference.md#bedrock-players-on-java). Choose a class without exposure for private use or a `LoadBalancer` class that supports both TCP and UDP on port 19132. For hostname routing, select a [Bedrock listener](reference.md#native-bedrock). Native Bedrock does not support NodePort or a Java listener. To use Pumpkin, set `spec.software.type: Pumpkin` and choose a supported Java client version from the catalog. It speaks Java Edition on TCP 25565.
+Use `spec.software.type: Bedrock` for a dedicated Bedrock world on amd64. Omit `spec.bedrock`, which enables [Geyser on a Java server](bedrock.md#bedrock-players-on-java). Choose a class without exposure for private use or a `LoadBalancer` class that supports both TCP and UDP on port 19132. For hostname routing, select a [Bedrock listener](bedrock.md#native-bedrock). Native Bedrock does not support NodePort or a Java listener. To use Pumpkin, set `spec.software.type: Pumpkin` and choose a supported Java client version from the catalog. It speaks Java Edition on TCP 25565.
 
 Use a fresh volume for each native world format. These servers have no JVM, managed Java access lists or Java addons. Use stopped-volume backups. See [the server guide](https://github.com/qumine/server/blob/main/docs/helm.md#bedrock-and-pumpkin) for native configuration and network requirements.
 
 ## Choose how servers connect
 
-Follow the [catalog setup](quickstart.md#2-choose-the-server-images) to download the digest-pinned catalog named `default`. You can also [build a custom catalog](https://github.com/qumine/server/blob/main/docs/reference.md#catalog).
+Follow the [catalog setup](quickstart.md#2-choose-the-server-images) to download the digest-pinned catalog named `default`. You can also [build a custom catalog](https://github.com/qumine/server/blob/main/docs/images.md#catalog).
 
 For one node port per server, save the following as `direct.yaml` and run `kubectl apply -f direct.yaml`. It designates the class as the cluster default, so check for an existing default first.
 

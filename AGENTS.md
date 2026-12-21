@@ -28,7 +28,7 @@ Read the [quickstart](docs/quickstart.md) and the nearest tests. Check `git stat
 
 A live kubeconfig may point at a real cluster. The controller integration tests use envtest. The optional CSI script installs controllers and changes resources. Use only a disposable cluster that the user designated for that purpose. Keep secrets out of diffs, logs and reports. Use the [private reporting guidance](SECURITY.md) for sensitive findings.
 
-Regular development has no deployment step. Check the target before running a command that uses a live cluster, publishes an image or creates a Git tag. A version tag triggers [release checks](.github/workflows/release.yml). Publication requires a separate manual dispatch with the reviewed commit SHA.
+Regular development has no deployment step. Check the target before running a command that uses a live cluster, publishes an image or creates a Git tag. A version tag triggers [release checks](docs/maintainers/publishing.md). Publication requires a separate manual dispatch with the reviewed commit SHA.
 
 ## Verify the change
 

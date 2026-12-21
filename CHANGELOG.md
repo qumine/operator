@@ -4,18 +4,25 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.1.0 · 2026-12-21
+
+The first release manages persistent Java and Bedrock worlds on Kubernetes 1.35 and newer. Install the [Helm chart](docs/helm.md) or [Kubernetes manifests](docs/manifests.md), then [create a server](docs/quickstart.md).
+
+- Run the static operator on Chainguard Static for Linux amd64 and arm64. The controller and verification Jobs run as UID 65532.
+- Find [backup and restore examples](docs/restore.md), [upgrade steps](docs/upgrades.md) and [release verification commands](docs/releases.md).
+
 ### Controller identity
 
-- The controller explicitly requests its Kubernetes API token and disables namespace Service links. Its ServiceAccount defaults to no automatic token mount. Upgrading rolls the controller Pods. [Keep the Deployment and ServiceAccount together during upgrades and rollbacks](docs/reference.md#controller-identity).
+- The controller explicitly requests its Kubernetes API token and disables namespace Service links. Its ServiceAccount defaults to no automatic token mount. Upgrading rolls the controller Pods. [Keep the Deployment and ServiceAccount together during upgrades and rollbacks](docs/controllers.md#controller-identity).
 
 ### Java server ZIPs
 
-- Install checksum-pinned [server ZIPs](docs/reference.md#server-zip-imports) from HTTPS or a class-approved import claim. Update the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs, Operator and the runtime images first. Withdrawing a class’s import claim stops the old game Pod. Existing Modrinth packs require no changes.
+- Install checksum-pinned [server ZIPs](docs/software.md#server-zip-imports) from HTTPS or a class-approved import claim. Update the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs, Operator and the runtime images first. Withdrawing a class’s import claim stops the old game Pod. Existing Modrinth packs require no changes.
 
 ### Backup uploads
 
 - After a successful verification retry, the operator waits for the successful Pod's result instead of failing the backup with an earlier attempt's error.
-- Provide an independent storage origin to live agents and stopped-server capture Jobs. Upgrade Operator before Server 0.1.0. See [backup storage](docs/backups.md) for Secret projection and retry behavior.
+- Provide an independent storage origin to live agents and stopped-server capture Jobs. Upgrade Operator before moving existing servers to Server 0.1.0. See [backup storage](docs/backups.md) for Secret projection and retry behavior.
 
 ### Game Pod metrics
 
@@ -28,6 +35,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 ### Shared voice
 
 - Opt into the shared voice bridge with `spec.voiceChat`. Scope its TCP and UDP ports to Gateway Pods and report voice health through the stats proxy.
+
+### Bedrock and cross-play
 
 - Route native Bedrock worlds through a class with a Bedrock listener, including on-demand sleep and wake.
 - Run Geyser Standalone as a separate container using online authentication or a per-world Floodgate key. Update runtime images and CRDs before enabling the new Operator. Remove any manually installed Geyser plugin or mod before migration.
@@ -68,4 +77,4 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 ### Distribution
 
 - Select versioned `ghcr.io/qumine/operator` images by default. The Helm chart accepts explicit image overrides and pull Secrets.
-- Check pull requests with GitHub Actions, schedule dependency updates with Dependabot and rehearse signed version tags before a maintainer approves publication. The `latest` alias tracks the newest stable release.
+- Verify the signed release, checksums and build attestations before deploying. The `latest` alias tracks the newest stable release.

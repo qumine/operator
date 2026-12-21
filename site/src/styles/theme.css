@@ -24,3 +24,16 @@
 .sl-markdown-content :is(h1,h2,h3) { letter-spacing: -.03em; }
 .sl-markdown-content :is(td,th) { min-width: 8rem; }
 .sl-markdown-content td code { overflow-wrap:anywhere; }
+
+/* Starlight uses the full fixed header height for the sidebar, TOC and anchors. */
+@media screen {
+  :root {
+    --toolbar-height: 3.5rem;
+    --tabs-height: 2.875rem;
+    --sl-nav-height: calc(var(--toolbar-height) + var(--tabs-height));
+  }
+  @media (min-width: 50rem) {
+    :root { --toolbar-height: 4rem; }
+  }
+  .sl-menu-button { top: calc((var(--toolbar-height) - var(--sl-menu-button-size)) / 2); }
+}

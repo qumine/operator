@@ -1,0 +1,23 @@
+---
+import Footer from '@astrojs/starlight/components/Footer.astro';
+---
+<Footer />
+<nav aria-label="QuMine links" data-pagefind-ignore>
+  <a href="https://server.qumine.io/docs/">QuMine Server</a>
+  <a href="https://gateway.qumine.io/docs/">QuMine Gateway</a>
+  <a href="https://github.com/qumine/operator">GitHub</a>
+  <a href="https://discord.gg/BaHJGws575">Discord</a>
+  <a href="/docs/security/">Security</a>
+</nav>
+<style>
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    margin-top: 2rem;
+    padding-block: 1rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    font-size: var(--sl-text-sm);
+  }
+  a { padding-block: .65rem; color: var(--sl-color-text-accent); text-underline-offset: .2em; }
+</style>

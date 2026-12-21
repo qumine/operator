@@ -30,7 +30,7 @@ kubectl -n default describe pod survival-0
 
 Check [installation progress](stats.md#installation-progress) and [game logs](monitoring.md#read-the-logs). A first boot can take longer while the agent downloads software. If a mirror is configured, check that Pods can reach it. The agent does not switch to a different source when the selected mirror fails.
 
-For a rejected update, inspect [UpdatePending](reference.md#content-upgrades) before requesting a restart. Keep the original volume and its recovery backup until you have verified the replacement.
+For a rejected update, inspect [UpdatePending](software.md#content-upgrades) before requesting a restart. Keep the original volume and its recovery backup until you have verified the replacement.
 
 ## Server is running but players cannot join
 

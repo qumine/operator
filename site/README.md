@@ -9,7 +9,9 @@ npm run build
 npm run preview
 ```
 
-Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Register new pages in [guides.mjs](guides.mjs) and the [sidebar](astro.config.mjs). The build copies downloads, renders Markdown, generates the search index and checks local links. The [Pages workflow](../.github/workflows/pages.yml) builds documentation changes on pull requests and deploys from public main only.
+Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Register new pages in [guides.mjs](guides.mjs) and the [section navigation](navigation.mjs). The build copies downloads, renders Markdown, generates the search index and checks local links. The [Pages workflow](../.github/workflows/pages.yml) builds documentation changes on pull requests and deploys from public main only.
+
+Helm keys, types and defaults come from the [chart](../charts/operator/values.yaml). Update [the value descriptions](values.mjs) when adding or removing keys. The build rejects missing or duplicate entries. Keep publishing procedures in `docs/maintainers/`.
 
 ## Artwork
 
