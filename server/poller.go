@@ -65,6 +65,7 @@ type pollTimes struct{ read, used time.Time }
 // agentReading is the latest successful status from a server's agent. usedBytes
 // is refreshed every usedBytesPollEvery.
 type agentReading struct {
+	voice     voiceHealth
 	session   string
 	readAt    time.Time
 	players   v1alpha1.PlayersStatus
@@ -251,6 +252,14 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 		cancel()
 		if err != nil {
 			logf.FromContext(ctx).V(1).Info("polling the agent", "server", t.server, "err", err.Error())
+			// Keep occupancy and access at their last successful reading.
+			p.mu.Lock()
+			if a, ok := p.latest[t.server]; ok && ctx.Err() == nil && a.session == t.session {
+				a.voice = voiceHealth{}
+				p.latest[t.server] = a
+			}
+			p.mu.Unlock()
+			last.voice = voiceHealth{}
 			// A pass ticks running time from the Pod's container state, so a
 			// stop still loses at most a minute.
 			p.enqueue(ctx, t.server)
@@ -258,6 +267,7 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			// The answer shows the session still runs.
 			p.tick(t.uid, t.session)
 			next := last
+			next.voice = voiceReport(s.Voice)
 			next.players = v1alpha1.PlayersStatus{Online: max(s.Players.Online, 0), Max: max(s.Players.Max, 0)}
 			next = next.withAccess(s.Access, time.Now())
 			p.times(ctx, t.server, func(pt *pollTimes) {

@@ -305,6 +305,15 @@ spec:
                         - None
                         - V2
                         type: string
+                      voiceSectionName:
+                        default: voice
+                        description: |-
+                          voiceSectionName selects the SimpleVoiceChat listener on parentRef's
+                          Gateway for worlds with spec.voiceChat enabled.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
                     required:
                     - parentRef
                     type: object

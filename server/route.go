@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -80,9 +81,9 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 	if srv.Spec.VoiceChat && !nativeBedrock(srv) {
 		voice = voiceBridgePort
 		// An unsectioned parent already selects every listener.
-		if gw.ParentRef.SectionName != nil && *gw.ParentRef.SectionName != "voice" {
-			ref := *gw.ParentRef.DeepCopy()
-			ref.SectionName = new(gwapiv1.SectionName("voice"))
+		ref := gw.ParentRef
+		ref.SectionName = new(voiceSection(gw))
+		if gw.ParentRef.SectionName != nil && !slices.ContainsFunc(parents, func(p gwapiv1.ParentReference) bool { return matchesListener(p, ref) }) {
 			parents = append(parents, ref)
 		}
 	}
@@ -101,6 +102,10 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 			ActivityReportInterval: opts.ActivityInterval,
 		},
 	}
+}
+
+func voiceSection(gw *v1alpha1.ExposureGateway) gwapiv1.SectionName {
+	return cmp.Or(gw.VoiceSectionName, "voice")
 }
 
 // StoppedRoute is route with the stopped response. It keeps the route's

@@ -95,6 +95,10 @@ const (
 	// outside the cluster's node port range; status.ports has the one in
 	// use).
 	ServerConditionPortsExposed = "PortsExposed"
+	// ServerConditionVoiceChatReady reports shared voice listener, backend
+	// and runtime health independently of game readiness.
+	ServerConditionVoiceChatReady = "VoiceChatReady"
+
 	// ServerConditionBedrockPublished describes native or translated Bedrock: True
 	// when a Bedrock endpoint is published (status.bedrockAddresses). Check
 	// actual gameplay separately. False with
