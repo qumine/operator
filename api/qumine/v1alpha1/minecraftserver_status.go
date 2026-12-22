@@ -104,6 +104,11 @@ const (
 	// only set with spec.bedrock.
 	ServerConditionBedrockReady = "BedrockReady"
 
+	// ServerConditionBlueMapReady reports whether the map beside a Vanilla
+	// server answers, independently of game readiness. It is only set with
+	// spec.blueMap.
+	ServerConditionBlueMapReady = "BlueMapReady"
+
 	// ServerConditionBedrockPublished describes native or translated Bedrock: True
 	// when a Bedrock endpoint is published (status.bedrockAddresses). Check
 	// actual gameplay separately. False with

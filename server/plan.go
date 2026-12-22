@@ -66,7 +66,7 @@ type updatePlan struct {
 
 func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, now time.Time) updatePlan {
 	running := workload.Started(obs.pod)
-	desired = holdWorldPolicy(srv, obs, desired, running)
+	desired = holdFirstBoot(srv, obs, desired, running)
 	p := updatePlan{desired: desired}
 	p.desiredHash, p.desiredDigest = desired.HashAndDigest()
 	// A template that names the desired hash runs it even when its
@@ -85,16 +85,18 @@ func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.A
 	return p
 }
 
-// holdWorldPolicy keeps the first boot's template once its world exists.
-// The volume then asks for RequireExisting without any edit, which must not
-// restart the server or report an update. The next start applies it.
-func holdWorldPolicy(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, running bool) *resolve.Applied {
+// holdFirstBoot keeps the first boot's template once its world exists.
+// The volume then asks for RequireExisting, or for the map of an imported
+// world, without any edit, which must not restart the server or report an
+// update. The next start applies it.
+func holdFirstBoot(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, running bool) *resolve.Applied {
 	if !running || obs.applied == nil || obs.appliedGeneration != srv.Generation ||
-		desired.Server.WorldPolicy == obs.applied.Server.WorldPolicy {
+		desired.Server.WorldPolicy == obs.applied.Server.WorldPolicy && desired.Pod.BlueMap == obs.applied.Pod.BlueMap {
 		return desired
 	}
 	held := *desired
 	held.Server.WorldPolicy = obs.applied.Server.WorldPolicy
+	held.Pod.BlueMap = obs.applied.Pod.BlueMap
 	if held.Hash() != obs.appliedHash {
 		return desired
 	}

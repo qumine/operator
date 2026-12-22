@@ -280,6 +280,9 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 		c.Ports = append(c.Ports, voicePorts()...)
 		c.Env = append(c.Env, corev1.EnvVar{Name: "QUMINE_VOICE_RELAY", Value: "true"})
 	}
+	if pod.BlueMap {
+		addBlueMap(&spec, a)
+	}
 	addPackImport(&spec, pod.PackImportClaim)
 	// Without options the image runs its default command.
 	var options []string

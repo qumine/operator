@@ -104,6 +104,8 @@ type MinecraftServer struct {
 // Its size limits are budgeted in test/ssa_test.go.
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Plugin' || self.software.type in ['Paper', 'Purpur', 'Leaf', 'Folia'])`,message="plugins require Paper, Purpur, Leaf or Folia"
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Mod' || self.software.type in ['Fabric', 'Quilt', 'Forge', 'NeoForge'])`,message="mods require Fabric, Quilt, Forge or NeoForge"
+// +kubebuilder:validation:XValidation:rule=`!has(self.blueMap) || self.software.type == 'Vanilla'`,message="blueMap is for Vanilla. Install the BlueMap plugin or mod as an addon instead"
+// +kubebuilder:validation:XValidation:rule=`!has(self.blueMap) || !has(self.ports) || self.ports.all(p, p.port != 8100 && p.name != 'map')`,message="port 8100 and the name map are reserved when blueMap is set"
 // +kubebuilder:validation:XValidation:rule=`!has(self.bedrockPacks) || size(self.bedrockPacks)==0 || self.software.type=='Bedrock'`,message="bedrockPacks requires the Bedrock Dedicated Server"
 // +kubebuilder:validation:XValidation:rule=`!has(self.modpack) || self.software.type in ['Fabric', 'Quilt', 'Forge', 'NeoForge']`,message="modpacks require Fabric, Quilt, Forge or NeoForge"
 // +kubebuilder:validation:XValidation:rule=`!has(self.modpack) || !has(self.modpack.format) || self.modpack.format != 'ServerZip' || (has(self.software.loaderVersion) && !(self.software.loaderVersion in ['latest', 'recommended']))`,message="ServerZip requires an exact software.loaderVersion"
@@ -283,6 +285,14 @@ type MinecraftServerSpec struct {
 	// Bedrock listener or LoadBalancer. Native Bedrock omits this field.
 	// +optional
 	Bedrock *Bedrock `json:"bedrock,omitempty"`
+
+	// blueMap renders the world as a web map beside a Vanilla server, from
+	// 26.1.2. The map has no live player positions. Servers with plugins or
+	// mods install BlueMap as an addon instead. The map is served on TCP port
+	// 8100, named map, which the operator's proxy reaches like a spec.ports
+	// entry with appProtocol http. Applies at the next start.
+	// +optional
+	BlueMap *BlueMap `json:"blueMap,omitempty"`
 
 	// jvm customizes the Java virtual machine. Native runtimes ignore defaults.
 	// +optional
@@ -789,6 +799,16 @@ type ConfigKey struct {
 	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:XValidation:rule=`!self.matches('[\\x00-\\x1f\\x7f]')`,message="must not contain control characters"
 	Value string `json:"value"`
+}
+
+// BlueMap runs a private BlueMap process alongside Vanilla.
+type BlueMap struct {
+	// acceptDownload confirms that you accept Mojang's EULA, own Minecraft:
+	// Java Edition and let BlueMap download the client from Mojang. BlueMap
+	// draws the map with the client's textures.
+	// +required
+	// +kubebuilder:validation:XValidation:rule="self",message="BlueMap needs the Minecraft client. Set acceptDownload to true only if you accept Mojang's EULA and own Java Edition"
+	AcceptDownload bool `json:"acceptDownload"`
 }
 
 // Bedrock starts a private Geyser Standalone process alongside Java.

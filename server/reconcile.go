@@ -690,7 +690,7 @@ func (r *Reconciler) report(ctx context.Context, srv *v1alpha1.MinecraftServer, 
 		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
 			st.players(a.players)
 			st.voice = a.currentVoice(obs.pod, time.Now())
-			st.geyser = a.currentGeyser(obs.pod, time.Now())
+			st.geyser, st.blueMap = a.currentSidecars(obs.pod, time.Now())
 			if a.used {
 				st.usedBytes(a.usedBytes)
 			}
@@ -989,7 +989,7 @@ func (r *Reconciler) pollAgent(ctx context.Context, key types.NamespacedName, sr
 	if workload.Ready(pod) {
 		t.uid, t.session = srv.UID, workload.Session(pod)
 		t.endpoint, _ = agent.EndpointFor(pod, r.Agents.Token(srv))
-		t.geyser = geyserAddress(pod)
+		t.geyser, t.blueMap = geyserAddress(pod), blueMapAddress(pod)
 	}
 	r.poller.watch(ctx, t)
 }

@@ -8,6 +8,10 @@ on:
         type: boolean
         required: true
         default: false
+      accept_bluemap_download:
+        description: I also accept it for BlueMap's Minecraft client download and own Java Edition (runs the map scenario)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +46,7 @@ jobs:
       - name: Run the scenarios
         env:
           ACCEPT_MINECRAFT_EULA: ${{ inputs.accept_eula }}
+          ACCEPT_BLUEMAP_DOWNLOAD: ${{ inputs.accept_bluemap_download }}
         run: hack/e2e.sh run
       - name: Show the cluster state
         if: failure()

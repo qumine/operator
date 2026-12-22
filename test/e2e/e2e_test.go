@@ -307,6 +307,34 @@ func TestBrokenGeyser(t *testing.T) {
 	})
 }
 
+// TestVanillaMap draws a map beside a Vanilla server. It needs a Server
+// runtime from v0.4.0.
+func TestVanillaMap(t *testing.T) {
+	if os.Getenv("ACCEPT_MINECRAFT_EULA") != "true" || os.Getenv("ACCEPT_BLUEMAP_DOWNLOAD") != "true" {
+		t.Skip("set ACCEPT_BLUEMAP_DOWNLOAD=true as well if you accept Mojang's EULA for the Minecraft client and own Java Edition")
+	}
+	c := connect(t)
+	install(c)
+	const name = "mapped"
+	srv := newServer(name, "mapped.e2e.example", true)
+	srv.Spec.Bedrock = nil
+	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareVanilla, Version: "26.4"}
+	srv.Spec.BlueMap = &v1alpha1.BlueMap{AcceptDownload: true}
+	c.create(srv)
+	defer c.remove(srv)
+	c.waitPhase(name, v1alpha1.ServerRunning, startLimit)
+	c.waitFor(5*time.Minute, "BlueMapReady", func() (bool, string) {
+		got := meta.FindStatusCondition(c.server(name).Status.Conditions, v1alpha1.ServerConditionBlueMapReady)
+		return got != nil && got.Status == metav1.ConditionTrue, fmt.Sprintf("%+v", got)
+	})
+	c.console(name, "forceload add 0 0 63 63")
+	c.waitFor(3*time.Minute, "drawn terrain", func() (bool, string) {
+		c.console(name, "save-all flush")
+		out, err := c.exec(name, "find /data/cache/bluemap/web/maps/overworld/tiles/0 -type f | wc -l")
+		return err == nil && strings.TrimSpace(out) != "0", fmt.Sprintf("%q %v", out, err)
+	})
+}
+
 func (c *cluster) waitBedrock(name string, status metav1.ConditionStatus, reason string) {
 	c.t.Helper()
 	c.waitFor(3*time.Minute, fmt.Sprintf("BedrockReady=%s", status), func() (bool, string) {

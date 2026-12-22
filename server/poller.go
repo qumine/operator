@@ -24,11 +24,11 @@ import (
 // ready or the server gone, and all of them stop before Start returns.
 type poller struct {
 	agents agentClient
-	// translator checks Geyser at an address.
-	translator func(ctx context.Context, address string) error
-	tick       func(uid types.UID, session string)
-	targets    chan pollTarget
-	changed    chan event.GenericEvent
+	// translator and webMap check Geyser and BlueMap at an address.
+	translator, webMap func(ctx context.Context, address string) error
+	tick               func(uid types.UID, session string)
+	targets            chan pollTarget
+	changed            chan event.GenericEvent
 
 	mu     sync.Mutex
 	latest map[types.NamespacedName]agentReading
@@ -56,9 +56,10 @@ type pollTarget struct {
 	uid      types.UID
 	session  string
 	endpoint agent.Endpoint
-	// geyser is the address of the Pod's translator, empty without one.
-	geyser string
-	gone   bool
+	// geyser and blueMap are the addresses of the Pod's sidecars, empty
+	// without one.
+	geyser, blueMap string
+	gone            bool
 }
 
 // pollTimes are a server's last agent read and used-bytes refresh. They
@@ -70,7 +71,8 @@ type pollTimes struct{ read, used time.Time }
 // is refreshed every usedBytesPollEvery.
 type agentReading struct {
 	voice     voiceHealth
-	geyser    geyserHealth
+	geyser    sidecarHealth
+	blueMap   sidecarHealth
 	session   string
 	readAt    time.Time
 	players   v1alpha1.PlayersStatus
@@ -173,7 +175,7 @@ func validPlayer(uuid, name string) bool {
 func addCount(c int32, n int) int32 { return int32(min(int64(c)+int64(n), int64(1<<31-1))) }
 
 func newPoller(agents agentClient, tick func(uid types.UID, session string)) *poller {
-	return &poller{agents: agents, translator: checkGeyser, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
+	return &poller{agents: agents, translator: checkGeyser, webMap: checkBlueMap, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
 		latest: map[types.NamespacedName]agentReading{}, polled: map[types.NamespacedName]pollTimes{},
 		fences: map[types.NamespacedName]fence{}}
 }
@@ -183,10 +185,10 @@ func (p *poller) NeedLeaderElection() bool { return true }
 
 func (p *poller) Start(ctx context.Context) error {
 	type poll struct {
-		geyser   string
-		endpoint agent.Endpoint
-		session  string
-		stop     context.CancelFunc
+		geyser, blueMap string
+		endpoint        agent.Endpoint
+		session         string
+		stop            context.CancelFunc
 	}
 	polls := map[types.NamespacedName]poll{}
 	var wg sync.WaitGroup
@@ -200,7 +202,7 @@ func (p *poller) Start(ctx context.Context) error {
 			return nil
 		case t := <-p.targets:
 			cur, ok := polls[t.server]
-			if ok && cur.endpoint == t.endpoint && cur.session == t.session && cur.geyser == t.geyser {
+			if ok && cur.endpoint == t.endpoint && cur.session == t.session && cur.geyser == t.geyser && cur.blueMap == t.blueMap {
 				continue
 			}
 			if ok {
@@ -220,7 +222,7 @@ func (p *poller) Start(ctx context.Context) error {
 				continue
 			}
 			pctx, stop := context.WithCancel(ctx)
-			polls[t.server] = poll{geyser: t.geyser, endpoint: t.endpoint, session: t.session, stop: stop}
+			polls[t.server] = poll{geyser: t.geyser, blueMap: t.blueMap, endpoint: t.endpoint, session: t.session, stop: stop}
 			p.mu.Lock()
 			epoch := p.fences[t.server].epoch
 			p.mu.Unlock()
@@ -261,11 +263,11 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			// Keep occupancy and access at their last successful reading.
 			p.mu.Lock()
 			if a, ok := p.latest[t.server]; ok && ctx.Err() == nil && a.session == t.session {
-				a.voice, a.geyser = voiceHealth{}, geyserHealth{}
+				a.voice, a.geyser, a.blueMap = voiceHealth{}, sidecarHealth{}, sidecarHealth{}
 				p.latest[t.server] = a
 			}
 			p.mu.Unlock()
-			last.voice, last.geyser = voiceHealth{}, geyserHealth{}
+			last.voice, last.geyser, last.blueMap = voiceHealth{}, sidecarHealth{}, sidecarHealth{}
 			// A pass ticks running time from the Pod's container state, so a
 			// stop still loses at most a minute.
 			p.enqueue(ctx, t.server)
@@ -274,7 +276,8 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			p.tick(t.uid, t.session)
 			next := last
 			next.voice = voiceReport(s.Voice)
-			next.geyser = p.geyserHealth(ctx, t)
+			next.geyser = p.sidecarHealth(ctx, t, t.geyser, p.translator)
+			next.blueMap = p.sidecarHealth(ctx, t, t.blueMap, p.webMap)
 			next.players = v1alpha1.PlayersStatus{Online: max(s.Players.Online, 0), Max: max(s.Players.Max, 0)}
 			next = next.withAccess(s.Access, time.Now())
 			p.times(ctx, t.server, func(pt *pollTimes) {

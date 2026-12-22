@@ -20,18 +20,23 @@ import (
 	"github.com/qumine/operator/workload"
 )
 
-type geyserHealth struct{ checked, ready bool }
+// sidecarHealth is the last check of a sidecar that game readiness ignores.
+type sidecarHealth struct{ checked, ready bool }
 
-// geyserAddress is where Bedrock clients reach pod's translator, empty when
-// the running Pod has none.
-func geyserAddress(pod *corev1.Pod) string {
-	if pod.Status.PodIP == "" || !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == "geyser" }) {
+// sidecarAddress is where the named container of the running Pod listens,
+// empty when the Pod has none.
+func sidecarAddress(pod *corev1.Pod, container string, port int) string {
+	if pod.Status.PodIP == "" || !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == container }) {
 		return ""
 	}
-	return net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(runtimev1.BedrockPort))
+	return net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(port))
 }
 
-var geyserClient = &http.Client{
+func geyserAddress(pod *corev1.Pod) string {
+	return sidecarAddress(pod, "geyser", runtimev1.BedrockPort)
+}
+
+var sidecarClient = &http.Client{
 	Timeout:       5 * time.Second,
 	Transport:     &http.Transport{DisableKeepAlives: true},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -39,38 +44,44 @@ var geyserClient = &http.Client{
 
 // checkGeyser asks for the server card, like a Bedrock client's list does.
 func checkGeyser(ctx context.Context, address string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/v1/join", nil)
+	return checkHTTP(ctx, "http://"+address+"/v1/join")
+}
+
+func checkHTTP(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := geyserClient.Do(req)
+	resp, err := sidecarClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected Geyser response %s", resp.Status)
+		return fmt.Errorf("unexpected response %s", resp.Status)
 	}
 	return nil
 }
 
-func (p *poller) geyserHealth(ctx context.Context, t pollTarget) geyserHealth {
-	if t.geyser == "" {
-		return geyserHealth{}
+// sidecarHealth runs check at address, which is empty without the sidecar.
+func (p *poller) sidecarHealth(ctx context.Context, t pollTarget, address string, check func(context.Context, string) error) sidecarHealth {
+	if address == "" {
+		return sidecarHealth{}
 	}
-	err := p.translator(ctx, t.geyser)
+	err := check(ctx, address)
 	if err != nil {
-		logf.FromContext(ctx).V(1).Info("checking Geyser", "server", t.server, "err", err.Error())
+		logf.FromContext(ctx).V(1).Info("checking a sidecar", "server", t.server, "address", address, "err", err.Error())
 	}
-	return geyserHealth{checked: true, ready: err == nil}
+	return sidecarHealth{checked: true, ready: err == nil}
 }
 
-func (a agentReading) currentGeyser(pod *corev1.Pod, now time.Time) geyserHealth {
+// currentSidecars are a's Geyser and BlueMap checks while they describe pod.
+func (a agentReading) currentSidecars(pod *corev1.Pod, now time.Time) (geyser, blueMap sidecarHealth) {
 	if !workload.Started(pod) || a.session != workload.Session(pod) || now.Sub(a.readAt) >= 2*playersPollPeriod {
-		return geyserHealth{}
+		return sidecarHealth{}, sidecarHealth{}
 	}
-	return a.geyser
+	return a.geyser, a.blueMap
 }
 
 func (b *statusBuilder) bedrockReady() {

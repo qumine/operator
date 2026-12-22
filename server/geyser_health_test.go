@@ -37,7 +37,7 @@ func TestBedrockReady(t *testing.T) {
 		t.Helper()
 		b := newStatusBuilder(srv, obs, now)
 		b.replicas = new(int32(1))
-		b.geyser = r.currentGeyser(pod, now)
+		b.geyser, _ = r.currentSidecars(pod, now)
 		next := b.build()
 		if !meta.IsStatusConditionTrue(next.Conditions, v1alpha1.ServerConditionReady) {
 			t.Fatalf("Java is not ready: %+v", next.Conditions)
@@ -51,11 +51,11 @@ func TestBedrockReady(t *testing.T) {
 		status  metav1.ConditionStatus
 		reason  string
 	}{
-		{"answering", agentReading{session: session, readAt: now, geyser: geyserHealth{checked: true, ready: true}}, metav1.ConditionTrue, reasonReady},
-		{"broken", agentReading{session: session, readAt: now, geyser: geyserHealth{checked: true}}, metav1.ConditionFalse, "GeyserUnavailable"},
+		{"answering", agentReading{session: session, readAt: now, geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionTrue, reasonReady},
+		{"broken", agentReading{session: session, readAt: now, geyser: sidecarHealth{checked: true}}, metav1.ConditionFalse, "GeyserUnavailable"},
 		{"not checked", agentReading{session: session, readAt: now}, metav1.ConditionUnknown, "GeyserCheckPending"},
-		{"another Pod's", agentReading{session: "previous", readAt: now, geyser: geyserHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
-		{"stale", agentReading{session: session, readAt: now.Add(-2 * playersPollPeriod), geyser: geyserHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
+		{"another Pod's", agentReading{session: "previous", readAt: now, geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
+		{"stale", agentReading{session: session, readAt: now.Add(-2 * playersPollPeriod), geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
 	} {
 		if got := condition(tt.reading); got == nil || got.Status != tt.status || got.Reason != tt.reason {
 			t.Errorf("%s: %+v, want %s/%s", tt.name, got, tt.status, tt.reason)
@@ -87,7 +87,7 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 		srv := types.NamespacedName{Namespace: "games", Name: "crossplay"}
 		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: "10.0.0.1:19132"})
 		<-p.changed
-		if r, _ := p.reading(srv); r.geyser != (geyserHealth{checked: true, ready: true}) {
+		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true, ready: true}) {
 			t.Errorf("reading = %+v", r.geyser)
 		}
 		// The second read settles the player count.
@@ -99,7 +99,7 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 		}
 		broken.Store(true)
 		<-p.changed
-		if r, _ := p.reading(srv); r.geyser != (geyserHealth{checked: true}) {
+		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true}) {
 			t.Errorf("reading = %+v", r.geyser)
 		}
 		cancel()

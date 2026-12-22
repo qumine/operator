@@ -92,10 +92,36 @@ func shortHash(sum [sha256.Size]byte) string {
 
 const ServerMetricsPort = 9090
 
+// The map's web server, when spec.blueMap is set.
+const (
+	BlueMapPort     = 8100
+	BlueMapPortName = "map"
+)
+
+// blueMapMinDataVersion is 26.1.2, the first Vanilla release in the catalog
+// on Java 25, which BlueMap needs.
+const blueMapMinDataVersion = 4790
+
+// HTTPPorts are the ports that only the server's namespace and the
+// operator's proxy reach.
+func HTTPPorts(srv *v1alpha1.MinecraftServer) []v1alpha1.ServerPort {
+	var out []v1alpha1.ServerPort
+	for _, p := range srv.Spec.Ports {
+		if p.AppProtocol == v1alpha1.AppProtocolHTTP && p.Protocol == v1alpha1.PortProtocolTCP {
+			out = append(out, p)
+		}
+	}
+	if srv.Spec.BlueMap != nil {
+		out = append(out, v1alpha1.ServerPort{Name: BlueMapPortName, Protocol: v1alpha1.PortProtocolTCP, Port: BlueMapPort, AppProtocol: v1alpha1.AppProtocolHTTP})
+	}
+	return out
+}
+
 type PodSettings struct {
 	PackImportClaim        string              `json:"packImportClaim,omitempty"`
 	ServerMetrics          bool                `json:"serverMetrics,omitempty"`
 	VoiceChat              bool                `json:"voiceChat,omitempty"`
+	BlueMap                bool                `json:"blueMap,omitempty"`
 	Memory                 resource.Quantity   `json:"memory"`
 	CPU                    resource.Quantity   `json:"cpu"`
 	CPULimit               *resource.Quantity  `json:"cpuLimit,omitempty"`
@@ -276,6 +302,16 @@ func Compute(in Input) Result {
 			return r
 		}
 		pod.VoiceChat = true
+	}
+	if srv.Spec.BlueMap != nil {
+		if sw.Type != runtimev1.SoftwareVanilla || runtime.DataVersion < blueMapMinDataVersion {
+			r.Blocked = &Violation{Path: "spec.blueMap", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "blueMap needs Vanilla 26.1.2 or newer"}
+			return r
+		}
+		// The sidecar's mounts create directories, and an import needs an
+		// empty volume. The map then starts with the next start.
+		importing := !in.Initialized && cfg.Bootstrap != nil && cfg.Bootstrap.Archive != nil
+		pod.BlueMap = !importing
 	}
 	if sw.Type == runtimev1.SoftwareBedrock {
 		exposure := ServiceExposure(class)

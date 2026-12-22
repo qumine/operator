@@ -85,19 +85,22 @@ EOF
 	if [ -n "${SERVER_IMAGE:-}" ]; then server_image; fi
 }
 
-# server_image runs Paper 26.3 from a local image instead of the release.
+# server_image runs Paper 26.3 and Vanilla 26.4 from a local image instead of
+# the release.
 # The catalog accepts digests only, so the node gets a matching name.
 server_image() {
 	log "unreleased Server image $SERVER_IMAGE"
-	local node=$CLUSTER-control-plane name=docker.io/${SERVER_IMAGE%:*} digest index
+	local node=$CLUSTER-control-plane name=docker.io/${SERVER_IMAGE%:*} digest index sw
 	"$KIND" load docker-image "$SERVER_IMAGE" --name "$CLUSTER"
 	digest=$(docker exec "$node" ctr -n k8s.io images ls "name==docker.io/$SERVER_IMAGE" | awk 'NR == 2 {print $3}')
 	[ -n "$digest" ] || die "the node has no image $SERVER_IMAGE"
 	docker exec "$node" ctr -n k8s.io images tag --force "docker.io/$SERVER_IMAGE" "$name@$digest"
-	index=$(kubectl get minecraftruntimecatalog default \
-		-o go-template='{{range $i, $e := .spec.images}}{{if and (eq $e.type "Paper") (eq $e.version "26.3")}}{{$i}}{{end}}{{end}}')
-	kubectl patch minecraftruntimecatalog default --type=json \
-		-p "[{\"op\":\"replace\",\"path\":\"/spec/images/$index/image\",\"value\":\"$name@$digest\"}]"
+	for sw in Paper:26.3 Vanilla:26.4; do
+		index=$(kubectl get minecraftruntimecatalog default \
+			-o go-template="{{range \$i, \$e := .spec.images}}{{if and (eq \$e.type \"${sw%:*}\") (eq \$e.version \"${sw#*:}\")}}{{\$i}}{{end}}{{end}}")
+		kubectl patch minecraftruntimecatalog default --type=json \
+			-p "[{\"op\":\"replace\",\"path\":\"/spec/images/$index/image\",\"value\":\"$name@$digest\"}]"
+	done
 }
 
 # store runs an S3-compatible store with a certificate from a throwaway CA.
