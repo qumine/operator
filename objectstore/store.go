@@ -5,6 +5,7 @@
 package objectstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/tags"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -131,6 +133,7 @@ func (o *Opener) Open(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation
 type S3 struct {
 	core   *minio.Core
 	bucket string
+	http   *http.Client
 }
 
 func New(cfg Config) (*S3, error) {
@@ -152,6 +155,10 @@ func New(cfg Config) (*S3, error) {
 		Region:       cfg.Region,
 		BucketLookup: lookup,
 	}
+	tr, err := minio.DefaultTransport(secure)
+	if err != nil {
+		return nil, err
+	}
 	if len(cfg.CAPEM) > 0 {
 		pool, err := x509.SystemCertPool()
 		if err != nil {
@@ -160,18 +167,14 @@ func New(cfg Config) (*S3, error) {
 		if !pool.AppendCertsFromPEM(cfg.CAPEM) {
 			return nil, errors.New("the CA bundle contains no certificates")
 		}
-		tr, err := minio.DefaultTransport(secure)
-		if err != nil {
-			return nil, err
-		}
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-		opts.Transport = tr
 	}
+	opts.Transport = tr
 	c, err := minio.NewCore(host, opts)
 	if err != nil {
 		return nil, err
 	}
-	return &S3{core: c, bucket: cfg.Bucket}, nil
+	return &S3{core: c, bucket: cfg.Bucket, http: &http.Client{Transport: tr}}, nil
 }
 
 func (s *S3) Check(ctx context.Context) error {
@@ -355,15 +358,48 @@ func (s *S3) Expiry(ctx context.Context, key string) (time.Time, error) {
 	return parseExpiry(string(raw)), nil
 }
 
+// taggedExpiry reads the tag of earlier releases. It avoids the client's own
+// call: a store that ignores the tagging parameter would answer with the
+// archive, which that call downloads to the end and then fails to parse.
 func (s *S3) taggedExpiry(ctx context.Context, key string) (time.Time, error) {
-	t, err := s.core.GetObjectTagging(ctx, s.bucket, key, minio.GetObjectTaggingOptions{})
-	switch {
-	case isNotFound(err):
-		return time.Time{}, fmt.Errorf("reading the tags of %s: %w", key, ErrNotFound)
-	case isUnsupported(err):
-		return time.Time{}, nil
-	case err != nil:
+	fail := func(err error) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("reading the tags of %s: %w", key, err)
+	}
+	u, err := s.core.Presign(ctx, http.MethodGet, s.bucket, key, time.Minute, url.Values{"tagging": {""}})
+	if err != nil {
+		return fail(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return fail(err)
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		// The error's URL carries the signature.
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return fail(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		// Stores disagree on how to refuse. Recording an expiry notices a
+		// missing archive.
+		return time.Time{}, nil
+	default:
+		return fail(errors.New(resp.Status))
+	}
+	// Ten tags of the largest size fit many times over. An answer cut short
+	// is an error: a new expiry could be earlier than the recorded one.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return fail(err)
+	}
+	t, err := tags.ParseObjectXML(bytes.NewReader(raw))
+	if err != nil {
+		return time.Time{}, nil // not a tag set, so the archive
 	}
 	return parseExpiry(t.ToMap()[ExpiresTag]), nil
 }
@@ -437,18 +473,4 @@ func isNotFound(err error) bool {
 	}
 	code := minio.ToErrorResponse(err).Code
 	return code == "NoSuchKey" || code == "NoSuchUpload" || code == "NotFound"
-}
-
-// isUnsupported reports a store that does not implement a request. Stores
-// disagree on the status. A denied request is not among them: it means the
-// credentials lack a permission.
-func isUnsupported(err error) bool {
-	if err == nil {
-		return false
-	}
-	switch minio.ToErrorResponse(err).StatusCode {
-	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-		return true
-	}
-	return false
 }
