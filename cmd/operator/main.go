@@ -178,6 +178,7 @@ type options struct {
 	caBundle                          string
 	// The network flags, parsed by serve.
 	operatorLabels, dnsNamespace, dnsLabels, egressDeny, egressAllow string
+	dnsPort                                                          int
 
 	logs logFlags
 	// podNamespace and podName name the operator's own Pod.
@@ -233,6 +234,7 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		"Labels of the operator's Pods, admitted to the agent port by server NetworkPolicies.")
 	fs.StringVar(&o.dnsNamespace, "dns-namespace", "kube-system", "Namespace of the cluster DNS Pods.")
 	fs.StringVar(&o.dnsLabels, "dns-pod-labels", "k8s-app=kube-dns", "Labels of the cluster DNS Pods.")
+	fs.IntVar(&o.dnsPort, "dns-port", 53, "Port the cluster DNS Pods listen on, which can differ from their Service's port 53.")
 	fs.StringVar(&o.egressAllow, "egress-allow-cidrs", "",
 		"Comma-separated CIDRs server Pods and Jobs may reach despite --egress-deny-cidrs, for a self-hosted object store on a private network.")
 	fs.StringVar(&o.operatorImage, "operator-image", "",
@@ -279,6 +281,12 @@ func serve(o options) int {
 		log.Error("invalid network flags", "err", err)
 		return 1
 	}
+
+	if len(validation.IsValidPortNum(o.dnsPort)) != 0 {
+		log.Error("invalid --dns-port", "port", o.dnsPort)
+		return 1
+	}
+	network.DNSPort = o.dnsPort
 
 	if ns := o.serverMetricsNamespace; ns != "" {
 		if len(validation.IsDNS1123Label(ns)) != 0 {

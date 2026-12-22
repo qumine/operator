@@ -33,7 +33,20 @@ The [backup admission policy](https://github.com/qumine/operator/tree/main/confi
 | `--egress-allow-cidrs` | none | Ranges server Pods and Jobs may reach despite the deny list, such as a self-hosted object store |
 | `--ca-bundle` | none | ConfigMap in the operator namespace (key `ca.crt`) with extra CAs for object stores with a private CA, trusted by the operator, server Pods and Jobs. The stock deployment does not set it; add it in an overlay together with the ConfigMap. While a configured ConfigMap is missing, the system roots apply and Jobs start without it |
 | `--dns-namespace`, `--dns-pod-labels` | `kube-system`, `k8s-app=kube-dns` | DNS egress rule |
+| `--dns-port` | 53 | Port the DNS Pods listen on, over UDP and TCP. Set it when their Service forwards port 53 to another one, since network plugins check the Pod's port |
 | `--operator-pod-labels` | `app.kubernetes.io/name=qumine-operator` | Agent-port ingress rule |
+
+### DNS in a vCluster
+
+A [vCluster](https://www.vcluster.com) runs its own CoreDNS with other labels and port 1053. With the defaults, managed servers cannot resolve names, so downloads and player sign-in fail. Check the labels and `targetPort` with `kubectl -n kube-system get service kube-dns -o yaml`, then set these chart values.
+
+```yaml
+extraArgs:
+  - --dns-pod-labels=k8s-app=vcluster-kube-dns
+  - --dns-port=1053
+```
+
+The operator updates the NetworkPolicy of existing servers without restarting them.
 
 ## Default deny list
 

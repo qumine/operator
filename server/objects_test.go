@@ -177,6 +177,13 @@ func TestNetworkPolicies(t *testing.T) {
 				if len(egress) != 1 || egress[0].Ports[0].Port.IntVal != 53 {
 					t.Errorf("egress must be DNS only: %+v", egress)
 				}
+				moved := opts
+				moved.DNSPort = 1053
+				for _, p := range FilesNetworkPolicy(optest.Server(), moved).Spec.Egress[0].Ports {
+					if p.Port.IntVal != 1053 {
+						t.Errorf("DNS egress must follow the DNS Pods' port: %+v", p)
+					}
+				}
 			case "public":
 				public := egress[1].To
 				v4, v6 := public[0].IPBlock, public[1].IPBlock
