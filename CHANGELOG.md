@@ -4,7 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-- A broken [Geyser](docs/bedrock.md#check-geyser) no longer keeps Java players out. The new `BedrockReady` condition reports it instead. Running servers change at their next start. Use Server runtime v0.3.2 or newer to also survive a Geyser that exits. The operator needs to reach TCP 19132 on game Pods, and the managed NetworkPolicy allows it.
+## 0.5.0 · 2026-12-22
+
+Upgrade if you run Java servers with Geyser cross-play, then apply the catalog from Server v0.3.2 and restart those servers. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- A broken [Geyser](docs/bedrock.md#check-geyser) no longer keeps Java players out. The new `BedrockReady` condition reports it instead. Running servers change at their next start. With older Server runtimes, a Geyser that exits still takes Java offline. The operator needs to reach TCP 19132 on game Pods, and the managed NetworkPolicy allows it.
 
 ## 0.4.0 · 2026-12-22
 
