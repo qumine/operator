@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- Restoring a Bedrock Dedicated Server no longer crashes the reconcile and stalls when its class has [no Bedrock listener](docs/bedrock.md) anymore. The restore proceeds, and the server stays blocked afterwards until the class has a listener again.
+
 ## 0.7.0 · 2026-12-22
 
 Existing worlds need no migration, and upgrading Operator restarts no running server.

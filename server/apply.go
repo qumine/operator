@@ -537,6 +537,14 @@ func (r *Reconciler) applyJobPolicy(ctx context.Context, srv *v1alpha1.Minecraft
 // applyRoute sends the PROXY protocol the target configuration expects.
 func (r *Reconciler) applyRoute(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed, hostnames []string,
 	target *resolve.Applied, opts RouteOptions) error {
+	if nativeBedrock(srv) && resolve.Gateway(obs.class).BedrockListener() == nil {
+		// The class dropped the only listener this server can attach to. An
+		// existing route keeps its references and shows the state's response.
+		if obs.route == nil {
+			return nil
+		}
+		return r.ensure(ctx, srv, drainedRoute(srv, obs.class, obs.route, opts.State))
+	}
 	stamp := renderStamp{
 		inputs: networkSpec(srv, obs.class), proxy: gatewayv1alpha1.ProxyProtocol(target.Server.ProxyProtocol),
 		state: opts.State, drain: opts.Drain, wake: opts.WakeOnJoin,
