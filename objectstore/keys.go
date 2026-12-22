@@ -9,6 +9,8 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
+const expiryDir = ".expiry"
+
 // StagingKey is where b's upload is staged: under the prefix its final key
 // recorded when it started, which a later prefix change does not move.
 // Namespaces cannot start with a dot, so staging keys never collide with
@@ -80,4 +82,16 @@ var uidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 func ArchiveKey(parts []string) bool {
 	return len(parts) == 3 && len(validation.IsDNS1123Label(parts[0])) == 0 &&
 		uidPattern.MatchString(parts[1]) && uidPattern.MatchString(parts[2])
+}
+
+// expiryKey is where an archive's expiry is recorded in a store without
+// object tags: <prefix>/.expiry/<namespace>/<server UID>/<backup UID>. Like a
+// staging key, it never collides with a final key.
+func expiryKey(key string) (string, bool) {
+	parts := strings.Split(key, "/")
+	n := len(parts) - 3
+	if n < 0 || !ArchiveKey(parts[n:]) || n > 0 && parts[n-1] == expiryDir {
+		return "", false
+	}
+	return joinKey(strings.Join(parts[:n], "/"), expiryDir, strings.Join(parts[n:], "/")), true
 }

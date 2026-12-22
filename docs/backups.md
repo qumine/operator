@@ -107,6 +107,12 @@ Expire staging objects under `<prefix>/.staging/` and abort incomplete multipart
 
 Deleting a backup normally deletes its archive. During namespace termination the operator instead tags archives with their expiry, falling back to `orphanRetention` (default 30 days). The sweep tags unreferenced archives without expiry and deletes expired orphans. Monitor `status.lastSweepTime`, `status.orphanedArchives` and the `Swept` condition. See [retention](schedules.md) and [cleanup](uninstall.md).
 
+### Stores without object tags
+
+Some stores, such as Backblaze B2, do not support object tags. The operator then records an archive's expiry in a small object under `<prefix>/.expiry/` and removes it with the archive. This needs no setting or extra permission. Exclude `.expiry/` from bucket lifecycle rules. If the credentials are denied tagging, the operator reports the error instead.
+
+Before relying on such a store, [take and restore a test backup](#connect-the-class-and-verify). Publishing an archive also needs multipart uploads and a conditional copy.
+
 ## Resetting terrain in a restored world
 
 On a MinecraftRestore with a UID-pinned Java backup in object storage, set `spec.resetDimension` to `nether` or `end`. Leave `spec.safetyBackup` enabled. This setting is immutable and incompatible with snapshots, new worlds, native servers, URL imports and version recovery.

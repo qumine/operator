@@ -8,6 +8,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 - Set `--dns-port` when the cluster's DNS Pods listen on another port than 53, as [in a vCluster](docs/flags.md#dns-in-a-vcluster). Managed servers there could not resolve names.
 
+### Fixed
+
+- Deleting a namespace no longer hangs when its backups are in a [store without object tags](docs/backups.md#stores-without-object-tags), such as Backblaze B2. Orphaned archives in those stores now expire too.
+
 ### Upgrade notes
 
 - No CRD, chart or permission changes. The defaults keep existing NetworkPolicies and archive tags as they are.
