@@ -75,8 +75,11 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		port := sandbox.Port(int(p.Port), corev1.Protocol(p.Protocol))
 		if p.AppProtocol == "" {
 			published = append(published, port)
-		} else {
-			http = append(http, port)
+		}
+	}
+	for _, p := range resolve.HTTPPorts(srv) {
+		if opts.ServerMetricsNamespace == "" || p.Port != resolve.ServerMetricsPort {
+			http = append(http, sandbox.Port(int(p.Port), corev1.ProtocolTCP))
 		}
 	}
 	if len(published) > 0 {

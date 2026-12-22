@@ -31,10 +31,10 @@ and publication approval remain the release controls.
 4. Merge the changes into `main`. Check the commit and passing CI.
 5. Run the [end-to-end test](../e2e-test.md) on that commit before creating a tag. Every scenario must pass with the latest published Gateway and Server. Update their default versions in [e2e.sh](../../hack/e2e.sh) first if they are behind. If `main` changes before the tag, repeat the test unless only documentation changed.
 
-The test starts real Minecraft servers. Review the [Minecraft EULA](https://aka.ms/MinecraftEULA) and dispatch it only if you accept it, or [run it locally](../e2e-test.md).
+The test starts real Minecraft servers. Review the [Minecraft EULA](https://aka.ms/MinecraftEULA) and dispatch it only if you accept it. The map scenario also needs the [BlueMap terms](../e2e-test.md#scenarios). Or [run it locally](../e2e-test.md).
 
 ```sh
-gh workflow run e2e.yml --ref main -f accept_eula=true
+gh workflow run e2e.yml --ref main -f accept_eula=true -f accept_bluemap_download=true
 ```
 
 Verify the pinned [API contracts](../../api/contracts.md) and test standalone operation as well as the optional gateway integration. Call out CRD, phase and volume migration steps in the [lifecycle guide](../lifecycle.md#upgrade). Check that the latest server release provides a compatible catalog. The three component versions may advance independently.

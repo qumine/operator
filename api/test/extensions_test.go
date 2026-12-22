@@ -7,6 +7,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
@@ -25,6 +26,31 @@ func configFile(path, format string, keys ...string) map[string]any {
 		set = append(set, map[string]any{"key": keys[i], "value": keys[i+1]})
 	}
 	return map[string]any{"path": path, "format": format, "set": set}
+}
+
+func TestBlueMapSpec(t *testing.T) {
+	vanilla := func(name string, accept bool, f func(map[string]any)) *unstructured.Unstructured {
+		return variant(t, validServer, name, func(o map[string]any) {
+			unstructured.RemoveNestedField(o, "spec", "addons")
+			set(o, map[string]any{"type": "Vanilla", "version": "26.4"}, "spec", "software")
+			set(o, map[string]any{"acceptDownload": accept}, "spec", "blueMap")
+			if f != nil {
+				f(o)
+			}
+		})
+	}
+	mustCreate(t, vanilla("srv-map", true, nil))
+	for want, u := range map[string]*unstructured.Unstructured{
+		"own Java Edition": vanilla("srv-map-terms", false, nil),
+		"blueMap is for Vanilla": vanilla("srv-map-paper", true, func(o map[string]any) {
+			set(o, map[string]any{"type": "Paper", "version": "26.3"}, "spec", "software")
+		}),
+		"port 8100 and the name map are reserved": vanilla("srv-map-port", true, func(o map[string]any) {
+			set(o, []any{port("map", "TCP", 9000)}, "spec", "ports")
+		}),
+	} {
+		expectInvalid(t, k8s.Create(t.Context(), u), want)
+	}
 }
 
 func TestMinecraftServerExtensionsValid(t *testing.T) {

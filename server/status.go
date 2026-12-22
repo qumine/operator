@@ -60,7 +60,8 @@ type statusBuilder struct {
 	next v1alpha1.MinecraftServerStatus
 
 	voice     voiceHealth
-	geyser    geyserHealth
+	geyser    sidecarHealth
+	blueMap   sidecarHealth
 	blockedBy *resolve.Violation
 	// bootstrapping and bootstrapFailed describe the bootstrap restore.
 	bootstrapping   string
@@ -601,6 +602,7 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 	}
 	b.voiceChat()
 	b.bedrockReady()
+	b.blueMapReady()
 	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
 	if stopped(phase) && !stopped(prevPhase) {
 		b.next.LastStopTime = &b.now

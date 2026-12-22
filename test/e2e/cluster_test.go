@@ -260,6 +260,12 @@ func (c *cluster) logs(name string, args ...string) string {
 	return string(out)
 }
 
+// exec runs a shell command in the running game container.
+func (c *cluster) exec(name, command string) (string, error) {
+	out, err := exec.CommandContext(c.t.Context(), "kubectl", "-n", gamesNS, "exec", name+"-0", "-c", "server", "--", "sh", "-c", command).Output()
+	return string(out), err
+}
+
 // Command storage is saved with the world, so a marker shows which copy of
 // the world is loaded.
 func (c *cluster) mark(name, marker string) {

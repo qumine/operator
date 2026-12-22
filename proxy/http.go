@@ -17,6 +17,7 @@ import (
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
+	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
 
@@ -155,9 +156,8 @@ func ended(body io.Reader) bool {
 // httpPort is the number of the server's HTTP port named by its number or
 // its name.
 func httpPort(srv *v1alpha1.MinecraftServer, port string) (int32, bool) {
-	for _, p := range srv.Spec.Ports {
-		if p.AppProtocol == v1alpha1.AppProtocolHTTP && p.Protocol == v1alpha1.PortProtocolTCP &&
-			(p.Name == port || strconv.Itoa(int(p.Port)) == port) {
+	for _, p := range resolve.HTTPPorts(srv) {
+		if p.Name == port || strconv.Itoa(int(p.Port)) == port {
 			return p.Port, true
 		}
 	}

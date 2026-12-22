@@ -28,6 +28,8 @@ One Paper world with Geyser uses separate Java and Bedrock Gateways, the shortes
 
 A second world gets a Geyser download that fails its checksum. Java players must still see it while `BedrockReady` reports the failure. This needs Server runtime v0.3.2 or newer.
 
+A Vanilla world draws a [map](bluemap.md#add-a-map-to-vanilla) of new terrain. This needs Server runtime v0.4.0 or newer and is skipped unless you also set `ACCEPT_BLUEMAP_DOWNLOAD=true`. Set it only if you accept Mojang’s EULA for the Minecraft client download and own Minecraft: Java Edition. The workflow has a separate checkbox for it.
+
 ## What it does not cover
 
 - The client never authenticates or plays. Test Java holds and transfers, and all Bedrock joins, with real clients.

@@ -160,9 +160,13 @@ func TestBackupOfRunningServer(t *testing.T) {
 	if obj, err := store.Stat(ctx, final); err != nil || obj.Checksum != string(b.Status.ObjectStore.Checksum) {
 		t.Errorf("final archive: %+v %v", obj, err)
 	}
-	if _, err := store.Stat(ctx, ".staging/"+string(b.UID)+"/archive"); err == nil {
-		t.Error("the staged archive must be deleted after the copy")
-	}
+	// Completed is recorded first, so that a failed status write can retry.
+	eventually(t, "the staged archive is deleted after the copy", func() error {
+		if _, err := store.Stat(ctx, ".staging/"+string(b.UID)+"/archive"); err == nil {
+			return errors.New("it still exists")
+		}
+		return nil
+	})
 	eventually(t, "the server reports its last backup", func() error {
 		if l := getServer(t, name).Status.LastBackup; l == nil || l.Name != v1alpha1.ObjectName(b.Name) || l.CompletionTime == nil {
 			return fmt.Errorf("lastBackup = %+v", l)
