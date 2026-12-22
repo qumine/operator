@@ -89,6 +89,10 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if len(http) > 0 {
 		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{From: namespace, Ports: http}, sandbox.OperatorIngress(opts, http...))
 	}
+	if srv.Spec.Bedrock != nil && !nativeBedrock(srv) {
+		// For the operator's BedrockReady check.
+		ingress = append(ingress, sandbox.OperatorIngress(opts, sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolTCP)))
+	}
 	egress := []networkingv1.NetworkPolicyEgressRule{{}}
 	if class.Spec.Network == nil || class.Spec.Network.Egress != v1alpha1.EgressUnrestricted {
 		egress = sandbox.DownloadEgress(opts)

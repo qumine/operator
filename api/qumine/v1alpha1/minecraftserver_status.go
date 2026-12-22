@@ -99,6 +99,11 @@ const (
 	// and runtime health independently of game readiness.
 	ServerConditionVoiceChatReady = "VoiceChatReady"
 
+	// ServerConditionBedrockReady reports whether Geyser answers Bedrock
+	// clients in a Java server's Pod, independently of game readiness. It is
+	// only set with spec.bedrock.
+	ServerConditionBedrockReady = "BedrockReady"
+
 	// ServerConditionBedrockPublished describes native or translated Bedrock: True
 	// when a Bedrock endpoint is published (status.bedrockAddresses). Check
 	// actual gameplay separately. False with
