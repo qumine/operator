@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +30,7 @@ type MemoryStore struct {
 type memObject struct {
 	data     []byte
 	checksum string
-	tags     map[string]string
+	expiry   time.Time
 	modified time.Time
 }
 
@@ -207,18 +206,18 @@ func (m *MemoryStore) PresignGet(_ context.Context, key string, _ time.Duration)
 	return "memory://" + key, nil
 }
 
-func (m *MemoryStore) Tags(_ context.Context, key string) (map[string]string, error) {
+func (m *MemoryStore) Expiry(_ context.Context, key string) (time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.used[key] = true
 	o, ok := m.objects[key]
 	if !ok {
-		return nil, objectstore.ErrNotFound
+		return time.Time{}, objectstore.ErrNotFound
 	}
-	return maps.Clone(o.tags), nil
+	return o.expiry, nil
 }
 
-func (m *MemoryStore) SetTags(_ context.Context, key string, t map[string]string) error {
+func (m *MemoryStore) SetExpiry(_ context.Context, key string, expiry time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.used[key] = true
@@ -226,7 +225,7 @@ func (m *MemoryStore) SetTags(_ context.Context, key string, t map[string]string
 	if !ok {
 		return objectstore.ErrNotFound
 	}
-	o.tags = t
+	o.expiry = expiry
 	return nil
 }
 

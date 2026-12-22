@@ -6,7 +6,7 @@ Start with the [quickstart](quickstart.md) server. Choose one method below. Both
 
 ## S3-compatible storage
 
-Create a bucket and grant a dedicated identity bucket access for listing keys and multipart uploads, reading, writing, copying, tagging and deleting objects, listing parts and aborting uploads in the reserved area. Check support for presigned URLs and conditional copy by ETag. Allow trusted HTTPS from the controller, game Pods and Jobs. For private endpoints review [egress and CA settings](flags.md). Credential and CA rotation can take five minutes to reach the store client.
+Create a bucket and grant a dedicated identity bucket access for listing keys and multipart uploads, reading, writing, copying and deleting objects, reading object tags, listing parts and aborting uploads in the reserved area. Check support for presigned URLs and conditional copy by ETag. Allow trusted HTTPS from the controller, game Pods and Jobs. For private endpoints review [egress and CA settings](flags.md). Credential and CA rotation can take five minutes to reach the store client.
 
 Have your secret manager write the raw access key ID and secret key to protected files outside the checkout without trailing newlines. Substitute those file paths below. Keep values out of shell history, manifests and logs.
 
@@ -105,13 +105,15 @@ Expire staging objects under `<prefix>/.staging/` and abort incomplete multipart
 
 ## Expiry and the sweep
 
-Deleting a backup normally deletes its archive. During namespace termination the operator instead tags archives with their expiry, falling back to `orphanRetention` (default 30 days). The sweep tags unreferenced archives without expiry and deletes expired orphans. Monitor `status.lastSweepTime`, `status.orphanedArchives` and the `Swept` condition. See [retention](schedules.md) and [cleanup](uninstall.md).
+Deleting a backup normally deletes its archive. During namespace termination the operator instead records when archives expire, falling back to `orphanRetention` (default 30 days). The sweep records an expiry for unreferenced archives without one and deletes expired orphans. Monitor `status.lastSweepTime`, `status.orphanedArchives` and the `Swept` condition. See [retention](schedules.md) and [cleanup](uninstall.md).
 
-### Stores without object tags
+### Where expiry is recorded
 
-Some stores, such as Backblaze B2, do not support object tags. The operator then records an archive's expiry in a small object under `<prefix>/.expiry/` and removes it with the archive. This needs no setting or extra permission. Exclude `.expiry/` from bucket lifecycle rules. If the credentials are denied tagging, the operator reports the error instead.
+The operator records an orphaned archive's expiry in a small object under `<prefix>/.expiry/` and removes it with the archive. This works in every S3-compatible store and needs no setting. Exclude `.expiry/` from bucket lifecycle rules.
 
-Before relying on such a store, [take and restore a test backup](#connect-the-class-and-verify). Publishing an archive also needs multipart uploads and a conditional copy.
+**Upgrade from 0.7.0 or older before using a store without object tags, such as Backblaze B2.** Those releases wrote object tags. B2 stores such a request as the object itself, so deleting a namespace or sweeping an orphan replaced the archive with a few bytes. Archives of existing backups were not affected.
+
+Before relying on a store, [take and restore a test backup](#connect-the-class-and-verify). Publishing an archive also needs multipart uploads and a conditional copy.
 
 ## Resetting terrain in a restored world
 

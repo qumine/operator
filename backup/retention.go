@@ -138,7 +138,7 @@ func (r *Reconciler) expiration(ctx context.Context, b *v1alpha1.MinecraftBackup
 }
 
 // finalize leaves the archive of a terminating namespace to the location's
-// sweep, tagged with its expiry.
+// sweep, with its expiry recorded.
 func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(b, Finalizer) {
 		return ctrl.Result{}, nil
@@ -199,8 +199,8 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 				logf.FromContext(ctx).Info("refusing to delete an archive outside the backup's own key space", "key", os.Key)
 			case terminating:
 				exp := cmp.Or(b.Status.ExpirationTime, new(metav1.NewTime(time.Now().Add(OrphanRetention(loc)))))
-				if err := store.SetTags(ctx, os.Key, map[string]string{objectstore.ExpiresTag: exp.UTC().Format(time.RFC3339)}); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
-					return ctrl.Result{}, fmt.Errorf("tagging the archive with its expiry: %w", err)
+				if err := store.SetExpiry(ctx, os.Key, exp.Time); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
+					return ctrl.Result{}, fmt.Errorf("recording the archive's expiry: %w", err)
 				}
 			default:
 				if err := store.Delete(ctx, os.Key); err != nil {

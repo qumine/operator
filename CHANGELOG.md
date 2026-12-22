@@ -4,6 +4,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- **Upgrade before keeping backups in Backblaze B2.** Deleting a namespace replaced its backup archives there with a few bytes, and so did the daily sweep of orphaned archives. Every earlier release is affected, and the B2 support in 0.6.0 did not prevent it. The operator now [records expiry beside the archives](docs/backups.md#where-expiry-is-recorded) in every store and no longer writes object tags. Tags from earlier releases are still read. Backups whose namespace still exists were not affected. An archive that was already replaced cannot be recovered.
 - Restoring a Bedrock Dedicated Server no longer crashes the reconcile and stalls when its class has [no Bedrock listener](docs/bedrock.md) anymore. The restore proceeds, and the server stays blocked afterwards until the class has a listener again.
 
 ## 0.7.0 · 2026-12-22
@@ -22,7 +23,7 @@ Upgrade if you run QuMine in a vCluster or keep backups in a store without objec
 
 ### Fixed
 
-- Deleting a namespace no longer hangs when its backups are in a [store without object tags](docs/backups.md#stores-without-object-tags), such as Backblaze B2. Orphaned archives in those stores now expire too.
+- Deleting a namespace no longer hangs when its backups are in a [store without object tags](docs/backups.md#where-expiry-is-recorded), such as Backblaze B2. Orphaned archives in those stores now expire too.
 
 ### Upgrade notes
 

@@ -53,8 +53,8 @@ const (
 // bucket (an *objectstore.S3).
 type Bucket interface {
 	Check(ctx context.Context) error
-	Tags(ctx context.Context, key string) (map[string]string, error)
-	SetTags(ctx context.Context, key string, t map[string]string) error
+	Expiry(ctx context.Context, key string) (time.Time, error)
+	SetExpiry(ctx context.Context, key string, expiry time.Time) error
 	Delete(ctx context.Context, key string) error
 	List(ctx context.Context, prefix string, fn func(objectstore.Object) error) error
 }
@@ -205,7 +205,7 @@ func sweptPrefixes(loc *v1alpha1.MinecraftBackupLocation) []string {
 }
 
 // sweep deletes expired archives no backup references under every prefix
-// the location had, tags untagged ones with backup.OrphanRetention and
+// the location had, records backup.OrphanRetention for those without an expiry and
 // returns how many it kept.
 func (r *Reconciler) sweep(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation, store Bucket) (int, error) {
 	kept := 0
@@ -239,28 +239,22 @@ func (r *Reconciler) sweepPrefix(ctx context.Context, loc *v1alpha1.MinecraftBac
 		if len(list.Items) > 0 {
 			return nil
 		}
-		tags, err := store.Tags(ctx, o.Key)
+		expiry, err := store.Expiry(ctx, o.Key)
 		if errors.Is(err, objectstore.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if raw := tags[objectstore.ExpiresTag]; raw != "" {
-			if expiry, err := time.Parse(time.RFC3339, raw); err == nil {
-				if time.Now().Before(expiry) {
-					kept++
-					return nil
-				}
-				log.Info("deleting expired orphaned archive", "key", o.Key, "expired", raw)
-				return store.Delete(ctx, o.Key)
+		if !expiry.IsZero() {
+			if time.Now().Before(expiry) {
+				kept++
+				return nil
 			}
+			log.Info("deleting expired orphaned archive", "key", o.Key, "expired", expiry)
+			return store.Delete(ctx, o.Key)
 		}
-		if tags == nil {
-			tags = map[string]string{}
-		}
-		tags[objectstore.ExpiresTag] = time.Now().Add(backup.OrphanRetention(loc)).UTC().Format(time.RFC3339)
-		err = store.SetTags(ctx, o.Key, tags)
+		err = store.SetExpiry(ctx, o.Key, time.Now().Add(backup.OrphanRetention(loc)))
 		if errors.Is(err, objectstore.ErrNotFound) {
 			return nil
 		}

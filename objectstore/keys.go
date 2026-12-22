@@ -84,9 +84,9 @@ func ArchiveKey(parts []string) bool {
 		uidPattern.MatchString(parts[1]) && uidPattern.MatchString(parts[2])
 }
 
-// expiryKey is where an archive's expiry is recorded in a store without
-// object tags: <prefix>/.expiry/<namespace>/<server UID>/<backup UID>. Like a
-// staging key, it never collides with a final key.
+// expiryKey is where an orphaned archive's expiry is recorded:
+// <prefix>/.expiry/<namespace>/<server UID>/<backup UID>. Like a staging key,
+// it never collides with a final key.
 func expiryKey(key string) (string, bool) {
 	parts := strings.Split(key, "/")
 	n := len(parts) - 3

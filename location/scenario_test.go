@@ -13,7 +13,6 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/backup"
-	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/server"
@@ -40,18 +39,18 @@ func TestLocationSweep(t *testing.T) {
 			Bucket: "sweep-bucket", Prefix: "sweep", CredentialsSecretRef: v1alpha1.OperatorSecretReference{Name: "creds"}}},
 	}
 	expired := "sweep/gone-ns/" + "11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222"
-	untagged := "sweep/gone-ns/" + "11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
-	// Someone else's object of the same depth, with an expired tag.
+	unmarked := "sweep/gone-ns/" + "11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
+	// Someone else's object of the same depth, with a passed expiry.
 	foreign := "sweep/exports/2026/world.zip"
 	mem.Put(expired, []byte("x"), "sha256:x")
-	mem.Put(untagged, []byte("y"), "sha256:y")
+	mem.Put(unmarked, []byte("y"), "sha256:y")
 	mem.Put(foreign, []byte("z"), "")
 	old := time.Now().Add(-48 * time.Hour)
-	for _, k := range []string{expired, untagged, foreign} {
+	for _, k := range []string{expired, unmarked, foreign} {
 		mem.SetModified(k, old)
 	}
 	for _, k := range []string{expired, foreign} {
-		if err := mem.SetTags(t.Context(), k, map[string]string{objectstore.ExpiresTag: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}); err != nil {
+		if err := mem.SetExpiry(t.Context(), k, time.Now().Add(-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,9 +65,9 @@ func TestLocationSweep(t *testing.T) {
 	if _, err := mem.Stat(t.Context(), foreign); err != nil {
 		t.Errorf("an object the operator did not write must stay: %v", err)
 	}
-	tags, err := mem.Tags(t.Context(), untagged)
-	if err != nil || tags[objectstore.ExpiresTag] == "" {
-		t.Errorf("an untagged orphaned archive must be tagged with orphanRetention: %v %v", tags, err)
+	expiry, err := mem.Expiry(t.Context(), unmarked)
+	if err != nil || !expiry.After(time.Now()) {
+		t.Errorf("an orphaned archive without an expiry must get orphanRetention: %v %v", expiry, err)
 	}
 	if loc.Status.OrphanedArchives != 1 {
 		t.Errorf("orphanedArchives = %d, want 1", loc.Status.OrphanedArchives)
