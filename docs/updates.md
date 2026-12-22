@@ -14,7 +14,7 @@ Use [addons](addons.md) to install plugins. List at most eight extra TCP or UDP 
 
 | Port configuration | Where clients connect |
 | --- | --- |
-| TCP with `appProtocol: http` | [Management proxy](proxy.md#endpoint-reference) or the server namespace. No public Service port. |
+| TCP with `appProtocol: http` | [Management proxy](proxy.md#endpoint-reference) or the server namespace. No public Service port. See [BlueMap](bluemap.md) for an example. |
 | Other ports with Service exposure | The server’s own Service |
 | Other ports with Gateway and class `exposure.ports` | The `<server>-ports` LoadBalancer (default) or NodePort Service |
 | Other ports without a publishing rule | Server namespace only |
