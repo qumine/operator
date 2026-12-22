@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
@@ -337,7 +338,14 @@ func TestCaptureFollowsTheLiveServerPod(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := backupReconciler(cached, mem, optest.NewAgents(mem))
-			r.APIReader = live
+			// The operator's role allows no Secret reads in server namespaces.
+			noSecrets := interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok && key.Namespace == srv.Namespace {
+					return apierrors.NewForbidden(corev1.Resource("secrets"), key.Name, nil)
+				}
+				return c.Get(ctx, key, obj, opts...)
+			}}
+			r.Client, r.APIReader = interceptor.NewClient(cached.(client.WithWatch), noSecrets), interceptor.NewClient(live.(client.WithWatch), noSecrets)
 			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
 				t.Fatal(err)
 			}

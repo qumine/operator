@@ -2,11 +2,13 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -38,21 +40,20 @@ func uploadOrigin(parts []string) (string, error) {
 }
 
 // The server controller owns the token. Patch only our key with a distinct
-// field manager, so a token rotation and a backup can coexist.
+// field manager, so a token rotation and a backup can coexist. The operator
+// may not read Secrets in server namespaces, so check the patch's response.
+// The value holds no credential and a patch never creates the Secret.
 func (r *Reconciler) pinUploadOrigin(ctx context.Context, srv *v1alpha1.MinecraftServer, backupUID, origin string) error {
-	var secret corev1.Secret
-	key := client.ObjectKey{Namespace: srv.Namespace, Name: workload.AgentTokenName(srv)}
-	if err := r.APIReader.Get(ctx, key, &secret); err != nil {
+	patch, err := json.Marshal(map[string]any{"data": map[string][]byte{originKey: []byte(backupUID + "\n" + origin)}})
+	if err != nil {
+		return err
+	}
+	secret := corev1.Secret{Namespace: srv.Namespace, Name: workload.AgentTokenName(srv)}
+	if err := r.Patch(ctx, &secret, client.RawPatch(types.MergePatchType, patch), client.FieldOwner("qumine-backup-origin")); err != nil {
 		return err
 	}
 	if !metav1.IsControlledBy(&secret, srv) || len(secret.Data["token"]) == 0 {
 		return errors.New("expected the server's agent token Secret")
 	}
-	value := backupUID + "\n" + origin
-	if string(secret.Data[originKey]) == value {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(secret.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	secret.Data[originKey] = []byte(value)
-	return r.Patch(ctx, &secret, patch, client.FieldOwner("qumine-backup-origin"))
+	return nil
 }

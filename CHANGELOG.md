@@ -9,6 +9,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 - Set `spec.worldPolicy: RequireExisting` on a MinecraftServer to [refuse a start without its saved world](docs/lifecycle.md#require-the-saved-world), for example after a wrong volume mount. New servers and `newWorld` recoveries can still create a world. The default `Auto` keeps existing behavior.
 - Set `spec.backups.liveBackupTimeout` on a class to change the agent’s 30-minute [live backup limit](docs/backups.md#upload), up to six hours.
 
+### Fixed
+
+- [Live backups](docs/backups.md#upload) of running servers to an object store now complete. Every earlier release stopped before the upload because the operator lacked a permission it tried to use. It no longer needs that permission. Check that your scheduled backups completed, and take a new one after upgrading.
+
 ### Upgrade notes
 
 - [Upgrade the Operator CRDs before the controller](docs/upgrades.md) to use the new fields. Existing servers do not restart.
