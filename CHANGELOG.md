@@ -5,6 +5,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 ## Unreleased
 
 - Set `spec.blueMap` on a Vanilla server from 26.1.2 to [draw a web map](docs/bluemap.md#add-a-map-to-vanilla) of the world. The new `BlueMapReady` condition reports it, and a broken map never keeps players out. Update the CRDs before the controller, and apply the catalog from Server v0.4.0 or later.
+- Restoring a Bedrock Dedicated Server no longer crashes the reconcile and stalls when its class has [no Bedrock listener](docs/bedrock.md) anymore. The restore proceeds, and the server stays blocked afterwards until the class has a listener again.
 
 ## 0.6.0 · 2026-12-22
 

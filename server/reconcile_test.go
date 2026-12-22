@@ -18,6 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -267,6 +268,78 @@ func TestStatusPlayersFollowTheProcess(t *testing.T) {
 // start that template again, so it is stopped, its route answers joins as
 // stopped, and it says why. A restore stops it whatever its configuration,
 // and its route answers as stopped too.
+// A class can drop its Bedrock listener after the server was published. A
+// restore must still hold the server, and the route keeps its references.
+func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
+	srv := optest.NewServer("bedrock", "bedrock")
+	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.30.5"}
+	srv.Spec.Hostnames = []gwapiv1.PreciseHostname{"bedrock.play.example.com"}
+	parent := gwapiv1.ParentReference{Name: "minecraft"}
+	class := &v1alpha1.MinecraftServerClass{Name: "bedrock", Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "bedrock",
+		Exposure: &v1alpha1.Exposure{Gateway: &v1alpha1.ExposureGateway{ParentRef: parent}}}}
+	published := class.DeepCopy()
+	published.Spec.Exposure.Gateway.BedrockSectionName = "bedrock"
+	applied := &resolve.Applied{}
+	applied.Runtime = runtimev1.Runtime{Type: runtimev1.SoftwareBedrock, Version: "1.26.30.5", Image: optest.PaperImage}
+	applied.Server.Software, applied.Server.EULAAccepted = runtimev1.Software{Type: runtimev1.SoftwareBedrock, Version: "1.26.30.5"}, true
+	written, err := ConfigMap(srv, applied, applied.Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := &v1alpha1.MinecraftRestore{Name: "rollback", Namespace: srv.Namespace,
+		Spec:   v1alpha1.MinecraftRestoreSpec{ServerName: "bedrock", ServerUID: v1alpha1.UID(srv.UID)},
+		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
+	sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(), ClaimName: srv.Name + "-data", Replicas: 1})
+
+	for _, withRoute := range []bool{true, false} {
+		t.Run(fmt.Sprintf("route=%v", withRoute), func(t *testing.T) {
+			held := false
+			c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+				if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
+					held = true
+					return nil // the fake cannot apply the restore's hold
+				}
+				return c.Apply(ctx, obj, opts...)
+			}}, srv.DeepCopy(), class, &v1alpha1.MinecraftRuntimeCatalog{Name: "bedrock"}, written, restore, sts.DeepCopy())
+			r := &Reconciler{Client: c, APIReader: c}
+			route := Route(srv, published, []string{"bedrock.play.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStarting})
+			if withRoute {
+				if err := r.apply(t.Context(), route.DeepCopy()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
+				t.Fatal(err)
+			}
+			if !held {
+				t.Error("the restore's hold was not recorded")
+			}
+			var s v1alpha1.MinecraftServer
+			if err := c.Get(t.Context(), optest.Key(srv.Name), &s); err != nil {
+				t.Fatal(err)
+			}
+			if accepted := optest.Condition(&s, v1alpha1.ServerConditionAccepted); accepted.Reason != v1alpha1.ServerReasonUnsupportedExposure {
+				t.Errorf("Accepted = %s: %q", accepted.Reason, accepted.Message)
+			}
+			var got gatewayv1alpha1.MinecraftRoute
+			err := c.Get(t.Context(), optest.Key(srv.Name), &got)
+			if !withRoute {
+				if !apierrors.IsNotFound(err) {
+					t.Errorf("a route without a listener was created: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.Spec.Drain || got.Spec.Unavailable.MOTD != "Restoring the world" || !equality.Semantic.DeepEqual(got.Spec.ParentRefs, route.Spec.ParentRefs) {
+				t.Errorf("route = %+v, want the restore response on its own listener", got.Spec)
+			}
+		})
+	}
+}
+
 func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 	srv := optest.NewServer("blocked", "blocked")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"

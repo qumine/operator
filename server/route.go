@@ -53,7 +53,8 @@ type RouteOptions struct {
 // Route needs a class with gateway exposure. A server with spec.bedrock
 // attaches to the class's Bedrock listener too, with a second parentRef, and
 // names its Bedrock Service port. A dedicated Bedrock server attaches
-// only to the Bedrock listener. Its signaling port is the primary port.
+// only to the Bedrock listener, which the class must have. Its signaling port
+// is the primary port.
 func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, hostnames []string,
 	proxy gatewayv1alpha1.ProxyProtocol, opts RouteOptions) *gatewayv1alpha1.MinecraftRoute {
 	hs := make([]gwapiv1.Hostname, 0, len(hostnames))
