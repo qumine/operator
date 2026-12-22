@@ -26,7 +26,7 @@ One Paper world with Geyser uses separate Java and Bedrock Gateways, the shortes
 6. **Missing world.** After its files are removed, the server refuses to start and writes no new world.
 7. **Restore.** The backup brings back the world as it was saved.
 
-A second world gets a Geyser download that fails its checksum. Java players must still see it while `BedrockReady` reports the failure. This needs a Server runtime newer than v0.3.1.
+A second world gets a Geyser download that fails its checksum. Java players must still see it while `BedrockReady` reports the failure. This needs Server runtime v0.3.2 or newer.
 
 ## What it does not cover
 

@@ -14,7 +14,7 @@ kubectl -n default get minecraftserver survival -o jsonpath='{.status.conditions
 
 `BedrockReady=True` means Geyser answers Bedrock clients in the running Pod. The operator checks about once a minute. It does not test sign-in, UDP or gameplay. `BedrockPublished` describes the address separately.
 
-If Geyser fails, Java players can still join and `BedrockReady` turns `False` with reason `GeyserUnavailable`. Read the cause with `kubectl -n default logs survival-0 -c geyser`. Runtimes after Server v0.3.1 restart Geyser inside its container. With older ones, a Geyser that exits still makes the whole Pod unready.
+If Geyser fails, Java players can still join and `BedrockReady` turns `False` with reason `GeyserUnavailable`. Read the cause with `kubectl -n default logs survival-0 -c geyser`. Server runtime v0.3.2 and newer restart Geyser inside its container. With older versions, a Geyser that exits still makes the whole Pod unready.
 
 ## Native Bedrock
 

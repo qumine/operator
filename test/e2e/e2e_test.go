@@ -271,7 +271,7 @@ func TestWorld(t *testing.T) {
 }
 
 // TestBrokenGeyser gives a server a Geyser download that cannot be verified.
-// It needs a Server runtime that keeps the sidecar running (after v0.3.1).
+// It needs a Server runtime that keeps the sidecar running (v0.3.2 or newer).
 func TestBrokenGeyser(t *testing.T) {
 	if os.Getenv("ACCEPT_MINECRAFT_EULA") != "true" {
 		t.Skip("review https://aka.ms/MinecraftEULA and set ACCEPT_MINECRAFT_EULA=true if you accept it")
