@@ -211,13 +211,13 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, r.pending(ctx, b,
 			string(sw)+" requires an offline backup. Stop the server or wait for it to sleep.")
 	}
-	capturedBy, rt := v1alpha1.BackupCapturedByOperator, srv.Status.Runtime
+	capturedBy, through, rt := v1alpha1.BackupCapturedByOperator, "stopped volume", srv.Status.Runtime
 	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if running {
-		capturedBy = v1alpha1.BackupCapturedByAgent
+		capturedBy, through = v1alpha1.BackupCapturedByAgent, "server's agent"
 	} else {
 		var world *v1alpha1.WorldStatus
 		if vol.PVC != nil {
@@ -281,8 +281,7 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		b.Status.ObjectStore = &v1alpha1.BackupObjectStatus{Key: objectstore.FinalKey(loc, b)}
 	}
 	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionUnknown, "Running",
-		"capturing through the "+map[v1alpha1.BackupCapturer]string{
-			v1alpha1.BackupCapturedByAgent: "server's agent", v1alpha1.BackupCapturedByOperator: "stopped volume"}[capturedBy])
+		"capturing through the "+through)
 	b.Status.ObservedGeneration = b.Generation
 	if err := r.Status().Update(ctx, b); err != nil {
 		return ctrl.Result{}, err
@@ -374,12 +373,12 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			if uid == "" || o.GetLabels()[kube.LabelComponent] != "server" {
 				return nil
 			}
-			return backupsOfServer(ctx, c, o.GetNamespace(), uid, unfinishedServerIndex)
+			return backupsByUID(ctx, c, o.GetNamespace(), unfinishedServerIndex, uid)
 		})).
 		// A server's deletion bounds the retention of its finished backups,
 		// which otherwise wait for no deadline.
 		Watches(&v1alpha1.MinecraftServer{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
-			return backupsOfServer(ctx, c, o.GetNamespace(), string(o.GetUID()), queue.ServerUIDIndex)
+			return backupsByUID(ctx, c, o.GetNamespace(), queue.ServerUIDIndex, string(o.GetUID()))
 		}), builder.WithPredicates(predicate.Funcs{
 			CreateFunc: func(event.CreateEvent) bool { return false },
 			UpdateFunc: func(e event.UpdateEvent) bool {
@@ -394,7 +393,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func backupsOfServer(ctx context.Context, c client.Reader, namespace, uid, index string) []reconcile.Request {
+// backupsByUID are requests for the backups index lists under uid, in every
+// namespace when namespace is empty.
+func backupsByUID(ctx context.Context, c client.Reader, namespace, index, uid string) []reconcile.Request {
 	var list v1alpha1.MinecraftBackupList
 	if c.List(ctx, &list, client.InNamespace(namespace), client.MatchingFields{index: uid}, client.UnsafeDisableDeepCopy) != nil {
 		return nil
@@ -407,8 +408,8 @@ func backupsOfServer(ctx context.Context, c client.Reader, namespace, uid, index
 	return reqs
 }
 
-// offlineBackupType reports software without Java save-and-flush support, whose live
-// data cannot be captured consistently.
+// offlineBackupType is srv's software when it lacks Java save-and-flush
+// support, so its live data cannot be captured consistently, else "".
 func offlineBackupType(srv *v1alpha1.MinecraftServer) v1alpha1.SoftwareType {
 	t := srv.Spec.Software.Type
 	if rt := srv.Status.Runtime; rt != nil && rt.Type != "" {
@@ -425,7 +426,6 @@ func (r *Reconciler) setAnnotation(ctx context.Context, b *v1alpha1.MinecraftBac
 	return kube.PatchAnnotations(ctx, r.Client, b, func(a map[string]string) { a[key] = time.Now().UTC().Format(time.RFC3339) })
 }
 
-// agentClient is what backups use of the agent API.
 type agentClient interface {
 	PauseSaves(ctx context.Context, ep agent.Endpoint, req agentv1.PauseRequest) (agentv1.PauseResponse, error)
 	ResumeSaves(ctx context.Context, ep agent.Endpoint, id string) (agentv1.ResumeResponse, error)
@@ -441,7 +441,6 @@ const UIDIndex = "metadata.uid"
 // Server deletion still needs the full queue.ServerUIDIndex for expiration.
 const unfinishedServerIndex = "unfinished.serverUID"
 
-// Indexes are the backup indexes Reconciler reads.
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftBackup{}, Field: unfinishedServerIndex, Extract: func(o client.Object) []string {
 		b := o.(*v1alpha1.MinecraftBackup)
@@ -464,15 +463,6 @@ func enqueueBackupOfJob(c client.Client) handler.EventHandler {
 		if uid == "" || o.GetLabels()[kube.LabelComponent] != "verify" {
 			return nil
 		}
-		var list v1alpha1.MinecraftBackupList
-		if c.List(ctx, &list, client.MatchingFields{UIDIndex: uid}, client.UnsafeDisableDeepCopy) != nil {
-			return nil
-		}
-		reqs := make([]reconcile.Request, 0, len(list.Items))
-		for i := range list.Items {
-			b := &list.Items[i]
-			reqs = append(reqs, reconcile.Request{Namespace: b.Namespace, Name: b.Name})
-		}
-		return reqs
+		return backupsByUID(ctx, c, "", UIDIndex, uid)
 	})
 }

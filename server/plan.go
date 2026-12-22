@@ -151,7 +151,7 @@ func platformPending(obs *observed, desired *resolve.Applied) bool {
 	if obs.applied == nil {
 		return false
 	}
-	if obs.appliedClass != nil && obs.class != nil && obs.appliedClass.Generation != obs.class.Generation {
+	if obs.appliedClass != nil && obs.appliedClass.Generation != obs.class.Generation {
 		return true
 	}
 	a, d := obs.applied.Runtime, desired.Runtime
@@ -171,7 +171,7 @@ func platformPendingSince(srv *v1alpha1.MinecraftServer, pending bool, now time.
 // updateOverdue reports a platform update past the class's maxUpdateDelay.
 // It waits up to overdueGrace for the players to leave.
 func updateOverdue(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, since *metav1.Time, now time.Time) bool {
-	if since == nil || class == nil || class.Spec.Lifecycle == nil || class.Spec.Lifecycle.MaxUpdateDelay == nil {
+	if since == nil || class.Spec.Lifecycle == nil || class.Spec.Lifecycle.MaxUpdateDelay == nil {
 		return false
 	}
 	waited := now.Sub(since.Time)
@@ -184,7 +184,7 @@ func updateOverdue(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 }
 
 func overdueRequeue(class *v1alpha1.MinecraftServerClass, since *metav1.Time, now time.Time) time.Duration {
-	if since == nil || class == nil || class.Spec.Lifecycle == nil || class.Spec.Lifecycle.MaxUpdateDelay == nil {
+	if since == nil || class.Spec.Lifecycle == nil || class.Spec.Lifecycle.MaxUpdateDelay == nil {
 		return 0
 	}
 	if wait := since.Add(class.Spec.Lifecycle.MaxUpdateDelay.Duration).Sub(now); wait > 0 {

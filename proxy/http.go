@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -97,9 +96,7 @@ func (s *Server) serverHTTP(dial dialFunc) http.HandlerFunc {
 			return
 		}
 		if !workload.Started(pod) || pod.Status.PodIP == "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(httpNotRunning{Reason: "NotRunning", Message: "the server is not running"})
+			writeJSON(w, http.StatusServiceUnavailable, httpNotRunning{Reason: "NotRunning", Message: "the server is not running"})
 			return
 		}
 		target := url.URL{Scheme: "http", Host: net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(int(port))),

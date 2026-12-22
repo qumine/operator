@@ -437,11 +437,11 @@ func (m *serverMemory) observeReports(route *gatewayv1alpha1.MinecraftRoute, act
 // A recent agent reading can veto idle sleep for direct connections. Only
 // Gateway reports establish idleness. Stored status can outlive the process.
 func (r *Reconciler) playersOnline(srv *v1alpha1.MinecraftServer, pod *corev1.Pod, now time.Time) bool {
-	if r.poller == nil || !workload.Started(pod) {
+	if r.poller == nil {
 		return false
 	}
 	a, ok := r.poller.reading(types.NamespacedName{Namespace: srv.Namespace, Name: srv.Name})
-	return ok && a.session == workload.Session(pod) && a.players.Online > 0 && now.Sub(a.readAt) < 2*playersPollPeriod
+	return ok && a.current(pod, now) && a.players.Online > 0
 }
 
 // goingToSleep is why the server that d leaves awake is going to sleep, ""
@@ -535,12 +535,11 @@ func (r *Reconciler) accountUsage(srv *v1alpha1.MinecraftServer, pod *corev1.Pod
 		if running {
 			// The session marker on the StatefulSet may lag a failed write;
 			// memory knows the session was already counted.
-			if key != lastSession && key != m.session {
-				m.starts++
-			}
 			if key != lastSession {
-				session = key
-				persist = true
+				if key != m.session {
+					m.starts++
+				}
+				session, persist = key, true
 			}
 			// A tick that read a later clock meanwhile wins: time never
 			// runs back.

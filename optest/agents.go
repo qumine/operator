@@ -34,7 +34,6 @@ type Agents struct {
 // AgentArchive is what the fake agent uploads.
 var AgentArchive = []byte("world-data!")
 
-// NewAgents returns agents whose backups write into store.
 func NewAgents(store *MemoryStore) *Agents {
 	return &Agents{store: store, Backups: map[string]agentv1.BackupOperation{}, calls: map[string][]string{}}
 }

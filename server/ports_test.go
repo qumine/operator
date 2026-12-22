@@ -251,7 +251,7 @@ func TestRouteAttachesToTheBedrockListener(t *testing.T) {
 		t.Error("the class's parentRef must not change")
 	}
 	route.ResourceVersion = "7"
-	if stopped := StoppedRoute(withBedrock(), bedrockClass(), route); len(stopped.Spec.ParentRefs) != 2 || stopped.Spec.BedrockPort == nil {
+	if stopped := drainedRoute(withBedrock(), bedrockClass(), route, RouteStopped); len(stopped.Spec.ParentRefs) != 2 || stopped.Spec.BedrockPort == nil {
 		t.Errorf("the stopped route keeps the Bedrock listener: %+v", stopped.Spec)
 	}
 	for name, r := range map[string]*gatewayv1alpha1.MinecraftRoute{

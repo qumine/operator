@@ -44,7 +44,6 @@ func ActiveClaim(srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet, pvcs []
 	return "", fmt.Errorf("%w: %s", ErrAmbiguousClaim, strings.Join(live, ", "))
 }
 
-// TemplateClaim is the data volume sts's Pod template mounts, "" for none.
 // StatefulSetClaim gives the restore commit marker precedence over the
 // Pod template, which may still reference the replaced volume.
 func StatefulSetClaim(sts *appsv1.StatefulSet) string {
@@ -57,6 +56,7 @@ func StatefulSetClaim(sts *appsv1.StatefulSet) string {
 	return TemplateClaim(sts)
 }
 
+// TemplateClaim is the data volume sts's Pod template mounts, "" for none.
 func TemplateClaim(sts *appsv1.StatefulSet) string {
 	for _, v := range sts.Spec.Template.Spec.Volumes {
 		if v.Name == "data" && v.PersistentVolumeClaim != nil {

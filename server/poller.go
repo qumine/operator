@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -15,6 +16,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/workload"
 )
 
 // poller reads the agent of each server whose Pod is ready, in a goroutine
@@ -82,6 +84,11 @@ type agentReading struct {
 	// nil without a report or for one that could not read the files. It
 	// keeps its pointer and timestamp until the filtered contents change.
 	access *v1alpha1.AccessStatus
+}
+
+// current reports a recent reading of the process that runs in pod.
+func (r agentReading) current(pod *corev1.Pod, now time.Time) bool {
+	return workload.Started(pod) && r.session == workload.Session(pod) && now.Sub(r.readAt) < 2*playersPollPeriod
 }
 
 // Limits of status.access from the API.

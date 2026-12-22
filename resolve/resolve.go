@@ -1,7 +1,7 @@
 // Package resolve decides which values of a MinecraftServer's spec take
 // effect, holding back what the server's state cannot take (see "What is
-// held back" in docs/reference.md). Before the first start nothing runs, so such a
-// violation blocks the server instead.
+// held back" in docs/maintainers/transactions.md). Before the first start
+// nothing runs, so such a violation blocks the server instead.
 package resolve
 
 import (
@@ -142,8 +142,8 @@ type PodSettings struct {
 
 // Accepted are the effective live fields the run strategy depends on.
 type Accepted struct {
-	RunStrategy v1alpha1.RunStrategy `json:"runStrategy"`
-	IdleTimeout metav1.Duration      `json:"idleTimeout"`
+	RunStrategy v1alpha1.RunStrategy
+	IdleTimeout metav1.Duration
 }
 
 type Input struct {
@@ -194,10 +194,10 @@ type Result struct {
 	Blocked *Violation
 
 	// Desired is the configuration the server should start from next.
+	Desired *Applied
 	// RuntimeRequest identifies the exact candidate a volume-free Job
 	// must check before Desired can be applied. Empty for a concrete pin.
 	RuntimeRequest string
-	Desired        *Applied
 	Accepted       Accepted
 	// Hostnames are published with gateway exposure only.
 	Hostnames   []string

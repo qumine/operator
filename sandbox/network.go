@@ -95,7 +95,6 @@ func AgentIngress(opts NetworkOptions) networkingv1.NetworkPolicyIngressRule {
 	return OperatorIngress(opts, Port(runtimev1.AgentPort, corev1.ProtocolTCP))
 }
 
-// OperatorIngress admits the operator's Pods to ports.
 func OperatorIngress(opts NetworkOptions, ports ...networkingv1.NetworkPolicyPort) networkingv1.NetworkPolicyIngressRule {
 	return networkingv1.NetworkPolicyIngressRule{
 		From: []networkingv1.NetworkPolicyPeer{{

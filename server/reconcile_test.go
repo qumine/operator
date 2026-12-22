@@ -668,7 +668,7 @@ func TestUnchangedAppliesAreSkipped(t *testing.T) {
 		t.Helper()
 		srv := srv.DeepCopy()
 		srv.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: allowlist}}
-		cm, err := AccessConfigMap(srv, nil)
+		cm, _, err := AccessConfigMap(srv, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

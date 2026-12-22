@@ -37,7 +37,9 @@ func TestBedrockReady(t *testing.T) {
 		t.Helper()
 		b := newStatusBuilder(srv, obs, now)
 		b.replicas = new(int32(1))
-		b.geyser, _ = r.currentSidecars(pod, now)
+		if r.current(pod, now) {
+			b.geyser = r.geyser
+		}
 		next := b.build()
 		if !meta.IsStatusConditionTrue(next.Conditions, v1alpha1.ServerConditionReady) {
 			t.Fatalf("Java is not ready: %+v", next.Conditions)

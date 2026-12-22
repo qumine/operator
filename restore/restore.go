@@ -60,7 +60,6 @@ type Presigner interface {
 
 const uidIndex = "metadata.uid"
 
-// Indexes are the restore indexes Reconciler reads.
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftRestore{}, Field: uidIndex, Extract: func(o client.Object) []string { return []string{string(o.GetUID())} }},
 }

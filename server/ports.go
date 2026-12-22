@@ -226,17 +226,17 @@ func loadBalancerIPs(svc *corev1.Service) (ips []string, found bool) {
 	return ips, found
 }
 
-// templateBedrockEnv returns the Bedrock or Geyser settings in the Pod template.
 func templateBedrockEnv(sts *appsv1.StatefulSet) []corev1.EnvVar {
-	if sts == nil || len(sts.Spec.Template.Spec.Containers) == 0 {
+	if sts == nil {
 		return nil
 	}
 	var env []corev1.EnvVar
 	for _, c := range sts.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
+			// Part of the applied Java configuration.
 			if e.Name == "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL" {
 				continue
-			} // part of the applied Java configuration
+			}
 			if e.Name == runtimev1.EnvBedrockPublicIP || c.Name == "geyser" && (strings.HasPrefix(e.Name, geyserEnvPrefix) || strings.HasPrefix(e.Name, "QUMINE_GEYSER_")) {
 				env = append(env, e)
 			}

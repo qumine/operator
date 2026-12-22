@@ -68,14 +68,9 @@ func ConfigMap(srv *v1alpha1.MinecraftServer, applied *resolve.Applied, hash str
 
 // AccessConfigMap is separate from the config: the agent applies it without
 // a restart. live is the access ConfigMap as it is, nil when there is none:
-// its generation stays when the lists did not change (resolve.Access). One
-// that cannot be read counts as changed.
-func AccessConfigMap(srv *v1alpha1.MinecraftServer, live *corev1.ConfigMap) (*corev1.ConfigMap, error) {
-	cm, _, err := stampedAccess(srv, live)
-	return cm, err
-}
-
-func stampedAccess(srv *v1alpha1.MinecraftServer, live *corev1.ConfigMap) (*corev1.ConfigMap, int64, error) {
+// its generation, also returned, stays when the lists did not change
+// (resolve.Access). One that cannot be read counts as changed.
+func AccessConfigMap(srv *v1alpha1.MinecraftServer, live *corev1.ConfigMap) (cm *corev1.ConfigMap, generation int64, err error) {
 	var prev *runtimev1.Access
 	if live != nil {
 		var a runtimev1.Access
@@ -184,7 +179,7 @@ func IsHeadless(svc *corev1.Service) bool { return svc.Spec.ClusterIP == corev1.
 type StatefulSetInput struct {
 	Applied *resolve.Applied
 	Hash    string
-	// ClaimName is the active data volume; empty means PVCName.
+	// ClaimName is the active data volume.
 	ClaimName    string
 	RestartToken string
 	Replicas     int32
@@ -265,7 +260,7 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 			},
 		}},
 		Volumes: []corev1.Volume{
-			{Name: "data", PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName(srv, in.ClaimName)}},
+			{Name: "data", PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: in.ClaimName}},
 			{Name: "config", ConfigMap: &corev1.ConfigMapVolumeSource{Name: ConfigName(srv, in.Hash)}},
 			{Name: "access", ConfigMap: &corev1.ConfigMapVolumeSource{Name: accessName(srv)}},
 			{Name: "agent-token", Secret: &corev1.SecretVolumeSource{SecretName: workload.AgentTokenName(srv)}},
@@ -358,16 +353,14 @@ func containerPorts(extra []runtimev1.Port, native bool) []corev1.ContainerPort 
 		ports = append(ports, corev1.ContainerPort{Name: p.Name, ContainerPort: p.Port, Protocol: corev1.Protocol(p.Protocol)})
 	}
 	if native {
-		ports = append(ports,
-			corev1.ContainerPort{Name: bedrockPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolTCP},
-			corev1.ContainerPort{Name: bedrockRTCPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolUDP})
+		ports = append(ports, bedrockContainerPorts()...)
 	}
 	return ports
 }
 
-func claimName(srv *v1alpha1.MinecraftServer, name string) string {
-	if name != "" {
-		return name
+func bedrockContainerPorts() []corev1.ContainerPort {
+	return []corev1.ContainerPort{
+		{Name: bedrockPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolTCP},
+		{Name: bedrockRTCPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolUDP},
 	}
-	return workload.PVCName(srv)
 }

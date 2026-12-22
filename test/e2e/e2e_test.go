@@ -233,10 +233,10 @@ func TestWorld(t *testing.T) {
 	})
 
 	step("a missing world is refused", func(c *cluster) {
-		c.edit(world, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
+		c.setRunStrategy(v1alpha1.RunStopped)
 		c.waitPhase(world, v1alpha1.ServerStopped, 5*time.Minute)
 		c.onVolume("wipe", "rm -rf /data/world && test ! -e /data/world")
-		c.edit(world, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunAlways })
+		c.setRunStrategy(v1alpha1.RunAlways)
 		c.waitFor(5*time.Minute, "refusal in the log", func() (bool, string) {
 			out := c.logs(world) + c.logs(world, "--previous")
 			return strings.Contains(out, "worldPolicy RequireExisting: missing world/level.dat"), out
@@ -244,7 +244,7 @@ func TestWorld(t *testing.T) {
 		if s := c.server(world).Status; s.Phase == v1alpha1.ServerRunning {
 			c.t.Error("the server runs without its world")
 		}
-		c.edit(world, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
+		c.setRunStrategy(v1alpha1.RunStopped)
 		c.waitPhase(world, v1alpha1.ServerStopped, 5*time.Minute)
 		c.onVolume("check", "test ! -e /data/world")
 	})
@@ -261,7 +261,7 @@ func TestWorld(t *testing.T) {
 			}
 			return restore.Status.Phase == v1alpha1.OperationCompleted, fmt.Sprintf("%+v", restore.Status)
 		})
-		c.edit(world, func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunAlways })
+		c.setRunStrategy(v1alpha1.RunAlways)
 		c.waitPhase(world, v1alpha1.ServerRunning, startLimit)
 		if got := c.applied(world).Server.WorldPolicy; got != runtimev1.WorldPolicyRequireExisting {
 			c.t.Errorf("a restored world starts with worldPolicy %q", got)

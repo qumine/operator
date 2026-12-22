@@ -350,7 +350,6 @@ func (c *Cluster) MustDelete(obj client.Object, opts ...client.DeleteOption) {
 	}
 }
 
-// Read reads obj back by its name.
 func (c *Cluster) Read(obj client.Object) {
 	c.t.Helper()
 	if err := c.Get(c.t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {

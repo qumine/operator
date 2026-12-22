@@ -290,7 +290,7 @@ func TestLargestServerFitsAConfigMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := AccessConfigMap(srv, nil)
+	access, _, err := AccessConfigMap(srv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestAccessGenerationFromCurrentConfigMap(t *testing.T) {
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
 	srv.Generation = 3
 	srv.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: true}}
-	old, err := AccessConfigMap(srv, nil)
+	old, _, err := AccessConfigMap(srv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,13 +332,13 @@ func TestAccessGenerationFromCurrentConfigMap(t *testing.T) {
 	broken := old.DeepCopy()
 	broken.Data[accessFile] = "not JSON"
 	srv.Generation++
-	if cm, err := AccessConfigMap(srv, broken); err != nil || accessGeneration(t, cm) != srv.Generation {
+	if cm, _, err := AccessConfigMap(srv, broken); err != nil || accessGeneration(t, cm) != srv.Generation {
 		t.Fatalf("unreadable access ConfigMap: %v, want current generation %d", err, srv.Generation)
 	}
 	removed := srv.DeepCopy()
 	removed.Generation = 8
 	removed.Spec.Access = nil
-	current, err := AccessConfigMap(removed, nil)
+	current, _, err := AccessConfigMap(removed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestRouteServerList(t *testing.T) {
 	}
 
 	srv.Spec.ServerList = &v1alpha1.ServerList{JavaMaxPlayers: new(int32(0)), BedrockVersion: "1.21.20", BedrockProtocol: 712}
-	u = StoppedRoute(srv, class, r).Spec.Unavailable
+	u = drainedRoute(srv, class, r, RouteStopped).Spec.Unavailable
 	if u.JavaIcon != "class-icon" || u.JavaMaxPlayers != 0 || u.BedrockVersion != "1.21.20" || u.BedrockProtocol != 712 || u.WakeOnJoin {
 		t.Errorf("stopped route lost overrides or kept wake enabled: %+v", u)
 	}

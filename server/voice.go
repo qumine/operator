@@ -4,9 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -15,7 +13,6 @@ import (
 	gateway "github.com/qumine/operator/api/gateway/v1alpha1"
 	api "github.com/qumine/operator/api/qumine/v1alpha1"
 	"github.com/qumine/operator/resolve"
-	"github.com/qumine/operator/workload"
 )
 
 // Only health transitions matter to the poller. Registrations and traffic
@@ -27,13 +24,6 @@ func voiceReport(v *agentv1.VoiceStatus) voiceHealth {
 		return voiceHealth{}
 	}
 	return voiceHealth{reported: true, probe: v.Probe, connected: v.Gateways > 0}
-}
-
-func (a agentReading) currentVoice(pod *corev1.Pod, now time.Time) voiceHealth {
-	if !workload.Started(pod) || a.session != workload.Session(pod) || now.Sub(a.readAt) >= 2*playersPollPeriod {
-		return voiceHealth{}
-	}
-	return a.voice
 }
 
 func (b *statusBuilder) voiceChat() {

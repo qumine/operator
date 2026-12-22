@@ -17,11 +17,11 @@ func TestOperationOrder(t *testing.T) {
 	t0 := metav1.NewTime(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
 	t1 := metav1.NewTime(t0.Add(time.Minute))
 	op := func(name, kind string, created metav1.Time, phase v1alpha1.OperationPhase) Operation {
-		var obj client.Object = &v1alpha1.MinecraftBackup{Name: name, Status: v1alpha1.MinecraftBackupStatus{Phase: phase}}
+		var obj client.Object = &v1alpha1.MinecraftBackup{Name: name, CreationTimestamp: created, Status: v1alpha1.MinecraftBackupStatus{Phase: phase}}
 		if kind == restoreKind {
-			obj = &v1alpha1.MinecraftRestore{Name: name, Status: v1alpha1.MinecraftRestoreStatus{Phase: phase}}
+			obj = &v1alpha1.MinecraftRestore{Name: name, CreationTimestamp: created, Status: v1alpha1.MinecraftRestoreStatus{Phase: phase}}
 		}
-		return Operation{obj: obj, kind: kind, created: created}
+		return Operation{obj: obj, kind: kind}
 	}
 	tests := []struct {
 		name string
