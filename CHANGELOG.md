@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.4.0 · 2026-12-22
+
+**Upgrade if you back up running servers to an object store.** Those backups never completed in earlier releases.
+
 ### Added
 
 - Set `spec.worldPolicy: RequireExisting` on a MinecraftServer to [refuse a start without its saved world](docs/lifecycle.md#require-the-saved-world), for example after a wrong volume mount. New servers and `newWorld` recoveries can still create a world. The default `Auto` keeps existing behavior.
@@ -17,6 +21,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 - [Upgrade the Operator CRDs before the controller](docs/upgrades.md) to use the new fields. Existing servers do not restart.
 - Both settings need Server v0.3.0 or later. Older agents ignore `worldPolicy`, but they reject the backup option and fail to start. Update every runtime image of a class before setting `liveBackupTimeout`.
+- For [Geyser cross-play](docs/bedrock.md), apply the catalog from Server v0.3.1 and restart affected servers. The Java images of Server v0.2.0 and v0.3.0 cannot serve Bedrock players.
 
 ## 0.3.0 · 2026-12-21
 
