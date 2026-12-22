@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -24,7 +25,10 @@ type NetworkOptions struct {
 	OperatorPodLabels              map[string]string
 	DNSNamespace                   string
 	DNSPodLabels                   map[string]string
-	EgressDenyCIDRs                []string
+	// DNSPort is the port the DNS Pods listen on. Network plugins check it
+	// after the Service's own port 53 is translated. Zero means 53.
+	DNSPort         int
+	EgressDenyCIDRs []string
 	// EgressAllowCIDRs are reachable despite EgressDenyCIDRs, for a
 	// self-hosted object store on a private network.
 	EgressAllowCIDRs []string
@@ -103,12 +107,13 @@ func OperatorIngress(opts NetworkOptions, ports ...networkingv1.NetworkPolicyPor
 }
 
 func DNSEgress(opts NetworkOptions) networkingv1.NetworkPolicyEgressRule {
+	port := cmp.Or(opts.DNSPort, 53)
 	return networkingv1.NetworkPolicyEgressRule{
 		To: []networkingv1.NetworkPolicyPeer{{
 			NamespaceSelector: NamespaceSelector(opts.DNSNamespace),
 			PodSelector:       &metav1.LabelSelector{MatchLabels: opts.DNSPodLabels},
 		}},
-		Ports: []networkingv1.NetworkPolicyPort{Port(53, corev1.ProtocolUDP), Port(53, corev1.ProtocolTCP)},
+		Ports: []networkingv1.NetworkPolicyPort{Port(port, corev1.ProtocolUDP), Port(port, corev1.ProtocolTCP)},
 	}
 }
 
