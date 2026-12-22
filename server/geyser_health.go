@@ -50,7 +50,7 @@ func checkGeyser(ctx context.Context, address string) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Geyser answered %s", resp.Status)
+		return fmt.Errorf("unexpected Geyser response %s", resp.Status)
 	}
 	return nil
 }
