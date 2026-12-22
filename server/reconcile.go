@@ -73,13 +73,13 @@ type Reconciler struct {
 	Events            events.EventRecorder
 	mem               memory
 	// poller polls agents once SetupWithManager made it.
-	poller *poller
-	// Discover once at startup. No route reads or watches on standalone clusters.
+	poller         *poller
 	DisableGateway bool
+	// gatewayProblem is why routes are unavailable, discovered once at
+	// startup. While it is set, no route is read or watched.
 	gatewayProblem string
 }
 
-// agentClient is what the server controller uses of the agent API.
 type agentClient interface {
 	Status(ctx context.Context, ep agent.Endpoint) (agentv1.Status, error)
 }
@@ -171,7 +171,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 	input := resolve.Input{
-		WorldClaim:    claimName(&srv, obs.claimName),
+		WorldClaim:    obs.claimName,
 		ServerMetrics: r.Network.ServerMetricsNamespace != "",
 		Server:        &srv, Class: obs.class, Catalog: obs.catalog, ClassProblem: obs.classProblem,
 		GatewayProblem: r.gatewayProblem,
@@ -536,9 +536,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 // sleepEvent tells kubectl users what a new sleep request, just recorded,
 // led to.
 func (r *Reconciler) sleepEvent(srv *v1alpha1.MinecraftServer, run runDecision) {
-	if r.Events == nil {
-		return
-	}
 	switch run.sleepOutcome {
 	case sleepRequested:
 		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequested", "Sleep", "going to sleep at the user's request")
@@ -663,7 +660,7 @@ func (r *Reconciler) report(ctx context.Context, srv *v1alpha1.MinecraftServer, 
 	st.next.AppliedGeneration, st.next.AppliedClass = tmpl.generation, tmpl.class
 	st.replicas, st.sleeping = &run.replicas, run.sleeping
 	st.goingToSleep = goingToSleep(run)
-	st.updatePending(!plan.full && !plan.same, plan.platformOnly, obs)
+	st.updatePending(!plan.full && !plan.same, plan.platformOnly)
 	if plan.checkReason != "" {
 		st.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, plan.checkReason, plan.checkMessage)
 	}
@@ -689,21 +686,18 @@ func (r *Reconciler) report(ctx context.Context, srv *v1alpha1.MinecraftServer, 
 	if r.poller != nil {
 		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
 			st.players(a.players)
-			st.voice = a.currentVoice(obs.pod, time.Now())
-			st.geyser, st.blueMap = a.currentSidecars(obs.pod, time.Now())
+			if a.current(obs.pod, time.Now()) {
+				st.voice, st.geyser, st.blueMap = a.voice, a.geyser, a.blueMap
+			}
 			if a.used {
 				st.usedBytes(a.usedBytes)
 			}
 		}
 	}
 
-	res := ctrl.Result{}
-	for _, d := range []time.Duration{run.requeue, sched.requeue, overdueRequeue(obs.class, plan.pendingSince, time.Now())} {
-		if d > 0 && (res.RequeueAfter == 0 || d < res.RequeueAfter) {
-			res.RequeueAfter = d
-		}
-	}
-	return res, r.writeStatus(ctx, srv, st)
+	run.after(sched.requeue)
+	run.after(overdueRequeue(obs.class, plan.pendingSince, time.Now()))
+	return ctrl.Result{RequeueAfter: run.requeue}, r.writeStatus(ctx, srv, st)
 }
 
 func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer) (*observed, error) {
@@ -787,18 +781,17 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 			if err != nil {
 				return nil, err
 			}
-			hash := AnnotationConfigHash
-			obs.staleTemplate = !found || live.Spec.Template.Annotations[hash] != obs.sts.Spec.Template.Annotations[hash]
+			obs.staleTemplate = !found ||
+				live.Spec.Template.Annotations[AnnotationConfigHash] != obs.sts.Spec.Template.Annotations[AnnotationConfigHash]
 		}
 	}
 	if obs.pvc != nil {
-		a := obs.pvc.Annotations
 		obs.dataInitialized = workload.InitializedTime(obs.pvc)
 		obs.world = workload.RecordedWorld(obs.pvc)
 		if q, ok := obs.pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
 			obs.volumeSize = &q
 		}
-		if raw := a[workload.AnnotationNewWorld]; raw != "" {
+		if raw := obs.pvc.Annotations[workload.AnnotationNewWorld]; raw != "" {
 			var nw v1alpha1.NewWorld
 			if err := json.Unmarshal([]byte(raw), &nw); err == nil {
 				obs.newWorld = &nw
@@ -1158,7 +1151,6 @@ func annotation(sts *appsv1.StatefulSet, key string) string {
 
 const classNameIndex = "spec.className"
 
-// Indexes are the server indexes Reconciler reads.
 var Indexes = []kube.Index{
 	workload.ComponentIndex(&corev1.PersistentVolumeClaim{}, "data"),
 	workload.ComponentIndex(&corev1.ConfigMap{}, "config"),

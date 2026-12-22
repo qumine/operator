@@ -749,7 +749,7 @@ func TestConfigCollectionStaysWithinServerAndComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := AccessConfigMap(srv, nil)
+	access, _, err := AccessConfigMap(srv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

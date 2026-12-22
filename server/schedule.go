@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -83,12 +84,7 @@ func (r *Reconciler) scheduleBackups(ctx context.Context, srv *v1alpha1.Minecraf
 		res.requeue = min(res.requeue, 30*time.Second)
 	}
 
-	keep := int32(defaultKeep)
-	if policy.Keep != nil {
-		keep = *policy.Keep
-	}
-	degraded, err := r.pruneScheduled(ctx, backups, int(keep))
-	res.degraded = degraded
+	res.degraded, err = r.pruneScheduled(ctx, backups, int(ptr.Deref(policy.Keep, defaultKeep)))
 	return res, err
 }
 

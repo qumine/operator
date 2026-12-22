@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -143,9 +142,8 @@ const (
 	defaultIndex  = "metadata.annotations." + v1alpha1.AnnotationDefaultClass
 )
 
-var defaultClasses = client.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector(defaultIndex, "true")}
+var defaultClasses = kube.MatchingField(defaultIndex, "true")
 
-// Indexes are the class indexes Reconciler reads.
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftServerClass{}, Field: defaultIndex, Extract: func(o client.Object) []string {
 		if IsDefault(o.(*v1alpha1.MinecraftServerClass)) {

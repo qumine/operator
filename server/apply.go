@@ -412,7 +412,7 @@ func (r *Reconciler) accessConfigMap(ctx context.Context, srv *v1alpha1.Minecraf
 	} else {
 		live = nil
 	}
-	cm, stamp, err := stampedAccess(srv, live)
+	cm, stamp, err := AccessConfigMap(srv, live)
 	rev.stamp = stamp
 	return cm, rev, err
 }

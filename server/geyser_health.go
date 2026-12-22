@@ -17,7 +17,6 @@ import (
 
 	api "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
-	"github.com/qumine/operator/workload"
 )
 
 // sidecarHealth is the last check of a sidecar that game readiness ignores.
@@ -74,14 +73,6 @@ func (p *poller) sidecarHealth(ctx context.Context, t pollTarget, address string
 		logf.FromContext(ctx).V(1).Info("checking a sidecar", "server", t.server, "address", address, "err", err.Error())
 	}
 	return sidecarHealth{checked: true, ready: err == nil}
-}
-
-// currentSidecars are a's Geyser and BlueMap checks while they describe pod.
-func (a agentReading) currentSidecars(pod *corev1.Pod, now time.Time) (geyser, blueMap sidecarHealth) {
-	if !workload.Started(pod) || a.session != workload.Session(pod) || now.Sub(a.readAt) >= 2*playersPollPeriod {
-		return sidecarHealth{}, sidecarHealth{}
-	}
-	return a.geyser, a.blueMap
 }
 
 func (b *statusBuilder) bedrockReady() {

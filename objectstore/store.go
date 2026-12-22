@@ -105,7 +105,6 @@ type openBucket struct {
 	expires    time.Time
 }
 
-// NewOpener caches the buckets open returns.
 func NewOpener(open func(context.Context, *v1alpha1.MinecraftBackupLocation) (*S3, error)) *Opener {
 	return &Opener{open: open, buckets: map[types.UID]openBucket{}}
 }

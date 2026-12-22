@@ -11,7 +11,6 @@ import (
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -22,9 +21,8 @@ import (
 )
 
 type Operation struct {
-	obj     client.Object
-	kind    string
-	created metav1.Time
+	obj  client.Object
+	kind string
 }
 
 func (o Operation) running() bool {
@@ -142,7 +140,7 @@ func Operations(backups []v1alpha1.MinecraftBackup, restores []v1alpha1.Minecraf
 		if Done(b.Status.Phase) || !b.DeletionTimestamp.IsZero() && b.Status.Phase != v1alpha1.OperationRunning {
 			continue
 		}
-		ops = append(ops, Operation{obj: b, kind: backupKind, created: b.CreationTimestamp})
+		ops = append(ops, Operation{obj: b, kind: backupKind})
 	}
 	for i := range restores {
 		r := &restores[i]
@@ -150,7 +148,7 @@ func Operations(backups []v1alpha1.MinecraftBackup, restores []v1alpha1.Minecraf
 		if Done(r.Status.Phase) {
 			continue
 		}
-		ops = append(ops, Operation{obj: r, kind: restoreKind, created: r.CreationTimestamp})
+		ops = append(ops, Operation{obj: r, kind: restoreKind})
 	}
 	sortOperations(ops)
 	return ops
@@ -169,7 +167,7 @@ func sortOperations(ops []Operation) {
 	slices.SortFunc(ops, func(a, b Operation) int {
 		return cmp.Or(
 			cmp.Compare(waiting(a), waiting(b)),
-			a.created.Compare(b.created.Time),
+			a.obj.GetCreationTimestamp().Compare(b.obj.GetCreationTimestamp().Time),
 			cmp.Compare(b.kind, a.kind), // restores first, so a safety backup never waits for itself
 			cmp.Compare(a.obj.GetName(), b.obj.GetName()),
 		)
@@ -189,9 +187,9 @@ func ActiveRestore(ops []Operation) *v1alpha1.MinecraftRestore {
 	return nil
 }
 
-// CaptureRunning reports whether the specified capturer is still reading a world. A snapshot
-// backup stops capturing at the cut, which records status.volumeSnapshot,
-// though it completes only once the snapshot is ready.
+// CaptureRunning reports whether by still reads the server's world. A
+// snapshot backup stops capturing at the cut, which records
+// status.volumeSnapshot, though it completes only once the snapshot is ready.
 func CaptureRunning(ops []Operation, by v1alpha1.BackupCapturer) bool {
 	for _, op := range ops {
 		if b, ok := op.obj.(*v1alpha1.MinecraftBackup); ok && b.Status.Phase == v1alpha1.OperationRunning && b.Status.CapturedBy == by &&
@@ -210,7 +208,6 @@ const (
 // ServerUIDIndex indexes both backups and restores.
 const ServerUIDIndex = "spec.serverUID"
 
-// Indexes are the indexes the queue reads.
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftBackup{}, Field: ServerUIDIndex, Extract: func(o client.Object) []string {
 		return []string{string(o.(*v1alpha1.MinecraftBackup).Spec.ServerUID)}

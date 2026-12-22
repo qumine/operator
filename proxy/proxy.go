@@ -23,10 +23,9 @@
 //
 // The query of a files request passes to the agent as is (the agent API,
 // package agentv1, documents its options), and a file's version comes back
-// as ETag. A file
-// operation other than mkdir and rename is refused before any review: a
-// move is also a delete, so a role that may write but not delete files
-// cannot move them away.
+// as ETag. A file operation other than mkdir and rename is refused before
+// any review: a move is also a delete, so a role that may write but not
+// delete files cannot move them away.
 //
 // Files of a server that is not running are served by a temporary
 // agent-only Pod on its volume (see workload.FilesPod).
@@ -75,7 +74,6 @@ const (
 	bodyTimeout = 30 * time.Second
 )
 
-// agentClient is what the proxy uses of the agent API.
 type agentClient interface {
 	Status(ctx context.Context, ep agent.Endpoint) (agentv1.Status, error)
 	Console(ctx context.Context, ep agent.Endpoint, command string) error
@@ -147,9 +145,13 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	} else {
 		log.Error(err, "serving a proxy request", "method", r.Method, "path", r.URL.Path)
 	}
+	writeJSON(w, code, agentv1.Error{Message: msg})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(agentv1.Error{Message: msg})
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func (s *Server) authorize(r *http.Request, resource, subresource string, verbs ...string) error {
@@ -415,8 +417,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(downloadResponse{URL: u, ExpiresAt: metav1.NewTime(time.Now().Add(downloadTTL))})
+	writeJSON(w, http.StatusOK, downloadResponse{URL: u, ExpiresAt: metav1.NewTime(time.Now().Add(downloadTTL))})
 }
 
 func (s *Server) filesEndpoint(ctx context.Context, srv *v1alpha1.MinecraftServer) (agent.Endpoint, error) {

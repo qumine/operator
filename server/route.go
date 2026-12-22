@@ -107,12 +107,8 @@ func voiceSection(gw *v1alpha1.ExposureGateway) gwapiv1.SectionName {
 	return cmp.Or(gw.VoiceSectionName, "voice")
 }
 
-// StoppedRoute is route with the stopped response. It keeps the route's
-// references and proxy protocol, so it needs no class.
-func StoppedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute) *gatewayv1alpha1.MinecraftRoute {
-	return drainedRoute(srv, class, route, RouteStopped)
-}
-
+// drainedRoute is route with state's response. It keeps the route's
+// references and proxy protocol, so class can be nil.
 func drainedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute, state RouteState) *gatewayv1alpha1.MinecraftRoute {
 	m := workload.ObjectMeta(srv, RouteName(srv), "route", true)
 	m.ResourceVersion = route.ResourceVersion

@@ -216,7 +216,7 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 	}
 	if b.Status.Method != v1alpha1.BackupVolumeSnapshot {
 		verify := &batchv1.Job{Namespace: r.OperatorNamespace, Name: verifyJobName(b)}
-		_ = client.IgnoreNotFound(r.Delete(ctx, verify, client.PropagationPolicy(metav1.DeletePropagationBackground)))
+		_ = r.Delete(ctx, verify, client.PropagationPolicy(metav1.DeletePropagationBackground))
 	}
 
 	return ctrl.Result{}, kube.SetFinalizer(ctx, r.Client, b, Finalizer, false)

@@ -106,17 +106,11 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	var store Bucket
 	switch loc.Spec.Method {
 	case v1alpha1.BackupObjectStore:
-		s, err := r.Stores(ctx, &loc)
-		var checkErr error
-		if err == nil {
-			checkErr = s.Check(ctx)
-		}
-		switch {
-		case err != nil:
+		if s, err := r.Stores(ctx, &loc); err != nil {
 			setReady(&loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonCredentialsMissing, err.Error())
-		case checkErr != nil:
-			setReady(&loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonBucketUnreachable, checkErr.Error())
-		default:
+		} else if err := s.Check(ctx); err != nil {
+			setReady(&loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonBucketUnreachable, err.Error())
+		} else {
 			store = s
 			setReady(&loc, metav1.ConditionTrue, "Ready", "the bucket is reachable")
 		}
@@ -311,7 +305,6 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 const locationIndex = "status.locationName"
 
-// Indexes are the backup index Reconciler reads.
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftBackup{}, Field: locationIndex, Extract: func(o client.Object) []string {
 		if l := o.(*v1alpha1.MinecraftBackup).Status.LocationName; l != "" {

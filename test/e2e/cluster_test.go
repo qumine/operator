@@ -145,11 +145,11 @@ func (c *cluster) server(name string) *v1alpha1.MinecraftServer {
 	return srv
 }
 
-func (c *cluster) edit(name string, change func(*v1alpha1.MinecraftServer)) {
+func (c *cluster) setRunStrategy(strategy v1alpha1.RunStrategy) {
 	c.t.Helper()
-	srv := c.server(name)
+	srv := c.server(world)
 	patch := client.MergeFrom(srv.DeepCopy())
-	change(srv)
+	srv.Spec.RunStrategy = strategy
 	if err := c.Patch(c.t.Context(), srv, patch); err != nil {
 		c.t.Fatal(err)
 	}

@@ -25,11 +25,8 @@ func managedFloodgate(addons []v1alpha1.Addon) bool {
 func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 	c := corev1.Container{
 		Name: "geyser", Image: a.Runtime.Image, Args: []string{"geyser"}, WorkingDir: "/tmp",
-		Env: slices.Clone(env),
-		Ports: []corev1.ContainerPort{
-			{Name: bedrockPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolTCP},
-			{Name: bedrockRTCPortName, ContainerPort: runtimev1.BedrockPort, Protocol: corev1.ProtocolUDP},
-		},
+		Env:   slices.Clone(env),
+		Ports: bedrockContainerPorts(),
 		Resources: corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("512Mi")},
 			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("768Mi")},

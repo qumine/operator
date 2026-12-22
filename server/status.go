@@ -29,6 +29,7 @@ const (
 	maxUnappliedMessage = 256
 	maxEffectiveValue   = 256
 	maxTerminationMsg   = 1024
+	maxBedrockAddresses = 16
 )
 
 // Reasons the operator uses beyond the API's constants.
@@ -47,9 +48,6 @@ const (
 	reasonExposed      = "Exposed"
 	reasonPublished    = "Published"
 )
-
-// maxBedrockAddresses is status.bedrockAddresses' limit.
-const maxBedrockAddresses = 16
 
 // statusBuilder computes the next status; fields a pass does not set keep
 // their previous value.
@@ -79,7 +77,8 @@ type statusBuilder struct {
 	// backupRefused is why the API server refused the backup before an
 	// update.
 	backupRefused string
-	// keepLastTermination leaves status.lastTermination as it was.
+	// keepLastTermination leaves status.lastTermination as it was, so the
+	// next pass still sees a clean exit as new.
 	keepLastTermination bool
 	// goingToSleep says why an awake OnDemand server is going to sleep.
 	goingToSleep string
@@ -142,32 +141,28 @@ func (b *statusBuilder) announceProvisioning() {
 }
 
 func (b *statusBuilder) beforeUpdate(state string) {
+	if state != gateFailed {
+		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupBeforeUpdate,
+			"taking a backup before the world format changes")
+		return
+	}
 	why := b.cannotStart
 	if why == "" && b.obs.applied == nil {
 		// A gate keeps the observed template; a server already stopped was
 		// not scaled down for its unknown configuration, so cannotStart is unset.
 		why = configurationUnknown
 	}
-	if state == gateFailed && b.backupRefused != "" {
-		msg := "the backup before this update could not be created, so the update waits: " + b.backupRefused
+	msg := "the backup before this update failed, so the server keeps its previous software; delete the failed backup to retry"
+	switch {
+	case b.backupRefused != "":
+		msg = "the backup before this update could not be created, so the update waits: " + b.backupRefused
 		if why != "" {
 			msg += "; the server stays stopped: " + why
 		}
-		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupFailed, msg)
-		return
+	case why != "":
+		msg = "the backup before this update failed, and the server stays stopped: " + why + "; delete the failed backup to retry"
 	}
-	if state == gateFailed && why != "" {
-		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupFailed,
-			"the backup before this update failed, and the server stays stopped: "+why+"; delete the failed backup to retry")
-		return
-	}
-	if state == gateFailed {
-		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupFailed,
-			"the backup before this update failed, so the server keeps its previous software; delete the failed backup to retry")
-		return
-	}
-	b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupBeforeUpdate,
-		"taking a backup before the world format changes")
+	b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupFailed, msg)
 }
 
 func (b *statusBuilder) degraded(reason, msg string) {
@@ -220,7 +215,7 @@ func (b *statusBuilder) violations(vs []resolve.Violation) {
 	b.setCondition(v1alpha1.ServerConditionAccepted, metav1.ConditionFalse, vs[0].Reason, strings.Join(msgs, "; "))
 }
 
-func (b *statusBuilder) updatePending(pending, platformOnly bool, obs *observed) {
+func (b *statusBuilder) updatePending(pending, platformOnly bool) {
 	if !pending {
 		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionFalse, reasonUpToDate,
 			"the server runs the accepted configuration")
@@ -229,7 +224,7 @@ func (b *statusBuilder) updatePending(pending, platformOnly bool, obs *observed)
 	reason, msg := v1alpha1.ServerReasonSpecChanged, "spec changes wait for the next start; change spec.restartRequest to apply them now"
 	if platformOnly {
 		reason, msg = v1alpha1.ServerReasonCatalogUpdated, "a new runtime image waits for the next start"
-		if obs.appliedClass != nil && obs.class != nil && obs.appliedClass.Generation != obs.class.Generation {
+		if applied := b.obs.appliedClass; applied != nil && applied.Generation != b.obs.class.Generation {
 			reason, msg = v1alpha1.ServerReasonClassChanged, "class changes wait for the next start"
 		}
 	}
@@ -348,7 +343,7 @@ func listenerFailure(conditions []metav1.Condition, generation int64, protocol s
 func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 	b.next.BedrockAddresses = nil
 	if b.srv.Spec.Bedrock == nil && !nativeBedrock(b.srv) {
-		b.next.Conditions = slices.DeleteFunc(b.next.Conditions, func(c metav1.Condition) bool { return c.Type == v1alpha1.ServerConditionBedrockPublished })
+		meta.RemoveStatusCondition(&b.next.Conditions, v1alpha1.ServerConditionBedrockPublished)
 		return
 	}
 	set := func(status metav1.ConditionStatus, reason, msg string) {
@@ -430,7 +425,7 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 func (b *statusBuilder) ports() {
 	b.next.Ports = nil
 	if len(b.srv.Spec.Ports) == 0 {
-		b.next.Conditions = slices.DeleteFunc(b.next.Conditions, func(c metav1.Condition) bool { return c.Type == v1alpha1.ServerConditionPortsExposed })
+		meta.RemoveStatusCondition(&b.next.Conditions, v1alpha1.ServerConditionPortsExposed)
 		return
 	}
 	set := func(status metav1.ConditionStatus, reason, msg string) {
@@ -625,11 +620,7 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 
 	b.next.DataInitializedTime = obs.dataInitialized
 	bootstrapExit, bootstrapMsg := exitReason(pod)
-	b.next.World = nil
-	if obs.world != nil {
-		w := *obs.world
-		b.next.World = &w
-	}
+	b.next.World = obs.world
 	switch {
 	case obs.dataInitialized != nil:
 		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionTrue, reasonInitialized, "the data directory is initialized")

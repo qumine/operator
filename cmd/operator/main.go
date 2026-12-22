@@ -509,7 +509,6 @@ func ownImage(ctx context.Context, c client.Reader, namespace, name string) (str
 	}
 }
 
-// imageIDWait bounds how long ownImage waits for the image ID.
 const imageIDWait = 10 * time.Second
 
 // pinned is image by the digest in imageID, when imageID names image's

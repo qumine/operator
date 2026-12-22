@@ -165,7 +165,7 @@ func TestPodWatchOmitsHistoryButDeletionIncludesIt(t *testing.T) {
 	b.Status.Phase = v1alpha1.OperationRunning
 	c := fakeClient(b)
 	mapped := func(index string) int {
-		return len(backupsOfServer(t.Context(), c, b.Namespace, string(b.Spec.ServerUID), index))
+		return len(backupsByUID(t.Context(), c, b.Namespace, index, string(b.Spec.ServerUID)))
 	}
 	if mapped(unfinishedServerIndex) != 1 {
 		t.Fatal("Pod changes must wake an active backup")

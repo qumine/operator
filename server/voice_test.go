@@ -80,7 +80,9 @@ func TestVoiceChatReady(t *testing.T) {
 		b := newStatusBuilder(srv, obs, now)
 		b.replicas = new(int32(1))
 		b.routable(hosts, 25565)
-		b.voice = reading.currentVoice(pod, now)
+		if reading.current(pod, now) {
+			b.voice = reading.voice
+		}
 		srv.Status = b.build()
 		got := meta.FindStatusCondition(srv.Status.Conditions, v1.ServerConditionVoiceChatReady)
 		if got == nil || got.Status != status || got.Reason != reason || !meta.IsStatusConditionTrue(srv.Status.Conditions, v1.ServerConditionReady) || len(srv.Status.Addresses) != 1 {

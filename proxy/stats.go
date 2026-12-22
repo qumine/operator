@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/qumine/operator/workload"
 )
 
-// statsTimeout bounds the agent's answer to a stats request.
 const statsTimeout = 5 * time.Second
 
 // notRunning is the body of the 409 for stats of a server whose process
@@ -41,9 +39,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !workload.Started(pod) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(notRunning{Error: "not_running", Message: "the server is not running"})
+		writeJSON(w, http.StatusConflict, notRunning{Error: "not_running", Message: "the server is not running"})
 		return
 	}
 	ep, err := agent.EndpointFor(pod, s.Agents.Token(srv))
@@ -58,8 +54,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, fmt.Errorf("reading the agent's status: %w", err))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(displayStatus(st))
+	writeJSON(w, http.StatusOK, displayStatus(st))
 }
 
 // displayStatus keeps the fields a stats reader is meant to see. The access
