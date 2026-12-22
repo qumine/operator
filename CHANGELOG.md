@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.7.1 · 2026-12-22
+
+Existing worlds need no migration, and upgrading Operator restarts no running server.
+
 - **Upgrade before keeping backups in Backblaze B2.** Deleting a namespace replaced its backup archives there with a few bytes, and so did the daily sweep of orphaned archives. Every earlier release is affected, and the B2 support in 0.6.0 did not prevent it. The operator now [records expiry beside the archives](docs/backups.md#where-expiry-is-recorded) in every store and no longer writes object tags. Tags from earlier releases are still read. Backups whose namespace still exists were not affected. An archive that was already replaced cannot be recovered.
 - Restoring a Bedrock Dedicated Server no longer crashes the reconcile and stalls when its class has [no Bedrock listener](docs/bedrock.md) anymore. The restore proceeds, and the server stays blocked afterwards until the class has a listener again.
 
