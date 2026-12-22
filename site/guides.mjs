@@ -12,6 +12,7 @@ const pages = {
   'docs/gateway.md': ['gateway', 'Gateway and wake-on-join', 'Publish a Java hostname and test idle sleep and wake.'],
   'docs/addons.md': ['addons', 'Addons and modpacks', 'Install verified plugins, mods and Modrinth packs.'],
   'docs/import.md': ['import', 'Import a world', 'Initialize a new world from an archive or a completed backup.'],
+  'docs/bluemap.md': ['bluemap', 'BlueMap', 'Show a live 3D map of a Java world with the BlueMap plugin or mod.'],
   'docs/voice.md': ['voice', 'Voice chat', 'Share a public Simple Voice Chat port across Java worlds.'],
   'docs/schedules.md': ['schedules', 'Schedules and retention', 'Schedule backups in UTC and protect updates and deletion.'],
   'docs/recovery.md': ['recovery', 'Versioned recovery', 'Restore a saved runtime selection and compatible data.'],

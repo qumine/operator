@@ -1,0 +1,96 @@
+# Show a BlueMap
+
+[BlueMap](https://bluemap.bluecolored.de/) draws a 3D map of a Java world and serves it to browsers. Install it as an ordinary [addon](addons.md). It runs inside the game server and can show live player positions.
+
+| Software | BlueMap file |
+| --- | --- |
+| Paper, Purpur, Folia | Paper plugin |
+| Fabric | Fabric mod and [Fabric API](https://modrinth.com/mod/fabric-api) |
+| NeoForge, Forge | The mod for that loader. BlueMap 5.31 has no Forge file for 26.4. |
+| Leaf | Paper plugin. Not listed by BlueMap, tested with Leaf 1.21.11 and BlueMap 5.16. |
+| Quilt | Fabric mod and Fabric API. Not listed by BlueMap, tested with Quilt 26.3 and BlueMap 5.30. |
+| Vanilla, Pumpkin, native Bedrock | Not available |
+
+Choose the file for your exact game version from [BlueMap’s downloads](https://modrinth.com/plugin/bluemap/versions).
+
+## Install the plugin
+
+**Read this first.** BlueMap needs textures from the Minecraft client. By setting `accept-download` to `true` you accept [Mojang’s EULA](https://aka.ms/MinecraftEULA), confirm that you own Minecraft: Java Edition and let BlueMap download the client from Mojang. This is separate from the server’s `spec.eula`. Without it, BlueMap draws nothing and its web server stays off.
+
+Merge this fragment into a Paper server manifest. Keep existing entries when you extend a list.
+
+```yaml
+spec:
+  addons:
+    - name: BlueMap
+      kind: Plugin
+      url: https://cdn.modrinth.com/data/swbUV1cr/versions/wTJt3v7t/bluemap-5.31-paper.jar
+      checksum: sha512:ddec861d90aabb375e88d5a646670d1a6a4c823e9c47ead5b973b9b62f4a4401bd23953c410f62c448e0beaf458cb839a268f88f11e17787bb400ca97a3d23f5
+  ports:
+    - {name: map, protocol: TCP, port: 8100, appProtocol: http}
+  configs:
+    - path: plugins/BlueMap/core.conf
+      format: HOCON
+      set:
+        - {key: accept-download, value: "true"} # Only if you agree to the terms above
+        - {key: data, value: cache/bluemap}
+    - path: plugins/BlueMap/webapp.conf
+      format: HOCON
+      set:
+        - {key: webroot, value: cache/bluemap/web}
+```
+
+For a mod, use `kind: Mod`, the lowercase name `bluemap` and paths under `config/bluemap/` instead of `plugins/BlueMap/`.
+
+Set both folders **before BlueMap’s first start**. It copies them into the other files it creates and does not move an existing map. [Backups](backups.md) skip `cache/`, so the rendered map does not enlarge them. It survives restarts, but a restored world renders its map again. The map still uses space on the world volume.
+
+[Restart the game](lifecycle.md#control-a-world) and follow the log. BlueMap draws explored terrain after the game saves it, so the map of a new world starts almost empty. The first render can take a long time on a large world. It shares CPU and memory with the game and uses one render thread unless you set `render-thread-count` in `core.conf`.
+
+```sh
+kubectl -n default logs survival-0 -c server | grep -i bluemap
+```
+
+`BlueMap is missing important resources!` means `accept-download` is not `true`.
+
+## Open the map privately
+
+Forward the port from the running Pod, then open `http://127.0.0.1:8100`.
+
+```sh
+kubectl -n default port-forward --address 127.0.0.1 pod/survival-0 8100:8100
+```
+
+The [management proxy](proxy.md#http-forwarding-and-tls) also serves the port at `servers/survival/http/map/`. It needs a Kubernetes token on every request, so use it from a dashboard rather than directly in a browser.
+
+## Publish the map
+
+**A public map shows every explored area, including bases, and live player positions.** To hide players, set `live-player-markers` to `false` in `plugins/BlueMap/plugin.conf`. Add access control to your web route if the map is not for everyone.
+
+QuMine never publishes HTTP ports. Create a Service, and a NetworkPolicy that admits your Ingress controller. Replace `ingress-nginx` with its namespace.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata: {name: survival-map, namespace: default}
+spec:
+  selector: {qumine.io/server-name: survival, app.kubernetes.io/component: server}
+  ports: [{name: http, port: 80, targetPort: 8100}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: survival-map, namespace: default}
+spec:
+  podSelector: {matchLabels: {qumine.io/server-name: survival, app.kubernetes.io/component: server}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+      ports: [{protocol: TCP, port: 8100}]
+```
+
+Point an HTTPS Ingress or HTTPRoute at the `survival-map` Service. You own both objects. Delete them when you retire the map or the server.
+
+## Sleep, statistics and removal
+
+- The map is offline while the world sleeps or is stopped. Opening it does not wake the world or keep it awake.
+- BlueMap reports its version and the game version to its author. Set `metrics` to `false` in `core.conf` to turn this off.
+- To remove BlueMap, delete its addon, port and configs, restart the game and remove `cache/bluemap` through the [file proxy](proxy.md#endpoint-reference). The world itself is not changed.

@@ -4,7 +4,7 @@ Start with a compatible [runtime](software.md). Use trusted, version-matched dow
 
 ## Install a plugin
 
-Merge this fragment into a Paper server manifest. Keep the entire list when replacing arrays. Each name becomes a file stem. Use `Plugin` for Paper, Purpur, Leaf or compatible Folia plugins, `Mod` with lowercase names for Fabric, Quilt, Forge or NeoForge, or `Datapack` for a data pack.
+Merge this fragment into a Paper server manifest. Keep the entire list when replacing arrays. Each name becomes a file stem. Use `Plugin` for Paper, Purpur, Leaf or compatible Folia plugins, `Mod` with lowercase names for Fabric, Quilt, Forge or NeoForge, or `Datapack` for a data pack. For a map in the browser, follow the [BlueMap guide](bluemap.md).
 
 ```yaml
 spec:
