@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.7.0 · 2026-12-22
+
+Existing worlds need no migration, and upgrading Operator restarts no running server.
+
 - Set `spec.blueMap` on a Vanilla server from 26.1.2 to [draw a web map](docs/bluemap.md#add-a-map-to-vanilla) of the world. The new `BlueMapReady` condition reports it, and a broken map never keeps players out. Update the CRDs before the controller, and apply the catalog from Server v0.4.0 or later.
 
 ## 0.6.0 · 2026-12-22
