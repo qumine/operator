@@ -40,7 +40,7 @@ type Bucket interface {
 	Uploads(ctx context.Context, key string) ([]string, error)
 	Stat(ctx context.Context, key string) (objectstore.Object, error)
 	Copy(ctx context.Context, src, srcETag, dst, checksum string) error
-	SetTags(ctx context.Context, key string, t map[string]string) error
+	SetExpiry(ctx context.Context, key string, expiry time.Time) error
 	Delete(ctx context.Context, key string) error
 }
 

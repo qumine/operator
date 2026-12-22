@@ -36,7 +36,7 @@ Under `MinecraftServerClass.spec.exposure.gateway`, choose either `bedrockSectio
 - The gateway integration needs QuMine Gateway, including the GatewayClass, Gateway and MinecraftRoute CRDs. Standalone classes need none of them.
 - For gateway exposure, label the gateway Pods with `gateway.networking.k8s.io/gateway-name`. Service exposure needs a load balancer implementation (cloud, MetalLB, k3s ServiceLB) or node ports.
 - Cluster DNS Pods matching `--dns-pod-labels` and `--dns-port`, and a CNI that enforces NetworkPolicies (otherwise they are ignored).
-- For object-store backups: an S3-compatible store (AWS S3, MinIO, RustFS, Garage, …) with pre-signed URLs, multipart uploads (and listing a key's uploads), server-side copy with `x-amz-copy-source-if-match`, and object tagging, reachable from server Pods. A store on a private network needs `--egress-allow-cidrs`.
+- For object-store backups: an S3-compatible store (AWS S3, MinIO, RustFS, Garage, …) with pre-signed URLs, multipart uploads (and listing a key's uploads) and server-side copy with `x-amz-copy-source-if-match`, reachable from server Pods. A store on a private network needs `--egress-allow-cidrs`.
 
 ## Limits and residual risks
 

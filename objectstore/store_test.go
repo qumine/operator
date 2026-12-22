@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/tags"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -100,7 +101,7 @@ func TestMinIO(t *testing.T) {
 	// Keys of this run only, removed afterwards, so a failed run never
 	// poisons the next.
 	prefix := "test-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	staging, final := prefix+"/.staging/b1/archive", prefix+"/ns/server-uid/b1"
+	staging, final := prefix+"/.staging/b1/archive", prefix+"/ns/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222"
 	id, err := s.StartUpload(ctx, staging)
 	if err != nil {
 		t.Fatal(err)
@@ -194,17 +195,32 @@ func TestMinIO(t *testing.T) {
 	if got, err := s.Stat(ctx, final); err != nil || got.Checksum != sum || got.Size != size {
 		t.Fatalf("final = %+v %v", got, err)
 	}
-	if err := s.SetTags(ctx, final, map[string]string{ExpiresTag: "2030-01-01T00:00:00Z"}); err != nil {
+	// Older operators tagged the archive. A marker replaces that expiry.
+	older, err := tags.NewTags(map[string]string{ExpiresTag: "2029-01-01T00:00:00Z"}, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if tags, err := s.Tags(ctx, final); err != nil || tags[ExpiresTag] != "2030-01-01T00:00:00Z" {
-		t.Fatalf("tags = %v %v", tags, err)
+	if err := s.core.PutObjectTagging(ctx, cfg.Bucket, final, older, minio.PutObjectTaggingOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Expiry(ctx, final); err != nil || got.Year() != 2029 {
+		t.Fatalf("expiry of a tagged archive = %v %v", got, err)
+	}
+	expiry := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := s.SetExpiry(ctx, final, expiry); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Expiry(ctx, final); err != nil || !got.Equal(expiry) {
+		t.Fatalf("expiry = %v %v", got, err)
+	}
+	if got, err := s.Stat(ctx, final); err != nil || got.Size != size || got.Checksum != sum {
+		t.Fatalf("recording an expiry changed the archive: %+v %v", got, err)
 	}
 	var keys []string
 	if err := s.List(ctx, prefix, func(o Object) error { keys = append(keys, o.Key); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 2 {
+	if len(keys) != 3 {
 		t.Errorf("listed %v", keys)
 	}
 	u, err := s.PresignGet(ctx, final, time.Minute)
@@ -231,9 +247,9 @@ func TestMinIO(t *testing.T) {
 	if _, err := s.Stat(ctx, final); !errors.Is(err, ErrNotFound) {
 		t.Errorf("stat after delete = %v", err)
 	}
-	// A backup's finalizer tags the archive of a terminating namespace and
+	// A backup's finalizer records the expiry in a terminating namespace and
 	// moves on when someone already deleted it.
-	if err := s.SetTags(ctx, final, map[string]string{ExpiresTag: "2030-01-01T00:00:00Z"}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("tagging a deleted archive = %v, want ErrNotFound", err)
+	if err := s.SetExpiry(ctx, final, expiry); !errors.Is(err, ErrNotFound) {
+		t.Errorf("expiry of a deleted archive = %v, want ErrNotFound", err)
 	}
 }

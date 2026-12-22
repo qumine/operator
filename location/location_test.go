@@ -20,17 +20,17 @@ import (
 	"github.com/qumine/operator/serverclass"
 )
 
-// vanishingStore loses every object right after its tags were read, as a
+// vanishingStore loses every object right after its expiry was read, as a
 // deletion racing the sweep does.
 type vanishingStore struct{ *optest.MemoryStore }
 
-func (s vanishingStore) Tags(ctx context.Context, key string) (map[string]string, error) {
-	tags, err := s.MemoryStore.Tags(ctx, key)
+func (s vanishingStore) Expiry(ctx context.Context, key string) (time.Time, error) {
+	expiry, err := s.MemoryStore.Expiry(ctx, key)
 	_ = s.Delete(ctx, key)
-	return tags, err
+	return expiry, err
 }
 
-// An orphaned archive deleted while the sweep tags it is not a failed
+// An orphaned archive deleted while the sweep records its expiry is not a failed
 // sweep.
 func TestSweepSkipsArchivesDeletedMeanwhile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestSweepSkipsArchivesDeletedMeanwhile(t *testing.T) {
 }
 
 // Changing a location's prefix leaves the archives under the earlier one.
-// When their namespace terminates, the backups tag them with their expiry
+// When their namespace terminates, the backups record their expiry
 // and leave them to the sweep, which must still find them.
 func TestSweepCoversEarlierPrefixes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -74,11 +74,11 @@ func TestSweepCoversEarlierPrefixes(t *testing.T) {
 			}
 		}
 		sweep()
-		// The namespace terminated: the backup tagged its archive and is gone.
+		// The namespace terminated: the backup recorded its archive's expiry and is gone.
 		if err := c.Delete(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
-		if err := mem.SetTags(t.Context(), b.Status.ObjectStore.Key, map[string]string{objectstore.ExpiresTag: now.Add(time.Hour).Format(time.RFC3339)}); err != nil {
+		if err := mem.SetExpiry(t.Context(), b.Status.ObjectStore.Key, now.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(sweepInterval + time.Hour)

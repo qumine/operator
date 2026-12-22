@@ -21,7 +21,6 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"github.com/minio/minio-go/v7/pkg/tags"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -31,8 +30,8 @@ import (
 
 var ErrNotFound = errors.New("object not found")
 
-// ExpiresTag is the tag that records when an orphaned archive expires
-// (RFC 3339). See MinecraftBackupLocation.
+// ExpiresTag is the tag that recorded when an orphaned archive expires
+// (RFC 3339). Only read, for archives of Operator 0.7.0 and older.
 const ExpiresTag = "qumine-expires-at"
 
 // checksumMeta is the metadata key of a final archive's verified checksum.
@@ -334,78 +333,65 @@ func (s *S3) PresignGet(ctx context.Context, key string, ttl time.Duration) (str
 	return u.String(), nil
 }
 
-// Tags reads an object's tags. An archive's ExpiresTag comes from its expiry
-// marker when the store did not keep the tag.
-func (s *S3) Tags(ctx context.Context, key string) (map[string]string, error) {
-	m, err := s.storedTags(ctx, key)
-	if err != nil {
-		return nil, err
-	}
+// Expiry is when an orphaned archive may be deleted, or zero when none is
+// recorded. Operator 0.7.0 and older recorded it in the archive's ExpiresTag.
+func (s *S3) Expiry(ctx context.Context, key string) (time.Time, error) {
 	marker, ok := expiryKey(key)
-	if !ok || m[ExpiresTag] != "" {
-		return m, nil
+	if !ok {
+		return time.Time{}, fmt.Errorf("%s is not an archive", key)
 	}
 	r, err := s.Open(ctx, marker)
 	if errors.Is(err, ErrNotFound) {
-		return m, nil
+		return s.taggedExpiry(ctx, key)
 	}
 	if err != nil {
-		return nil, err
+		return time.Time{}, err
 	}
 	defer func() { _ = r.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(r, 64))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", marker, err)
+		return time.Time{}, fmt.Errorf("reading %s: %w", marker, err)
 	}
-	m[ExpiresTag] = string(raw)
-	return m, nil
+	return parseExpiry(string(raw)), nil
 }
 
-func (s *S3) storedTags(ctx context.Context, key string) (map[string]string, error) {
+func (s *S3) taggedExpiry(ctx context.Context, key string) (time.Time, error) {
 	t, err := s.core.GetObjectTagging(ctx, s.bucket, key, minio.GetObjectTaggingOptions{})
 	switch {
 	case isNotFound(err):
-		return nil, fmt.Errorf("reading the tags of %s: %w", key, ErrNotFound)
+		return time.Time{}, fmt.Errorf("reading the tags of %s: %w", key, ErrNotFound)
 	case isUnsupported(err):
-		return map[string]string{}, nil
+		return time.Time{}, nil
 	case err != nil:
-		return nil, fmt.Errorf("reading the tags of %s: %w", key, err)
+		return time.Time{}, fmt.Errorf("reading the tags of %s: %w", key, err)
 	}
-	return t.ToMap(), nil
+	return parseExpiry(t.ToMap()[ExpiresTag]), nil
 }
 
-// SetTags replaces all of an object's tags. Some stores, Backblaze B2 among
-// them, have no object tags. There an archive's ExpiresTag goes to its expiry
-// marker, and other tags are lost.
-func (s *S3) SetTags(ctx context.Context, key string, m map[string]string) error {
-	t, err := tags.NewTags(m, true)
+// parseExpiry returns zero for a value it cannot read, so that the sweep
+// records a new expiry instead of deleting the archive.
+func parseExpiry(raw string) time.Time {
+	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		return fmt.Errorf("tagging %s: %w", key, err)
+		return time.Time{}
 	}
-	err = s.core.PutObjectTagging(ctx, s.bucket, key, t, minio.PutObjectTaggingOptions{})
-	if isNotFound(err) {
-		err = ErrNotFound
-	}
+	return t
+}
+
+// SetExpiry records when an orphaned archive may be deleted, in a marker next
+// to the archives. It never writes object tags: a store without them can take
+// the request for an upload and replace the archive, as Backblaze B2 does.
+func (s *S3) SetExpiry(ctx context.Context, key string, expiry time.Time) error {
 	marker, ok := expiryKey(key)
-	expires := m[ExpiresTag]
-	if !ok || expires == "" || err != nil && !isUnsupported(err) {
-		if err != nil {
-			return fmt.Errorf("tagging %s: %w", key, err)
-		}
-		return nil
-	}
-	if err == nil {
-		// A store can accept a tag and drop it.
-		stored, err := s.storedTags(ctx, key)
-		if err != nil || stored[ExpiresTag] == expires {
-			return err
-		}
+	if !ok {
+		return fmt.Errorf("%s is not an archive", key)
 	}
 	// Without the archive, nothing would ever remove its marker.
 	if _, err := s.Stat(ctx, key); err != nil {
 		return err
 	}
-	if _, err := s.core.Client.PutObject(ctx, s.bucket, marker, strings.NewReader(expires), int64(len(expires)),
+	raw := expiry.UTC().Format(time.RFC3339)
+	if _, err := s.core.Client.PutObject(ctx, s.bucket, marker, strings.NewReader(raw), int64(len(raw)),
 		minio.PutObjectOptions{ContentType: "text/plain"}); err != nil {
 		return fmt.Errorf("recording the expiry of %s: %w", key, err)
 	}

@@ -14,8 +14,7 @@ import (
 //
 // Only the operator and its Jobs in its own namespace read the credentials;
 // whatever touches a server's data gets pre-signed URLs for a single object.
-// The store must support pre-signed URLs, server-side copy and object
-// tagging. Once a day the operator deletes archives that no MinecraftBackup
+// The store must support pre-signed URLs and server-side copy. Once a day the operator deletes archives that no MinecraftBackup
 // references and whose expiry has passed.
 //
 // +kubebuilder:object:root=true
