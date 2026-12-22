@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.6.0 · 2026-12-22
+
+Upgrade if you run QuMine in a vCluster or keep backups in a store without object tags, such as Backblaze B2. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
 ### Added
 
 - Set `--dns-port` when the cluster's DNS Pods listen on another port than 53, as [in a vCluster](docs/flags.md#dns-in-a-vcluster). Managed servers there could not resolve names.
