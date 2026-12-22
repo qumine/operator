@@ -212,13 +212,13 @@ func TestNetworkPolicyPorts(t *testing.T) {
 	}{
 		{"gateway without exposure.ports", optest.Class(), []rule{
 			{gatewayPods, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {namespace, []string{"UDP/31000"}},
-			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/19132"}}, {operator, []string{"TCP/8080"}}}},
 		{"gateway with exposure.ports", portsClass(""), []rule{
 			{gatewayPods, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {nil, []string{"UDP/31000"}},
-			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/19132"}}, {operator, []string{"TCP/8080"}}}},
 		{"Service exposure", serviceClass(""), []rule{
 			{nil, []string{"TCP/25565", "TCP/19132", "UDP/19132"}}, {nil, []string{"UDP/31000"}},
-			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/8080"}}}},
+			{namespace, []string{"TCP/31001"}}, {operator, []string{"TCP/31001"}}, {operator, []string{"TCP/19132"}}, {operator, []string{"TCP/8080"}}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -813,7 +813,8 @@ func TestDedicatedBedrockGateway(t *testing.T) {
 	}
 }
 
-func TestPrivateGeyserKeyAndReadiness(t *testing.T) {
+// A readiness probe on the sidecar would take Java players offline with it.
+func TestPrivateGeyserKeyWithoutReadinessGate(t *testing.T) {
 	s := withBedrock()
 	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
 	a := optest.Applied()
@@ -821,7 +822,7 @@ func TestPrivateGeyserKeyAndReadiness(t *testing.T) {
 	settings := bedrockPodFor(s, bedrockClass(), nil).env
 	sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
 	side := sts.Spec.Template.Spec.Containers[1]
-	if side.ReadinessProbe.HTTPGet.Path != "/v1/join" || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
+	if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
 		t.Fatal("sidecar configuration drift")
 	}
 	if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != "plugins/floodgate" || side.VolumeMounts[0].Name != "geyser-tmp" {
@@ -909,7 +910,7 @@ func TestSeparateBedrockGateway(t *testing.T) {
 		t.Fatalf("addresses = %v / %v", st.next.Addresses, st.next.BedrockAddresses)
 	}
 	rules := NetworkPolicy(srv, class, optest.Network).Spec.Ingress
-	if len(rules) != 3 || len(rules[0].Ports) != 1 || rules[0].Ports[0].Port.IntVal != 25565 ||
+	if len(rules) != 4 || len(rules[0].Ports) != 1 || rules[0].Ports[0].Port.IntVal != 25565 ||
 		rules[0].From[0].PodSelector.MatchLabels[gatewayNameLabel] != "minecraft" ||
 		len(rules[1].Ports) != 2 || rules[1].From[0].PodSelector.MatchLabels[gatewayNameLabel] != "mobile" ||
 		!reflect.DeepEqual(rules[1].From[0].NamespaceSelector, sandbox.NamespaceSelector("edge")) {

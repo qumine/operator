@@ -8,7 +8,7 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 ## Resource fields
 
-For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`.
+For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`. For [Geyser](bedrock.md#check-geyser), `BedrockReady` works the same way.
 
 On a MinecraftServer, `spec.worldPolicy: RequireExisting` [refuses to start without the saved world](lifecycle.md#require-the-saved-world). On a class, `spec.backups.liveBackupTimeout` [limits live backups](backups.md#upload). Both need Server v0.3.0 or later.
 

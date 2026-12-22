@@ -158,6 +158,7 @@ func TestWorld(t *testing.T) {
 		if got := c.applied(world).Server.WorldPolicy; got != "" {
 			c.t.Errorf("the first boot already required a world: %q", got)
 		}
+		c.waitBedrock(world, metav1.ConditionTrue, "Ready")
 		addr, stop := c.forward(systemNS, "service/java-gateway", "minecraft")
 		defer stop()
 		c.waitFor(2*time.Minute, "the live server list entry", func() (bool, string) {
@@ -266,6 +267,51 @@ func TestWorld(t *testing.T) {
 			c.t.Errorf("a restored world starts with worldPolicy %q", got)
 		}
 		c.expectMark(world, "saved")
+	})
+}
+
+// TestBrokenGeyser gives a server a Geyser download that cannot be verified.
+// It needs a Server runtime that keeps the sidecar running (after v0.3.1).
+func TestBrokenGeyser(t *testing.T) {
+	if os.Getenv("ACCEPT_MINECRAFT_EULA") != "true" {
+		t.Skip("review https://aka.ms/MinecraftEULA and set ACCEPT_MINECRAFT_EULA=true if you accept it")
+	}
+	c := connect(t)
+	install(c)
+	const name, host = "java-only", "java-only.e2e.example"
+	srv := newServer(name, host, true)
+	srv.Spec.Bedrock = &v1alpha1.Bedrock{
+		GeyserURL:      "https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/1344/downloads/standalone",
+		GeyserChecksum: "sha256:" + strings.Repeat("0", 64),
+	}
+	c.create(srv)
+	defer c.remove(srv)
+	c.waitPhase(name, v1alpha1.ServerRunning, startLimit)
+	c.waitBedrock(name, metav1.ConditionFalse, "GeyserUnavailable")
+	addr, stop := c.forward(systemNS, "service/java-gateway", "minecraft")
+	defer stop()
+	c.waitFor(2*time.Minute, "the live server list entry", func() (bool, string) {
+		st, err := ping(addr, host)
+		return err == nil && strings.Contains(st.Version.Name, "26.3"), fmt.Sprintf("%+v %v", st, err)
+	})
+	// Longer than several retries: the Pod must not flap.
+	c.never(90*time.Second, func() string {
+		var pod corev1.Pod
+		c.get(name+"-0", &pod, gamesNS)
+		for _, s := range pod.Status.ContainerStatuses {
+			if !s.Ready || s.RestartCount != 0 {
+				return fmt.Sprintf("container %s: ready=%v restarts=%d", s.Name, s.Ready, s.RestartCount)
+			}
+		}
+		return ""
+	})
+}
+
+func (c *cluster) waitBedrock(name string, status metav1.ConditionStatus, reason string) {
+	c.t.Helper()
+	c.waitFor(3*time.Minute, fmt.Sprintf("BedrockReady=%s", status), func() (bool, string) {
+		got := meta.FindStatusCondition(c.server(name).Status.Conditions, v1alpha1.ServerConditionBedrockReady)
+		return got != nil && got.Status == status && got.Reason == reason, fmt.Sprintf("%+v", got)
 	})
 }
 

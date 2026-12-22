@@ -6,7 +6,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
@@ -35,8 +34,9 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("512Mi")},
 			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("768Mi")},
 		},
+		// A readiness probe here would take Java players offline with Geyser.
+		// The poller checks it instead, for BedrockReady.
 		SecurityContext: sandbox.RestrictedContainerSecurity(),
-		ReadinessProbe:  &corev1.Probe{HTTPGet: &corev1.HTTPGetAction{Path: "/v1/join", Port: intstr.FromString(bedrockPortName)}, PeriodSeconds: 10, TimeoutSeconds: 3},
 		VolumeMounts:    []corev1.VolumeMount{{Name: "geyser-tmp", MountPath: "/tmp"}},
 	}
 	if slices.ContainsFunc(env, func(v corev1.EnvVar) bool { return v.Name == "GEYSER_JAVA_AUTH_TYPE" && v.Value == "floodgate" }) {

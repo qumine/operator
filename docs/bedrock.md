@@ -6,6 +6,16 @@ Set `spec.bedrock: {}` on a compatible Java server to run Geyser Standalone in t
 
 The managed plugin `geysermc-floodgate` or mod `mr-bwrnnfkb` switches authentication to Floodgate. Access lists accept Floodgate names with a leading dot, which counts toward the 16-character limit. Only the world's Floodgate directory is mounted read-only alongside the sidecar's own scratch volume. Keep the key private to the world. The sidecar requests 100m CPU and 512 MiB of memory. It downloads the runtime image's verified Standalone build, or a matching pair of `spec.bedrock.geyserURL` and `geyserChecksum` pins. Remove manually installed Geyser plugins and mods. The old managed Modrinth Geyser addon is retired through the regular content update.
 
+## Check Geyser
+
+```sh
+kubectl -n default get minecraftserver survival -o jsonpath='{.status.conditions[?(@.type=="BedrockReady")]}'
+```
+
+`BedrockReady=True` means Geyser answers Bedrock clients in the running Pod. The operator checks about once a minute. It does not test sign-in, UDP or gameplay. `BedrockPublished` describes the address separately.
+
+If Geyser fails, Java players can still join and `BedrockReady` turns `False` with reason `GeyserUnavailable`. Read the cause with `kubectl -n default logs survival-0 -c geyser`. Runtimes after Server v0.3.1 restart Geyser inside its container. With older ones, a Geyser that exits still makes the whole Pod unready.
+
 ## Native Bedrock
 
 Use `spec.software.type: Bedrock` with a dedicated world. Leave `spec.bedrock` unset. For routing by hostname, [select a Bedrock listener](#connecting-through-gateway) on the class and give the server hostnames. The Operator attaches only that listener, serves TCP and UDP 19132, and waits for current Gateway programming before publishing addresses. On-demand worlds can sleep and wake on a join. By default, Bedrock players retry after a cold start. Even with an optional join wait, players may need to retry if startup takes longer. A direct LoadBalancer must support TCP and UDP on 19132. The operator waits for a public address, then supplies its first IP through `QUMINE_BEDROCK_PUBLIC_IP`. With a hostname-only provider set the `server-public-ip` property to a reachable IP. Private backends do not need an external address. `BedrockPublished` describes configured exposure. Follow the [public connection test](https://server.qumine.io/docs/bedrock/#check-a-player-connection) before advertising a provider.

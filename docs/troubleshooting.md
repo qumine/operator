@@ -34,7 +34,7 @@ For a rejected update, inspect [UpdatePending](software.md#content-upgrades) bef
 
 ## Server is running but players cannot join
 
-Try the [local connection](quickstart.md#3-create-a-world-and-join) with a matching client version. The quickstart class has no public address. For shared hostnames, check the server’s `Routable` condition, the [Gateway integration](gateway.md) and the route’s listener and backend status. For Bedrock, also check `BedrockPublished`.
+Try the [local connection](quickstart.md#3-create-a-world-and-join) with a matching client version. The quickstart class has no public address. For shared hostnames, check the server’s `Routable` condition, the [Gateway integration](gateway.md) and the route’s listener and backend status. For Bedrock, also check `BedrockPublished` and, with Geyser, [`BedrockReady`](bedrock.md#check-geyser).
 
 ## An idle server never sleeps
 
