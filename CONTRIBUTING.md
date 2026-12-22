@@ -73,6 +73,7 @@ Regenerate CRDs, DeepCopy methods and RBAC from their Go declarations with `make
 
 - For catalog selection and rollback protection, run `go test ./resolve -run TestMinecraftWorldUpgrades -v`.
 - To run [the S3 integration test](objectstore/store_test.go), set `QUMINE_S3_TEST_ENDPOINT` to a disposable S3-compatible store and run `go test ./objectstore -run TestMinIO -count=1`. The test writes to the `qumine-test` bucket.
+- For changes that span Operator, Gateway and Server, run the [end-to-end test](docs/e2e-test.md). It creates and deletes its own kind cluster.
 - For VolumeSnapshot backups, follow the [CSI test guide](docs/csi-test.md). The script changes cluster-wide resources.
 
 ## Local images
