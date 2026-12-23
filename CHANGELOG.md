@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.8.0 · 2026-12-23
+
 Existing worlds need no migration, and upgrading Operator restarts no running server.
 
 - Set `spec.wakePolicy: OnRequest` on an OnDemand server to [wake it only by request](docs/lifecycle.md#wake-only-by-request). Players and scanners that try to join a sleeping server then get a message instead of starting it. The default `OnJoin` keeps existing behavior. Update the CRDs before the controller.
