@@ -36,6 +36,7 @@ var (
 	defaultFailed       = v1alpha1.StateMessage{MOTD: "Server failed to start", DisconnectMessage: "The server could not start. Try again later or contact the server owner."}
 	defaultStarting     = v1alpha1.StateMessage{MOTD: "Starting - try again in a moment", DisconnectMessage: "The server is starting. Try again in a moment."}
 	defaultSleeping     = v1alpha1.StateMessage{MOTD: "Sleeping - join to wake it up", DisconnectMessage: "The server is starting. Try again in about a minute."}
+	defaultAsleep       = v1alpha1.StateMessage{MOTD: "Sleeping", DisconnectMessage: "This server is asleep, and joining does not wake it. Ask its owner to start it."}
 	defaultStopped      = v1alpha1.StateMessage{MOTD: "Offline", DisconnectMessage: "This server is offline."}
 )
 
@@ -124,7 +125,7 @@ func drainedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServer
 }
 
 func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, opts RouteOptions, bedrock bool) *gatewayv1alpha1.UnavailableResponse {
-	msg := message(srv, class, opts.State)
+	msg := message(srv, class, opts)
 	u := &gatewayv1alpha1.UnavailableResponse{
 		MOTD:              gatewayv1alpha1.MOTD(msg.MOTD),
 		DisconnectMessage: gatewayv1alpha1.Message(msg.DisconnectMessage),
@@ -157,7 +158,8 @@ func unavailable(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 }
 
 func acceptsJoins(opts RouteOptions) bool {
-	return opts.State != RouteStopped && opts.State != RouteFailed && opts.State != RouteRestoring
+	return opts.State != RouteStopped && opts.State != RouteFailed && opts.State != RouteRestoring &&
+		(opts.State != RouteSleeping || opts.WakeOnJoin)
 }
 
 func routeHoldTimeout(opts RouteOptions) *metav1.Duration {
@@ -167,12 +169,16 @@ func routeHoldTimeout(opts RouteOptions) *metav1.Duration {
 	return &metav1.Duration{Duration: opts.HoldTimeout}
 }
 
-func message(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, state RouteState) v1alpha1.StateMessage {
+func message(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, opts RouteOptions) v1alpha1.StateMessage {
+	state := opts.State
 	var defaults *v1alpha1.ClassMessages
 	if class != nil {
 		defaults = class.Spec.Messages
 	}
 	msg, set := stateText(defaults, state)
+	if state == RouteSleeping && !opts.WakeOnJoin {
+		msg = defaultAsleep
+	}
 	if state == RouteStopped && srv.Spec.StoppedMessage != nil {
 		// The legacy field replaces the whole class message.
 		set = srv.Spec.StoppedMessage

@@ -56,6 +56,18 @@ kubectl -n default describe minecraftserver survival
 
 Compare `spec.runStrategy` with `status.unappliedFields`. On a private or direct class, OnDemand falls back to `Always` with `Accepted=False`, reason `SleepRequiresGateway` and `effectiveValue: Always`. Check `status.appliedClass`. For a failed start read `Ready`, `status.lastTermination`, [events and logs](troubleshooting.md), fix the cause and use a fresh restart token to reset backoff.
 
+## Wake only by request
+
+Anyone who knows the address of a sleeping server can wake it by joining, including bots that scan for servers. To refuse that, set `wakePolicy`.
+
+```sh
+kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"wakePolicy":"OnRequest"}}'
+```
+
+Only a fresh `startRequest` then wakes the server, also while it goes to sleep. Someone who joins while it sleeps, or while it goes to sleep, gets the [`sleeping` message](gateway.md#customize-lifecycle-messages) at once and is not held on a loading screen. Say there how to wake the server. A class message that asks players to join needs an override on the server.
+
+The setting applies at once and changes nothing about the running game. It covers Java and Bedrock, whatever the class's `bedrockWakePolicy`. Joins that were refused do not wake the server after a change back to `OnJoin`.
+
 ## What the phases mean
 
 - **Pending** covers a blocked initial configuration or a pending bootstrap restore. Check Accepted and DataInitialized. A valid creation can go straight to Provisioning.
@@ -63,7 +75,7 @@ Compare `spec.runStrategy` with `status.unappliedFields`. On a private or direct
 - **Starting** begins when the server container runs. The agent may still be installing addons or starting Java. A retry in the same Pod retains the startup diagnostics.
 - **Running** means the Pod is ready. The agent checks Minecraft with a local status ping. Check Routable separately for the public address and BedrockPublished for Bedrock.
 - **Stopping** covers the interval between scaling down and the Pod disappearing. A server draining for sleep first reports Progressing with reason GoingToSleep.
-- **Sleeping** has no game Pod and permits wake-on-join. **Stopped** has no game Pod and requires a start.
+- **Sleeping** has no game Pod and permits wake-on-join, unless [only a request wakes it](#wake-only-by-request). **Stopped** has no game Pod and requires a start.
 - **Restoring** takes precedence during a restore. **Failed** reports repeated startup crashes. Inspect Ready and lastTermination for the cause.
 
 A provisioning update is visible before the volume and workload are applied. It does not advance the applied generation or consume a wake request. A server can be Routable before it is ready, as the gateway can already display its startup message. Routes use separate [lifecycle messages](gateway.md#customize-lifecycle-messages) for Provisioning and Starting.

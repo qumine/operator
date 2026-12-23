@@ -15,7 +15,8 @@ const (
 	// RunAlways keeps the server running.
 	RunAlways RunStrategy = "Always"
 	// RunOnDemand puts the server to sleep while no player is connected and
-	// wakes it when one joins. It needs gateway exposure.
+	// wakes it when one joins, or as wakePolicy says. It needs gateway
+	// exposure.
 	RunOnDemand RunStrategy = "OnDemand"
 	// RunStopped stops the server. Data is kept.
 	RunStopped RunStrategy = "Stopped"
@@ -351,10 +352,19 @@ type MinecraftServerSpec struct {
 	// +optional
 	StoppedMessage *StateMessage `json:"stoppedMessage,omitempty"`
 
+	// wakePolicy decides what wakes a sleeping OnDemand server. With
+	// OnRequest only a new startRequest does. A join gets messages.sleeping
+	// instead, so scanners that try every address cannot start the server.
+	// A change applies at once and never wakes, stops or restarts the
+	// server. Defaults to OnJoin, which also wakes it when a player joins.
+	// +optional
+	WakePolicy WakePolicy `json:"wakePolicy,omitempty"`
+
 	// startRequest wakes a sleeping OnDemand server without a player
 	// joining: set it to a fresh opaque token (letters, digits and
 	// . _ : + -, such as a UUID or an RFC 3339 timestamp) that differs from
-	// status.observedStartRequest. In other states the token is recorded
+	// status.observedStartRequest. While the server goes to sleep it keeps
+	// the server up or wakes it again. In other states the token is recorded
 	// without effect, so it is never replayed later; start a Stopped server
 	// by changing runStrategy.
 	// +optional
@@ -378,11 +388,11 @@ type MinecraftServerSpec struct {
 	// startRequest that differs from status.observedSleepRequest. The server
 	// drains like an idle sleep (new joins are refused, then the process
 	// saves and stops, which disconnects the players still online) and a
-	// player joining afterwards wakes it. It waits for a backup the server's
-	// agent is capturing. In any other state (another runStrategy, already
-	// asleep or going to sleep, no hostnames) the token is recorded without
-	// effect, so it is never replayed later. Clearing it never sleeps
-	// anything.
+	// player joining afterwards wakes it, unless wakePolicy is OnRequest. It
+	// waits for a backup the server's agent is capturing. In any other state
+	// (another runStrategy, already asleep or going to sleep, no hostnames)
+	// the token is recorded without effect, so it is never replayed later.
+	// Clearing it never sleeps anything.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$`

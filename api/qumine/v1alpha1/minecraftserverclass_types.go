@@ -404,7 +404,8 @@ type ClassMessages struct {
 	// +optional
 	Failed *StateMessage `json:"failed,omitempty"`
 
-	// sleeping is shown while an OnDemand server sleeps; joining wakes it.
+	// sleeping is shown while an OnDemand server sleeps. Joining wakes it,
+	// unless its wakePolicy is OnRequest.
 	// +optional
 	Sleeping *StateMessage `json:"sleeping,omitempty"`
 

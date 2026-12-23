@@ -249,6 +249,18 @@ const (
 	WorldPolicyRequireExisting WorldPolicy = "RequireExisting"
 )
 
+// WakePolicy decides what wakes a sleeping OnDemand server.
+// +kubebuilder:validation:Enum=OnJoin;OnRequest
+type WakePolicy string
+
+const (
+	// WakeOnJoin wakes the server when a player tries to join, and for a new
+	// startRequest.
+	WakeOnJoin WakePolicy = "OnJoin"
+	// WakeOnRequest wakes the server only for a new startRequest.
+	WakeOnRequest WakePolicy = "OnRequest"
+)
+
 // ServerList configures the server list while Gateway cannot reach the game.
 // +kubebuilder:validation:XValidation:rule=`has(self.bedrockVersion) == has(self.bedrockProtocol)`,message="set bedrockVersion and bedrockProtocol together"
 type ServerList struct {

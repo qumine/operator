@@ -693,8 +693,9 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   sleeping:
-                    description: sleeping is shown while an OnDemand server sleeps;
-                      joining wakes it.
+                    description: |-
+                      sleeping is shown while an OnDemand server sleeps. Joining wakes it,
+                      unless its wakePolicy is OnRequest.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries

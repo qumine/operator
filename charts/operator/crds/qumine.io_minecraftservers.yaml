@@ -816,8 +816,9 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   sleeping:
-                    description: sleeping is shown while an OnDemand server sleeps;
-                      joining wakes it.
+                    description: |-
+                      sleeping is shown while an OnDemand server sleeps. Joining wakes it,
+                      unless its wakePolicy is OnRequest.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -1265,11 +1266,11 @@ spec:
                   startRequest that differs from status.observedSleepRequest. The server
                   drains like an idle sleep (new joins are refused, then the process
                   saves and stops, which disconnects the players still online) and a
-                  player joining afterwards wakes it. It waits for a backup the server's
-                  agent is capturing. In any other state (another runStrategy, already
-                  asleep or going to sleep, no hostnames) the token is recorded without
-                  effect, so it is never replayed later. Clearing it never sleeps
-                  anything.
+                  player joining afterwards wakes it, unless wakePolicy is OnRequest. It
+                  waits for a backup the server's agent is capturing. In any other state
+                  (another runStrategy, already asleep or going to sleep, no hostnames)
+                  the token is recorded without effect, so it is never replayed later.
+                  Clearing it never sleeps anything.
                 maxLength: 64
                 pattern: ^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$
                 type: string
@@ -1341,7 +1342,8 @@ spec:
                   startRequest wakes a sleeping OnDemand server without a player
                   joining: set it to a fresh opaque token (letters, digits and
                   . _ : + -, such as a UUID or an RFC 3339 timestamp) that differs from
-                  status.observedStartRequest. In other states the token is recorded
+                  status.observedStartRequest. While the server goes to sleep it keeps
+                  the server up or wakes it again. In other states the token is recorded
                   without effect, so it is never replayed later; start a Stopped server
                   by changing runStrategy.
                 maxLength: 64
@@ -1406,6 +1408,17 @@ spec:
                   voiceChat enables the internal Simple Voice Chat relay. Requires
                   gateway exposure, a voice listener and a compatible runtime.
                 type: boolean
+              wakePolicy:
+                description: |-
+                  wakePolicy decides what wakes a sleeping OnDemand server. With
+                  OnRequest only a new startRequest does. A join gets messages.sleeping
+                  instead, so scanners that try every address cannot start the server.
+                  A change applies at once and never wakes, stops or restarts the
+                  server. Defaults to OnJoin, which also wakes it when a player joins.
+                enum:
+                - OnJoin
+                - OnRequest
+                type: string
               worldPolicy:
                 description: |-
                   worldPolicy guards starts of an initialized world. RequireExisting
