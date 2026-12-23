@@ -581,7 +581,11 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 		}
 		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonStopped, msg)
 	case v1alpha1.ServerSleeping:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Sleeping", "the server sleeps; a player joining wakes it")
+		msg := "the server sleeps; a player joining wakes it"
+		if b.srv.Spec.WakePolicy == v1alpha1.WakeOnRequest {
+			msg = "the server sleeps; only a new startRequest wakes it"
+		}
+		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Sleeping", msg)
 	case v1alpha1.ServerRestoring:
 		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Restoring", "MinecraftRestore "+b.restoring+" is replacing the data")
 	case v1alpha1.ServerProvisioning:

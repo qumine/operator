@@ -325,3 +325,88 @@ func TestJoinCannotCancelRequestedDrain(t *testing.T) {
 		t.Fatalf("expected sleep before acknowledging the wake: %+v", d)
 	}
 }
+
+// Under OnRequest neither a join while the server drains nor one counted
+// before the policy reached the gateway wakes it, then or once joins may
+// again. A start request still does.
+func TestOnlyARequestWakes(t *testing.T) {
+	c := newSleepCase("now-1")
+	c.srv.Spec.WakePolicy = v1alpha1.WakeOnRequest
+	d := c.decide(false)
+	if d.annotations[AnnotationDrainStarted] == "" || d.route.State != RouteSleeping || !d.route.Drain || d.route.WakeOnJoin {
+		t.Fatalf("the drain asks the gateway to wake on join: %+v", d)
+	}
+	c.obs.pod = nil
+	c.obs.sts.Annotations = map[string]string{AnnotationSleeping: "true", annSleepRequest: "now-1"}
+	c.route.Status.WakeRequests++
+	if d = c.decide(false); !d.sleeping || d.replicas != 0 || d.route.WakeOnJoin || d.wake == nil || d.wake.ObservedRequests != 5 {
+		t.Fatalf("a counted join must be acknowledged without a wake: %+v", d)
+	}
+	c.srv.Status.Wake = d.wake
+	c.srv.Spec.WakePolicy = v1alpha1.WakeOnJoin
+	if d = c.decide(false); !d.sleeping || !d.route.WakeOnJoin {
+		t.Fatalf("allowing joins again must not wake the server: %+v", d)
+	}
+	c.srv.Spec.WakePolicy = v1alpha1.WakeOnRequest
+	c.srv.Spec.StartRequest = "start-1"
+	if d = c.decide(false); d.sleeping || d.replicas != 1 || d.route.State != RouteStarting || d.route.WakeOnJoin {
+		t.Errorf("a start request does not wake the server: %+v", d)
+	}
+}
+
+// An idle drain that a join would cancel goes on under OnRequest.
+func TestJoinCannotCancelTheDrainUnderOnRequest(t *testing.T) {
+	c := newSleepCase("")
+	c.srv.Spec.WakePolicy = v1alpha1.WakeOnRequest
+	c.obs.sts.Spec.Replicas = new(int32(1))
+	c.obs.sts.Annotations = map[string]string{annIdleDrain: "true", AnnotationDrainStarted: time.Now().Add(-time.Hour).Format(time.RFC3339)}
+	c.route.Spec.Drain = true
+	c.route.Status.WakeRequests++
+	if d := c.decide(false); !d.sleeping || d.replicas != 0 {
+		t.Errorf("a join kept the server up: %+v", d)
+	}
+}
+
+// A start request during a drain is not lost: it withdraws an idle drain,
+// and one that goes on ends in a wake.
+func TestStartRequestDuringDrain(t *testing.T) {
+	for _, policy := range []v1alpha1.WakePolicy{v1alpha1.WakeOnJoin, v1alpha1.WakeOnRequest} {
+		c := newSleepCase("now-1")
+		c.srv.Spec.WakePolicy = policy
+		c.srv.Spec.StartRequest = "start-1"
+		c.obs.sts.Spec.Replicas = new(int32(1))
+		c.obs.sts.Annotations = map[string]string{annIdleDrain: "true", annSleepRequest: "now-1",
+			AnnotationDrainStarted: time.Now().Add(-time.Hour).Format(time.RFC3339)}
+		c.route.Spec.Drain = true
+		if d := c.decide(false); d.sleeping || d.replicas != 1 || d.route.Drain || d.startWaits || d.annotations[annStartRequest] != "start-1" {
+			t.Errorf("%s: an idle drain goes on: %+v", policy, d)
+		}
+		delete(c.obs.sts.Annotations, annIdleDrain)
+		d := c.decide(false)
+		if !d.sleeping || !d.startWaits || d.annotations[annStartRequest] != "" {
+			t.Fatalf("%s: a requested drain lost the start: %+v", policy, d)
+		}
+		c.obs.sts.Annotations = d.annotations
+		if d = c.decide(false); d.sleeping || d.replicas != 1 || d.annotations[annStartRequest] != "start-1" {
+			t.Errorf("%s: asleep, the start does not wake the server: %+v", policy, d)
+		}
+	}
+}
+
+// A start request while a requested sleep waits for a backup keeps the
+// server up, during the backup and after it.
+func TestStartRequestEndsAWaitingSleep(t *testing.T) {
+	c := newSleepCase("now-1")
+	if d := c.decide(true); d.goingToSleep == "" {
+		t.Fatalf("the sleep does not wait: %+v", d)
+	}
+	c.srv.Spec.StartRequest = "start-1"
+	d := c.decide(true)
+	if d.replicas != 1 || drains(d) || d.goingToSleep != "" || d.annotations[annSleepRequest] != "now-1" || d.annotations[annStartRequest] != "start-1" {
+		t.Fatalf("the sleep still waits: %+v", d)
+	}
+	c.obs.sts.Annotations = d.annotations
+	if d = c.decide(false); d.replicas != 1 || drains(d) || d.sleeping {
+		t.Errorf("the server sleeps after the backup: %+v", d)
+	}
+}

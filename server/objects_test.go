@@ -220,6 +220,27 @@ func TestRouteMessages(t *testing.T) {
 	}
 }
 
+// A sleeping server that joining doesn't wake never says that it does, and
+// never keeps a player waiting for it.
+func TestSleepingRouteWithoutWakeOnJoin(t *testing.T) {
+	srv, class := withBedrock(), bedrockClass()
+	class.Spec.Exposure.Gateway.BedrockWakePolicy = "OnJoin"
+	opts := RouteOptions{State: RouteSleeping, Drain: true, HoldTimeout: time.Minute}
+	u := unavailable(srv, class, opts, true)
+	if u.WakeOnJoin || u.HoldTimeout != nil || u.BedrockWakePolicy != "" || u.MOTD != gatewayv1alpha1.MOTD(defaultAsleep.MOTD) ||
+		u.DisconnectMessage != gatewayv1alpha1.Message(defaultAsleep.DisconnectMessage) {
+		t.Errorf("asleep until requested: %+v", u)
+	}
+	srv.Spec.Messages = &v1alpha1.ClassMessages{Sleeping: &v1alpha1.StateMessage{DisconnectMessage: "Ask in chat."}}
+	if u = unavailable(srv, class, opts, true); u.DisconnectMessage != "Ask in chat." || u.MOTD != gatewayv1alpha1.MOTD(defaultAsleep.MOTD) {
+		t.Errorf("the server's own message: %+v", u)
+	}
+	opts.WakeOnJoin = true
+	if u = unavailable(srv, class, opts, true); !u.WakeOnJoin || u.HoldTimeout == nil || u.BedrockWakePolicy != "OnJoin" || u.MOTD != gatewayv1alpha1.MOTD(defaultSleeping.MOTD) {
+		t.Errorf("asleep until someone joins: %+v", u)
+	}
+}
+
 func TestWorldMessageInheritsClassRetry(t *testing.T) {
 	srv, class := optest.Server(), optest.Class()
 	class.Spec.Messages = &v1alpha1.ClassMessages{Updating: &v1alpha1.StateMessage{MOTD: "Updating", DisconnectMessage: "Retry after lunch."}}

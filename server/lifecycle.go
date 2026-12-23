@@ -148,6 +148,9 @@ type runDecision struct {
 	sleepIgnored string
 	// goingToSleep says why a requested sleep waits.
 	goingToSleep string
+	// startWaits is whether a new spec.startRequest waits for a drain to
+	// end in sleep, which it then ends.
+	startWaits bool
 }
 
 // Outcomes of a new spec.sleepRequest.
@@ -213,15 +216,19 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			baseline = w.ObservedRequests
 		}
 	}
-	sleepingRoute := RouteOptions{State: RouteSleeping, Drain: true, WakeOnJoin: true}
+	// Under OnRequest the gateway neither counts joins nor holds them. A
+	// count from before the policy changed must not wake the server either.
+	onJoin := srv.Spec.WakePolicy != v1alpha1.WakeOnRequest
+	joined := onJoin && wakeRequests > baseline
+	sleepingRoute := RouteOptions{State: RouteSleeping, Drain: true, WakeOnJoin: onJoin}
 
+	startNew := srv.Spec.StartRequest != "" && srv.Spec.StartRequest != ann[annStartRequest]
 	if ann[AnnotationSleeping] == "true" {
-		startNew := srv.Spec.StartRequest != "" && srv.Spec.StartRequest != ann[annStartRequest]
-		if route != nil && wakeRequests > baseline || startNew {
+		if route != nil && joined || startNew {
 			// Wake: scale up now, move the baseline in the status written
 			// afterwards, so a crash in between cannot lose the wake.
 			d.replicas = 1
-			d.route = RouteOptions{State: RouteStarting, WakeOnJoin: true, ActivityInterval: &metav1.Duration{Duration: interval}}
+			d.route = RouteOptions{State: RouteStarting, WakeOnJoin: onJoin, ActivityInterval: &metav1.Duration{Duration: interval}}
 			if route != nil {
 				d.wake = &v1alpha1.WakeStatus{RouteUID: v1alpha1.UID(routeUID), ObservedRequests: wakeRequests}
 			}
@@ -234,7 +241,9 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		d.annotations[annStartRequest] = ann[annStartRequest]
 		d.route = sleepingRoute
 		ignore(sleepNotApplicable, "the server is already asleep")
-		if srv.Status.Wake == nil && route != nil {
+		// Joins that came too late to count are acknowledged, so that they
+		// don't wake the server once joins may again.
+		if route != nil && (srv.Status.Wake == nil || !onJoin && wakeRequests > baseline) {
 			d.wake = &v1alpha1.WakeStatus{RouteUID: v1alpha1.UID(routeUID), ObservedRequests: wakeRequests}
 		}
 		return d
@@ -251,7 +260,7 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 		// Only an automatic drain can be withdrawn. Older, unmarked drains
 		// may be explicit sleeps. A new sleep request or /stop wins too.
 		idle := ann[annIdleDrain] == "true" && !sleepNew && !exited
-		if idle && route != nil && len(p.Hostnames) > 0 && wakeRequests > baseline &&
+		if idle && route != nil && len(p.Hostnames) > 0 && (joined || startNew) &&
 			obs.sts.DeletionTimestamp == nil && obs.sts.Spec.Replicas != nil && *obs.sts.Spec.Replicas == 1 &&
 			workload.Ready(obs.pod) && workload.Started(obs.pod) {
 			d.replicas = 1
@@ -286,6 +295,14 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			d.annotations[annIdleDrain] = "true"
 		}
 		d.route = sleepingRoute
+		if startNew {
+			// As a join's, this wake must not get lost in the drain.
+			d.startWaits = true
+			d.annotations[annStartRequest] = ann[annStartRequest]
+			if d.sleeping {
+				d.after(time.Second)
+			}
+		}
 		ignore(sleepNotApplicable, "the server is already going to sleep")
 		return d
 	}
@@ -318,6 +335,8 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 			// The route is applied in this pass.
 			d.annotations[annSleepRequest] = ann[annSleepRequest]
 			d.after(time.Second)
+		case capturing && startNew:
+			ignore(sleepNotApplicable, "a start request keeps the server up")
 		case capturing:
 			// The backup's end reconciles the server.
 			d.annotations[annSleepRequest] = ann[annSleepRequest]

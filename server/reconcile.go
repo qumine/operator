@@ -515,6 +515,9 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	if err := r.applyRunState(ctx, &srv, run.replicas, annotations, stateRV); err != nil {
 		return ctrl.Result{}, err
 	}
+	if run.startWaits {
+		st.next.ObservedStartRequest = annotations[annStartRequest]
+	}
 	// The status mirrors the sleep request the StatefulSet now records.
 	st.next.ObservedSleepRequest = annotations[annSleepRequest]
 	if annotations[annSleepRequest] != annotation(obs.sts, annSleepRequest) {
