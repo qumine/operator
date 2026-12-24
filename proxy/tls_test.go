@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
-	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,45 +23,6 @@ import (
 
 // proxyNames are the stock Service's names in the operator's namespace.
 var proxyNames = []string{"qumine-operator-proxy.qumine-system.svc", "qumine-operator-proxy.qumine-system.svc.cluster.local"}
-
-// serveTLS serves HTTPS with cert on a loopback port, as the operator
-// serves the proxy, and returns its address.
-func serveTLS(t *testing.T, cert func(*tls.ClientHelloInfo) (*tls.Certificate, error)) string {
-	t.Helper()
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{GetCertificate: cert})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
-		ReadHeaderTimeout: 10 * time.Second}
-	var serving sync.WaitGroup
-	serving.Go(func() { _ = srv.Serve(ln) })
-	t.Cleanup(func() {
-		_ = srv.Close()
-		serving.Wait()
-	})
-	return ln.Addr().String()
-}
-
-// getTLS makes an HTTPS request to addr for name, trusting only caPEM.
-func getTLS(t *testing.T, addr, name string, caPEM []byte) error {
-	t.Helper()
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		t.Fatalf("no certificate in the CA %q", caPEM)
-	}
-	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: name}}
-	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+addr+"/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := (&http.Client{Transport: tr}).Do(req)
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
-}
 
 func publishedCA(t *testing.T, c client.Client) []byte {
 	t.Helper()
@@ -99,6 +59,19 @@ func served(t *testing.T, cert func(*tls.ClientHelloInfo) (*tls.Certificate, err
 	return leaf
 }
 
+// verifiesForClients checks cert as a client does that trusts only the
+// published CA, for each of the Service's names.
+func verifiesForClients(t *testing.T, c client.Client, cert *x509.Certificate) {
+	t.Helper()
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(publishedCA(t, c))
+	for _, name := range proxyNames {
+		if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: name}); err != nil {
+			t.Errorf("the certificate for %s against the published CA: %v", name, err)
+		}
+	}
+}
+
 // Clients in the cluster verify the proxy with the CA the operator
 // publishes, under either DNS name of its Service.
 func TestManagedCertificateVerifiesAgainstThePublishedCA(t *testing.T) {
@@ -107,13 +80,7 @@ func TestManagedCertificateVerifiesAgainstThePublishedCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := serveTLS(t, m.GetCertificate)
-	ca := publishedCA(t, c)
-	for _, name := range proxyNames {
-		if err := getTLS(t, addr, name, ca); err != nil {
-			t.Errorf("HTTPS request to %s: %v", name, err)
-		}
-	}
+	verifiesForClients(t, c, served(t, m.GetCertificate))
 }
 
 // Both replicas serve one certificate: the one that loses the race to
@@ -198,13 +165,7 @@ func TestManagedCertificateIsRenewedBeforeItExpires(t *testing.T) {
 		if !bytes.Equal(renewed.Raw, secretCertificate(t, c)) {
 			t.Error("the renewed certificate is not in the Secret, for the other replica")
 		}
-		roots := x509.NewCertPool()
-		roots.AppendCertsFromPEM(publishedCA(t, c))
-		for _, name := range proxyNames {
-			if _, err := renewed.Verify(x509.VerifyOptions{Roots: roots, DNSName: name}); err != nil {
-				t.Errorf("the renewed certificate for %s against the published CA: %v", name, err)
-			}
-		}
+		verifiesForClients(t, c, renewed)
 		if !bytes.Equal(publishedCA(t, c), data["ca.crt"]) {
 			t.Error("renewing the certificate replaced the CA clients trust")
 		}
