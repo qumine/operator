@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -141,8 +140,7 @@ func Verify(ctx context.Context, store Archives, key string) VerifyResult {
 func VerifyMain(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer) error {
 	res := verifyFromEnv(ctx, getenv)
 	data, _ := json.Marshal(res)
-	path := cmp.Or(getenv("TERMINATION_LOG"), "/dev/termination-log")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile("/dev/termination-log", data, 0o644); err != nil {
 		fmt.Fprintln(stderr, "writing the result:", err)
 	}
 	fmt.Fprintln(stdout, string(data))
