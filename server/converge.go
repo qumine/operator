@@ -331,13 +331,6 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 	if err != nil {
 		return "", fmt.Errorf("applying StatefulSet: %w", err)
 	}
-	if stateRV == "" {
-		fresh := &appsv1.StatefulSet{}
-		if err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: workload.StatefulSetName(srv)}, fresh); err != nil {
-			return "", err
-		}
-		return fresh.ResourceVersion, nil
-	}
 	return stateRV, nil
 }
 

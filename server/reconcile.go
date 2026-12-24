@@ -40,8 +40,8 @@ const (
 
 type Reconciler struct {
 	client.Client
-	// APIReader reads Secrets, which the manager does not cache, and the
-	// StatefulSet a pass just applied.
+	// APIReader reads the API server directly: objects the manager does not
+	// cache, such as Secrets, and state the cache may not show yet.
 	APIReader         client.Reader
 	Network           sandbox.NetworkOptions
 	OperatorNamespace string
