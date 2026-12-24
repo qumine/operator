@@ -334,7 +334,7 @@ spec:
     finalBackup: false
 EOF
 	wait_for 600 "$SERVER to run" server_ready
-	local run_id m1 m2 m4 uid since
+	local run_id m1 m4 uid since
 	run_id=$(date +%s)
 
 	log "1. a live CSI backup completes"
@@ -354,8 +354,6 @@ EOF
 	marker_in_snapshot "$(field minecraftbackup e2e-csi-live '{.status.volumeSnapshot.name}')" "$m1"
 
 	log "2. the operator is gone during a pause"
-	m2=expired-$run_id
-	set_marker "$m2"
 	local controllers operators
 	controllers=$(replicas kube-system snapshot-controller)
 	operators=$(replicas "$OPERATOR_NS" qumine-operator)
