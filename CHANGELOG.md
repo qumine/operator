@@ -4,9 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.9.0 · 2026-12-24
+
 Existing worlds need no migration, and upgrading Operator restarts no running server.
 
-- Pumpkin servers can select [versions outside the catalog](docs/software.md#flexible-java-catalogs), as Java servers can. **Apply a catalog from the first Server release after v0.4.0 before selecting one.** Older native images refuse the check.
+- Pumpkin servers can select [versions outside the catalog](docs/software.md#flexible-java-catalogs), as Java servers can. **Apply the catalog from Server v0.5.0 or later before selecting one.** Older native images refuse the check.
 - A Pumpkin server no longer moves to an older version than the one last applied to its world.
 
 ## 0.8.0 · 2026-12-23
