@@ -5,7 +5,7 @@
 | Controller | Does |
 |---|---|
 | `MinecraftServer` | Resolves its class (named, or the one annotated `qumine.io/is-default-class: "true"`); provisions and runs the server; sleep and wake; scheduled and before-update backups; usage and player counts; [conditional final backup and volume deletion](uninstall.md) |
-| `MinecraftBackup` | Pins `spec.serverUID` when it is empty; captures (agent or Job), uploads, verifies and stores backups; expiry; deletes or tags archives |
+| `MinecraftBackup` | Pins `spec.serverUID` when it is empty; captures (agent or Job), uploads, verifies and stores backups; expiry; deletes archives or records their expiry |
 | `MinecraftRestore` | Pins `spec.serverUID` when it is empty; stops the server, takes the requested safety backup, fills a new volume, checks the software, commits by switching volumes |
 | `MinecraftBackupLocation` | `Ready` (bucket reachable, snapshot class exists), finalizer while backups reference it, daily sweep for orphaned archives. The operator keeps a location's bucket open for 5 minutes, so rotated credentials and CA certificates apply within 5 minutes and a spec change at once |
 | `MinecraftServerClass` | `Ready` (catalog and backup location exist) |
