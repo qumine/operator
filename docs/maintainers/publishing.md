@@ -37,7 +37,7 @@ The test starts real Minecraft servers. Review the [Minecraft EULA](https://aka.
 gh workflow run dev-release.yml --ref main -f accept_eula=true -f accept_bluemap_download=true
 ```
 
-Verify the pinned [API contracts](../../api/contracts.md) and test standalone operation as well as the optional gateway integration. Call out CRD, phase and volume migration steps in the [lifecycle guide](../lifecycle.md#upgrade). Check that the latest server release provides a compatible catalog. The three component versions may advance independently.
+Verify the pinned [API contracts](../../api/contracts.md) and test standalone operation as well as the optional gateway integration. Call out CRD, phase and volume migration steps in the [upgrade guide](../upgrades.md). Check that the latest server release provides a compatible catalog. The three component versions may advance independently.
 
 Use `make release-snapshot` with Docker, Buildx, jq and shasum in a clean checkout. This rebuilds the ignored `dist/` directory, checks both local image platforms and verifies checksums for the chart and both manifests. It does not publish anything.
 

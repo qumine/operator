@@ -10,7 +10,7 @@ For [adaptive Java heap sizing](software.md#java-heap-sizing), update the Minecr
 
 The `qumine-operator` ServiceAccount disables automatic token mounting. The controller Pod explicitly requests its API token. Reserve this account for the controller. If you reuse it for a custom workload, review that workload’s identity before upgrading.
 
-For an initialized world, enable backups on its class. Set `spec.backups.requireBeforeUpdate: true` on the server to block upgrades if its class has no backup location. The check Job needs network access to the configured sources and temporary disk space. Keep the original catalog digests available for [recovery](lifecycle.md#versioned-recovery). Upgrade the CRDs before the controller and its clients.
+For an initialized world, enable backups on its class. Set `spec.backups.requireBeforeUpdate: true` on the server to block upgrades if its class has no backup location. The check Job needs network access to the configured sources and temporary disk space. Keep the original catalog digests available for [recovery](recovery.md). Upgrade the CRDs before the controller and its clients.
 
 ## Upgrade the Helm release
 
@@ -32,4 +32,4 @@ Compare the server conditions and active claims with your inventory. Check that 
 
 ## Roll back the controller
 
-Check `helm history manager -n qumine-system` and select a compatible revision. Roll back the entire release together. Keep the newer CRDs while objects still use the expanded fields. A controller rollback does not revert Minecraft data. For a game downgrade follow [versioned recovery](lifecycle.md#versioned-recovery).
+Check `helm history manager -n qumine-system` and select a compatible revision. Roll back the entire release together. Keep the newer CRDs while objects still use the expanded fields. A controller rollback does not revert Minecraft data. For a game downgrade follow [versioned recovery](recovery.md).

@@ -95,7 +95,7 @@ The [standalone Server chart](https://server.qumine.io/docs/helm/) has its own u
 3. When the update is due, an initialized world with backups enabled gets a stopped-volume `BeforeUpdate` backup before a change of game, build, loader, managed addons or packs. This includes removals. An image rebuild alone does not require a new backup. Set `spec.backups.requireBeforeUpdate: true` to keep the previous template when the class lacks a backup location. Standalone classes can leave it unset.
 4. The agent checks local files and starts the game. The check Job cannot test every third-party mod or local edit. Until the replacement first accepts players, `status.upgrade.backup` names the specific backup and UID for rollback. An early exit with code zero can still indicate a failed launch. Once the game becomes ready, later crashes no longer offer the old recovery point.
 
-See [versioned recovery](lifecycle.md#versioned-recovery) for switching a saved selection and world together.
+See [versioned recovery](recovery.md) for switching a saved selection and world together.
 
 Inspect a pending update with the following command.
 
