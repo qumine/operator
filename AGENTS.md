@@ -44,20 +44,7 @@ go test ./backup ./restore ./queue
 go test ./proxy ./job
 ```
 
-Use `optest` to drive reconciliation deterministically. Use `make test` for the API server, standalone and integration scenarios. For a schema change also test the oldest and newest supported Kubernetes versions.
-
-CI runs the full suite. To reproduce it locally use Go 1.27.5 or later, golangci-lint 2.16.0, Make, Helm 3.8+ and kubectl.
-
-```sh
-go mod tidy -diff
-go mod verify
-make lint verify vet operator-build chart bundle
-make test
-```
-
-`make test` downloads isolated API server and etcd binaries for Kubernetes 1.37. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. CI runs the full race suite on 1.37 and repeats the API server tests on 1.35 and 1.36 without the race detector. Run `make test-1.35` or `make test-1.36` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior. Include new suites that depend on Kubernetes in the `test-compat` package list.
-
-Regenerate CRDs, DeepCopy methods and RBAC from their Go declarations with `make generate manifests`. Review generated changes and include them in the same pull request. `make verify` checks for drift.
+Use `optest` to drive reconciliation deterministically and `make test` for the API server, standalone and integration scenarios. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. For a schema change also test the oldest and newest supported Kubernetes versions. After changing Go declarations run `make generate manifests` and include the output. `make verify` checks for drift. Include new suites that depend on Kubernetes in the `test-compat` package list. See [running checks](CONTRIBUTING.md#running-checks) for the full local check list and [setup](CONTRIBUTING.md#set-up-a-checkout) for the tool versions.
 
 ## Release examples
 
