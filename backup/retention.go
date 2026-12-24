@@ -228,10 +228,7 @@ func (r *Reconciler) deleteStored(ctx context.Context, b *v1alpha1.MinecraftBack
 		}
 		return nil
 	}
-	if err := store.Delete(ctx, archive.Key); err != nil {
-		return fmt.Errorf("deleting the archive: %w", err)
-	}
-	return nil
+	return store.Delete(ctx, archive.Key)
 }
 
 // Offline snapshots also say CapturedByOperator, but CSI never starts a

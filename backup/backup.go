@@ -207,7 +207,7 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		}
 		if uploadID == "" {
 			if uploadID, err = store.StartUpload(ctx, staging); err != nil {
-				return ctrl.Result{}, fmt.Errorf("starting the upload: %w", err)
+				return ctrl.Result{}, err
 			}
 		}
 	}

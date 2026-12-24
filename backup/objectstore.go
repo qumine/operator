@@ -115,7 +115,7 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 
 func (r *Reconciler) cleanupPublication(ctx context.Context, b *v1alpha1.MinecraftBackup, store Bucket, staging string) error {
 	if err := store.Delete(ctx, staging); err != nil {
-		return fmt.Errorf("deleting the staged archive: %w", err)
+		return err
 	}
 	verifyJob := &batchv1.Job{Namespace: r.OperatorNamespace, Name: verifyJobName(b)}
 	return client.IgnoreNotFound(r.Delete(ctx, verifyJob, client.PropagationPolicy(metav1.DeletePropagationBackground)))
