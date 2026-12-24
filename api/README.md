@@ -44,7 +44,7 @@ The [lifecycle guide](../docs/lifecycle.md) describes `status.phase`, including 
 |---|---|---|
 | You (kubectl, GitOps, a UI) | `MinecraftServer`, `MinecraftBackup`, `MinecraftRestore` status | their spec |
 | Cluster admin | | classes, catalogs, backup locations |
-| Operator | servers, classes, catalogs, backup locations, Gateways, route status, agent status (polled) | StatefulSet (0/1 replicas), PVC, ConfigMaps, Services, NetworkPolicies, `MinecraftRoute` spec, backup/restore/verification Jobs, all `qumine.io` status |
+| Operator | servers, classes, catalogs, backup locations, Gateways, route status, agent status (polled) | StatefulSet (0/1 replicas), PVC, ConfigMaps, Secrets, Services, NetworkPolicies, operation Leases, files Pod, VolumeSnapshots, `MinecraftRoute` spec, Jobs for backups, restores, verification and content checks, its own `MinecraftBackup` and `MinecraftRestore` objects, all `qumine.io` status. See [objects of a server](../docs/controllers.md#objects-of-a-server) |
 | Gateway | `MinecraftRoute`, `Gateway`, `Service`, `EndpointSlice` | route status (`parents` with per-parent `conflictedHostnames`, `wakeRequests`, `activity`) |
 | Agent (in the server Pod) | its mounted config | nothing in Kubernetes; the Pod has no service account token |
 
