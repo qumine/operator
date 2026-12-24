@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -154,8 +153,6 @@ func VerifyMain(ctx context.Context, getenv func(string) string, stdout, stderr 
 }
 
 func verifyFromEnv(ctx context.Context, getenv func(string) string) VerifyResult {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
-	defer cancel()
 	store, err := objectstore.New(objectstore.Config{
 		Endpoint:  getenv(EnvS3Endpoint),
 		Bucket:    getenv(EnvS3Bucket),
