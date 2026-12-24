@@ -85,10 +85,6 @@ type Presigner interface {
 	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
-type authorizer interface {
-	Authorize(r *http.Request, verb, resource, subresource string) error
-}
-
 type Server struct {
 	Client client.Client
 	// APIReader reads, uncached, what decides whether a files Pod may use
@@ -97,8 +93,6 @@ type Server struct {
 	Agents      *agent.Keyring
 	AgentClient agentClient
 	Stores      func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (Presigner, error)
-	// authorizer replaces the TokenReview and SubjectAccessReview in tests.
-	authorizer authorizer
 }
 
 func (s *Server) Handler() http.Handler {
@@ -157,14 +151,6 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func (s *Server) authorize(r *http.Request, resource, subresource string, verbs ...string) error {
 	if len(verbs) == 0 {
 		return &httpError{http.StatusForbidden, "no permissions requested"}
-	}
-	if s.authorizer != nil {
-		for _, verb := range verbs {
-			if err := s.authorizer.Authorize(r, verb, resource, subresource); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {

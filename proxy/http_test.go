@@ -89,6 +89,7 @@ func send(t *testing.T, method, u string, header http.Header) (testResponse, err
 	if header != nil {
 		req.Header = header.Clone()
 	}
+	req.Header.Set("Authorization", "Bearer t")
 	// No redirects followed and no Accept-Encoding added: the test sees
 	// what the proxy sent.
 	c := &http.Client{Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true},
@@ -118,7 +119,6 @@ func TestHTTP(t *testing.T) {
 	})
 	base := httpProxy(t, nil, webServer(mapPort(b.port)), localPod(server("srv")))
 	resp, err := send(t, http.MethodGet, base+strconv.Itoa(int(b.port))+"/maps/world/tiles/1.json?x=1&y=-2", http.Header{
-		"Authorization":   {"Bearer user-token"},
 		"Cookie":          {"session=app"},
 		"Accept-Encoding": {"gzip"},
 		"If-None-Match":   {`"v0"`},
@@ -378,8 +378,10 @@ func TestHTTPTimeouts(t *testing.T) {
 				mux := http.NewServeMux()
 				mux.HandleFunc("GET /v1/namespaces/{ns}/servers/{name}/http/{port}/{path...}", s.serverHTTP(dial))
 				rec := httptest.NewRecorder()
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/namespaces/t/servers/srv/http/map/", nil)
+				req.Header.Set("Authorization", "Bearer t")
 				start := time.Now()
-				mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/namespaces/t/servers/srv/http/map/", nil))
+				mux.ServeHTTP(rec, req)
 				if rec.Code != http.StatusGatewayTimeout || strings.Contains(rec.Body.String(), "10.1.2.3") {
 					t.Errorf("GET: %d %s", rec.Code, rec.Body)
 				}

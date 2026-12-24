@@ -21,24 +21,6 @@ import (
 	"github.com/qumine/operator/agent"
 )
 
-// reviews records every access review and denies the ones listed.
-type reviews struct {
-	mu     sync.Mutex
-	asked  []string
-	denied map[string]bool
-}
-
-func (a *reviews) Authorize(_ *http.Request, verb, resource, sub string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	review := verb + " " + resource + "/" + sub
-	a.asked = append(a.asked, review)
-	if a.denied[review] {
-		return &httpError{http.StatusForbidden, "denied"}
-	}
-	return nil
-}
-
 // filesAgent answers like the agent's file API: a write or an operation
 // with 204, a read with the file, both with the file's version as ETag.
 type filesAgent struct {
@@ -68,8 +50,8 @@ func (a *filesAgent) Proxy(_ context.Context, ep agent.Endpoint, method, path st
 func serveFiles(t *testing.T, denied map[string]bool, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
 	t.Helper()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
-	ag, rv := &filesAgent{}, &reviews{denied: denied}
-	s := &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag, authorizer: rv}
+	ag, rv := &filesAgent{}, &reviews{Client: c, denied: denied}
+	s := &Server{Client: rv, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts, ag, rv

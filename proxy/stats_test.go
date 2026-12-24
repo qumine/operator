@@ -30,14 +30,16 @@ import (
 func statsServer(t *testing.T, ag agentClient, denied map[string]bool, objs ...client.Object) *Server {
 	t.Helper()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).Build()
-	return &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
-		AgentClient: ag, authorizer: allow{denied: denied}}
+	return &Server{Client: &reviews{Client: c, denied: denied}, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
+		AgentClient: ag}
 }
 
 func get(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer t")
+	s.Handler().ServeHTTP(rec, req)
 	return rec
 }
 
