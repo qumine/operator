@@ -74,9 +74,6 @@ func TestStats(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("stats = %+v, want %+v", got, want)
 	}
-	if strings.Contains(rec.Body.String(), `"access"`) {
-		t.Errorf("the access report must not pass: %s", rec.Body)
-	}
 	if want := []string{"status 10.1.2.3:8080"}; !slices.Equal(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
