@@ -134,7 +134,7 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	}
 	limit := workload.Limit(srv, vol)
 	maxBytes := limit.Value()
-	captured, err := r.capture(ctx, b, srv, class, vol, store, staging, maxBytes)
+	captured, err := r.capture(ctx, b, srv, class, vol, newStagedUpload(store, staging, maxBytes))
 	if errors.Is(err, errUploadGone) {
 		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, err.Error())
 	}
@@ -163,121 +163,141 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	return size, true, nil
 }
 
-func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	class *v1alpha1.MinecraftServerClass, vol workload.Volume, store Bucket, staging string, maxBytes int64) (bool, error) {
-	// At most maxParts URLs: Job requests travel in a Secret (1 MiB).
-	size := int64(partSize)
-	if parts := (maxBytes + size - 1) / size; parts > maxParts {
-		size = (maxBytes + maxParts - 1) / maxParts
-	}
-	// Checked only where parts are requested: a capture that has its parts
-	// goes on when its volume grows past the limit.
-	overLimit := func() error {
-		abortUploads(ctx, store, staging)
-		return r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, fmt.Sprintf(
-			"the server's volume of %s is larger than the %s an object-store backup holds (%d parts of at most %s)",
-			resource.NewQuantity(maxBytes, resource.BinarySI), resource.NewQuantity(maxParts*agentv1.MaxPartSize, resource.BinarySI),
-			maxParts, resource.NewQuantity(agentv1.MaxPartSize, resource.BinarySI)))
-	}
-	parts := int((maxBytes + size - 1) / size)
-	upload := func() (agentv1.Upload, error) {
-		uploadID, err := currentUpload(ctx, store, staging, b)
-		if err != nil {
-			return agentv1.Upload{}, err
-		}
-		if uploadID == "" {
-			return agentv1.Upload{}, errUploadGone
-		}
-		urls, err := store.PresignParts(ctx, staging, uploadID, parts, uploadURLTTL)
-		return agentv1.Upload{PartURLs: urls, PartSize: size, MaxBytes: maxBytes}, err
-	}
+// stagedUpload is a backup's multipart upload to its staging key.
+type stagedUpload struct {
+	store    Bucket
+	key      string
+	partSize int64
+	maxBytes int64
+}
 
+// newStagedUpload picks a part size for at most maxParts URLs: Job requests
+// travel in a Secret (1 MiB).
+func newStagedUpload(store Bucket, key string, maxBytes int64) stagedUpload {
+	u := stagedUpload{store: store, key: key, partSize: partSize, maxBytes: maxBytes}
+	if u.parts() > maxParts {
+		u.partSize = (maxBytes + maxParts - 1) / maxParts
+	}
+	return u
+}
+
+func (u stagedUpload) parts() int64 { return (u.maxBytes + u.partSize - 1) / u.partSize }
+
+// presign signs the part URLs a capture uploads to.
+func (u stagedUpload) presign(ctx context.Context, b *v1alpha1.MinecraftBackup) (agentv1.Upload, error) {
+	id, err := currentUpload(ctx, u.store, u.key, b)
+	if err != nil {
+		return agentv1.Upload{}, err
+	}
+	if id == "" {
+		return agentv1.Upload{}, errUploadGone
+	}
+	urls, err := u.store.PresignParts(ctx, u.key, id, int(u.parts()), uploadURLTTL)
+	return agentv1.Upload{PartURLs: urls, PartSize: u.partSize, MaxBytes: u.maxBytes}, err
+}
+
+// problem says why the volume is too large to upload. It is checked only
+// where parts are requested: a capture that has its parts goes on when its
+// volume grows past the limit.
+func (u stagedUpload) problem() string {
+	if u.partSize <= agentv1.MaxPartSize {
+		return ""
+	}
+	return fmt.Sprintf("the server's volume of %s is larger than the %s an object-store backup holds (%d parts of at most %s)",
+		resource.NewQuantity(u.maxBytes, resource.BinarySI), resource.NewQuantity(maxParts*agentv1.MaxPartSize, resource.BinarySI),
+		maxParts, resource.NewQuantity(agentv1.MaxPartSize, resource.BinarySI))
+}
+
+// failCapture aborts the upload and fails b.
+func (r *Reconciler) failCapture(ctx context.Context, b *v1alpha1.MinecraftBackup, u stagedUpload, msg string) error {
+	abortUploads(ctx, u.store, u.key)
+	return r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, msg)
+}
+
+// capture reports whether every part of the server's data is uploaded.
+func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, u stagedUpload) (bool, error) {
 	pod, err := workload.ServerPod(ctx, r.APIReader, srv)
 	if err != nil {
 		return false, err
 	}
 	if b.Status.CapturedBy == v1alpha1.BackupCapturedByAgent {
-		ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
-		if err != nil || !workload.Ready(pod) {
-			abortUploads(ctx, store, staging)
-			return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the server stopped during the backup")
-		}
-		if b.Annotations[annAgentStarted] == "" {
-			if size > agentv1.MaxPartSize {
-				return false, overLimit()
-			}
-			up, err := upload()
-			if err != nil {
-				return false, err
-			}
-			origin, err := uploadOrigin(up.PartURLs)
-			if err != nil {
-				return false, err
-			}
-			if err := r.pinUploadOrigin(ctx, srv, string(b.UID), origin); err != nil {
-				return false, err
-			}
-			if _, err := r.AgentClient.StartBackup(ctx, ep, agentv1.BackupRequest{ID: string(b.UID), Upload: up}); err != nil {
-				// Secret projections arrive asynchronously on existing Pods.
-				if status, ok := errors.AsType[*agent.StatusError](err); ok && status.Code == http.StatusConflict {
-					return false, nil
-				}
-				return false, fmt.Errorf("starting the backup on the agent: %w", err)
-			}
-			return false, r.setAnnotation(ctx, b, annAgentStarted)
-		}
-		op, err := r.AgentClient.GetBackup(ctx, ep, string(b.UID))
-		switch {
-		case errors.Is(err, agent.ErrNotFound):
-			abortUploads(ctx, store, staging)
-			return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the agent restarted during the backup")
-		case err != nil:
-			return false, err
-		case op.Phase == agentv1.PhaseFailed:
-			abortUploads(ctx, store, staging)
-			return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the agent failed: "+op.Message)
-		}
-		return op.Phase == agentv1.PhaseSucceeded, nil
+		return r.captureThroughAgent(ctx, b, srv, pod, u)
 	}
+	return r.captureStopped(ctx, b, srv, class, vol, pod, u)
+}
 
-	// The server controller keeps the server stopped while the Job runs.
+// captureThroughAgent has the agent of the running server upload its data.
+func (r *Reconciler) captureThroughAgent(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
+	pod *corev1.Pod, u stagedUpload) (bool, error) {
+	ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
+	if err != nil || !workload.Ready(pod) {
+		return false, r.failCapture(ctx, b, u, "the server stopped during the backup")
+	}
+	if b.Annotations[annAgentStarted] == "" {
+		return false, r.startOnAgent(ctx, b, srv, ep, u)
+	}
+	op, err := r.AgentClient.GetBackup(ctx, ep, string(b.UID))
+	switch {
+	case errors.Is(err, agent.ErrNotFound):
+		return false, r.failCapture(ctx, b, u, "the agent restarted during the backup")
+	case err != nil:
+		return false, err
+	case op.Phase == agentv1.PhaseFailed:
+		return false, r.failCapture(ctx, b, u, "the agent failed: "+op.Message)
+	}
+	return op.Phase == agentv1.PhaseSucceeded, nil
+}
+
+func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
+	ep agent.Endpoint, u stagedUpload) error {
+	if msg := u.problem(); msg != "" {
+		return r.failCapture(ctx, b, u, msg)
+	}
+	up, err := u.presign(ctx, b)
+	if err != nil {
+		return err
+	}
+	origin, err := uploadOrigin(up.PartURLs)
+	if err != nil {
+		return err
+	}
+	if err := r.pinUploadOrigin(ctx, srv, string(b.UID), origin); err != nil {
+		return err
+	}
+	if _, err := r.AgentClient.StartBackup(ctx, ep, agentv1.BackupRequest{ID: string(b.UID), Upload: up}); err != nil {
+		// Secret projections arrive asynchronously on existing Pods.
+		if status, ok := errors.AsType[*agent.StatusError](err); ok && status.Code == http.StatusConflict {
+			return nil
+		}
+		return fmt.Errorf("starting the backup on the agent: %w", err)
+	}
+	return r.setAnnotation(ctx, b, annAgentStarted)
+}
+
+// captureStopped has a Job upload the stopped server's volume. The server
+// controller keeps the server stopped while the Job runs.
+func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (bool, error) {
 	name := CaptureJobName(b)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: b.Namespace, Name: name}, &batchv1.Job{})
 	if err != nil {
 		return false, err
 	}
-	if !started && size > agentv1.MaxPartSize {
-		return false, overLimit()
-	}
-	if pod != nil {
-		if !started {
-			return false, nil // the server stops before the Job starts
-		}
-		abortUploads(ctx, store, staging)
-		return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the server started while the backup Job read its volume")
+	if started && pod != nil {
+		return false, r.failCapture(ctx, b, u, "the server started while the backup Job read its volume")
 	}
 	if !started {
+		if msg := u.problem(); msg != "" {
+			return false, r.failCapture(ctx, b, u, msg)
+		}
+		if pod != nil {
+			return false, nil // the server stops before the Job starts
+		}
 		if alone, err := r.volumeAlone(ctx, srv); err != nil || !alone {
 			return false, err
 		}
-		// The part URLs are signed once, for the request Secret.
-		up, err := upload()
-		if err != nil {
-			return false, err
-		}
-		labels := job.PodLabels(string(srv.UID), srv.Name, string(b.UID))
-		secret, err := job.RequestSecret(name, b.Namespace, b, backupGVK, labels, agentv1.JobRequest{
-			Backup: &agentv1.BackupRequest{ID: string(b.UID), Upload: up},
-		})
-		if err != nil {
-			return false, err
-		}
-		origin, err := uploadOrigin(up.PartURLs)
-		if err != nil {
-			return false, err
-		}
-		secret.Data[originKey] = []byte(origin)
-		if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
+		if err := r.createCaptureRequest(ctx, b, srv, name, u); err != nil {
 			return false, err
 		}
 	}
@@ -300,23 +320,43 @@ func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, s
 		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: name, Key: originKey}},
 	})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, captureJob, time.Now())
-	switch {
-	case err != nil:
+	if err != nil || state == job.Running {
 		return false, err
-	case state == job.Running:
-		return false, nil
-	case state == job.Failed:
-		abortUploads(ctx, store, staging)
-		var res agentv1.JobResult
-		_ = json.Unmarshal([]byte(msg), &res)
-		return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the backup Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
 	}
 	var res agentv1.JobResult
-	if err := json.Unmarshal([]byte(msg), &res); err != nil || res.Phase != agentv1.PhaseSucceeded {
-		abortUploads(ctx, store, staging)
-		return false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the backup Job "+job.Unsucceeded(res))
+	parseErr := json.Unmarshal([]byte(msg), &res)
+	if state == job.Failed {
+		return false, r.failCapture(ctx, b, u, "the backup Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
+	}
+	if parseErr != nil || res.Phase != agentv1.PhaseSucceeded {
+		return false, r.failCapture(ctx, b, u, "the backup Job "+job.Unsucceeded(res))
 	}
 	return true, nil
+}
+
+// createCaptureRequest signs the part URLs once, for the capture Job's
+// request Secret.
+func (r *Reconciler) createCaptureRequest(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer, name string, u stagedUpload) error {
+	up, err := u.presign(ctx, b)
+	if err != nil {
+		return err
+	}
+	labels := job.PodLabels(string(srv.UID), srv.Name, string(b.UID))
+	secret, err := job.RequestSecret(name, b.Namespace, b, backupGVK, labels, agentv1.JobRequest{
+		Backup: &agentv1.BackupRequest{ID: string(b.UID), Upload: up},
+	})
+	if err != nil {
+		return err
+	}
+	origin, err := uploadOrigin(up.PartURLs)
+	if err != nil {
+		return err
+	}
+	secret.Data[originKey] = []byte(origin)
+	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
 }
 
 var errUploadGone = errors.New("the upload no longer exists")

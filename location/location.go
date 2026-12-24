@@ -103,61 +103,14 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	before := loc.Status.DeepCopy()
 	loc.Status.ObservedGeneration = loc.Generation
 	next := readyRecheck
-	var store Bucket
 	switch loc.Spec.Method {
 	case v1alpha1.BackupObjectStore:
-		if s, err := r.Stores(ctx, &loc); err != nil {
-			setReady(&loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonCredentialsMissing, err.Error())
-		} else if err := s.Check(ctx); err != nil {
-			setReady(&loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonBucketUnreachable, err.Error())
-		} else {
-			store = s
-			setReady(&loc, metav1.ConditionTrue, "Ready", "the bucket is reachable")
+		if store := r.reachableBucket(ctx, &loc); store != nil {
+			next = r.sweepWhenDue(ctx, &loc, store)
 		}
 	case v1alpha1.BackupVolumeSnapshot:
-		msg := "volume snapshots use the driver's default class"
-		status, reason := metav1.ConditionTrue, "Ready"
-		name := loc.Spec.VolumeSnapshotClassName
-		switch _, err := r.RESTMapper().RESTMapping(kube.VolumeSnapshotGVK.GroupKind(), kube.VolumeSnapshotGVK.Version); {
-		case meta.IsNoMatchError(err):
-			status, reason, msg = metav1.ConditionFalse, v1alpha1.BackupLocationReasonSnapshotClassNotFound,
-				"the VolumeSnapshot API (snapshot.storage.k8s.io/v1) is not installed"
-		case err != nil:
+		if err := r.checkSnapshotClass(ctx, &loc); err != nil {
 			return ctrl.Result{}, err
-		case name != nil:
-			vsc := &unstructured.Unstructured{}
-			vsc.SetGroupVersionKind(kube.VolumeSnapshotClassGVK)
-			found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(*name)}, vsc)
-			switch {
-			case meta.IsNoMatchError(err) || err == nil && !found:
-				status, reason, msg = metav1.ConditionFalse, v1alpha1.BackupLocationReasonSnapshotClassNotFound, fmt.Sprintf("VolumeSnapshotClass %q does not exist", *name)
-			case err != nil:
-				return ctrl.Result{}, err
-			default:
-				msg = fmt.Sprintf("VolumeSnapshotClass %q exists", *name)
-			}
-		}
-		setReady(&loc, status, reason, msg)
-	}
-
-	if store != nil {
-		due := loc.Status.LastSweepTime == nil || time.Since(loc.Status.LastSweepTime.Time) >= sweepInterval
-		if due {
-			orphans, err := r.sweep(ctx, &loc, store)
-			if err != nil {
-				kube.SetCondition(&loc.Status.Conditions, loc.Generation, v1alpha1.BackupLocationConditionSwept, metav1.ConditionFalse,
-					v1alpha1.BackupLocationReasonSweepFailed, err.Error())
-			} else {
-				loc.Status.LastSweepTime = new(metav1.Now())
-				loc.Status.OrphanedArchives = int64(orphans)
-				kube.SetCondition(&loc.Status.Conditions, loc.Generation, v1alpha1.BackupLocationConditionSwept, metav1.ConditionTrue,
-					"Swept", fmt.Sprintf("%d archives without a backup are kept until they expire", orphans))
-			}
-		}
-		if loc.Status.LastSweepTime != nil {
-			if wait := sweepInterval - time.Since(loc.Status.LastSweepTime.Time); wait < next && wait > 0 {
-				next = wait
-			}
 		}
 	}
 	if !equality.Semantic.DeepEqual(before, &loc.Status) {
@@ -166,6 +119,74 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		}
 	}
 	return ctrl.Result{RequeueAfter: next}, nil
+}
+
+// reachableBucket reports whether the location's bucket is ready, and
+// returns nil when it is not.
+func (r *Reconciler) reachableBucket(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) Bucket {
+	store, err := r.Stores(ctx, loc)
+	if err != nil {
+		setReady(loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonCredentialsMissing, err.Error())
+		return nil
+	}
+	if err := store.Check(ctx); err != nil {
+		setReady(loc, metav1.ConditionFalse, v1alpha1.BackupLocationReasonBucketUnreachable, err.Error())
+		return nil
+	}
+	setReady(loc, metav1.ConditionTrue, "Ready", "the bucket is reachable")
+	return store
+}
+
+// checkSnapshotClass reports whether a VolumeSnapshot location is ready: the
+// API is installed, and so is the class the location names, if any.
+func (r *Reconciler) checkSnapshotClass(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) error {
+	const missing = v1alpha1.BackupLocationReasonSnapshotClassNotFound
+	if _, err := r.RESTMapper().RESTMapping(kube.VolumeSnapshotGVK.GroupKind(), kube.VolumeSnapshotGVK.Version); meta.IsNoMatchError(err) {
+		setReady(loc, metav1.ConditionFalse, missing, "the VolumeSnapshot API (snapshot.storage.k8s.io/v1) is not installed")
+		return nil
+	} else if err != nil {
+		return err
+	}
+	name := loc.Spec.VolumeSnapshotClassName
+	if name == nil {
+		setReady(loc, metav1.ConditionTrue, "Ready", "volume snapshots use the driver's default class")
+		return nil
+	}
+	vsc := &unstructured.Unstructured{}
+	vsc.SetGroupVersionKind(kube.VolumeSnapshotClassGVK)
+	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(*name)}, vsc)
+	if err != nil && !meta.IsNoMatchError(err) {
+		return err
+	}
+	if !found {
+		setReady(loc, metav1.ConditionFalse, missing, fmt.Sprintf("VolumeSnapshotClass %q does not exist", *name))
+		return nil
+	}
+	setReady(loc, metav1.ConditionTrue, "Ready", fmt.Sprintf("VolumeSnapshotClass %q exists", *name))
+	return nil
+}
+
+// sweepWhenDue sweeps store once per sweepInterval, and returns when to
+// reconcile the location next.
+func (r *Reconciler) sweepWhenDue(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation, store Bucket) time.Duration {
+	if last := loc.Status.LastSweepTime; last == nil || time.Since(last.Time) >= sweepInterval {
+		orphans, err := r.sweep(ctx, loc, store)
+		if err != nil {
+			kube.SetCondition(&loc.Status.Conditions, loc.Generation, v1alpha1.BackupLocationConditionSwept, metav1.ConditionFalse,
+				v1alpha1.BackupLocationReasonSweepFailed, err.Error())
+		} else {
+			loc.Status.LastSweepTime = new(metav1.Now())
+			loc.Status.OrphanedArchives = int64(orphans)
+			kube.SetCondition(&loc.Status.Conditions, loc.Generation, v1alpha1.BackupLocationConditionSwept, metav1.ConditionTrue,
+				"Swept", fmt.Sprintf("%d archives without a backup are kept until they expire", orphans))
+		}
+	}
+	if last := loc.Status.LastSweepTime; last != nil {
+		if wait := sweepInterval - time.Since(last.Time); wait > 0 {
+			return min(wait, readyRecheck)
+		}
+	}
+	return readyRecheck
 }
 
 func setReady(loc *v1alpha1.MinecraftBackupLocation, status metav1.ConditionStatus, reason, msg string) {

@@ -8,7 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	api "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/sandbox"
@@ -65,12 +65,12 @@ func checkBlueMap(ctx context.Context, address string) error {
 }
 
 func (b *statusBuilder) blueMapReady() {
-	const typ = api.ServerConditionBlueMapReady
+	const typ = v1alpha1.ServerConditionBlueMapReady
 	if b.srv.Spec.BlueMap == nil {
 		meta.RemoveStatusCondition(&b.next.Conditions, typ)
 		return
 	}
-	ready := meta.FindStatusCondition(b.next.Conditions, api.ServerConditionReady)
+	ready := meta.FindStatusCondition(b.next.Conditions, v1alpha1.ServerConditionReady)
 	switch {
 	case ready.Status != metav1.ConditionTrue:
 		b.setCondition(typ, metav1.ConditionFalse, ready.Reason, ready.Message)

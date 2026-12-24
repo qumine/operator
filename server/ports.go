@@ -207,6 +207,22 @@ func bedrockPodFor(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	return bedrockPod{env: env}
 }
 
+// templateBedrockPod is what the Pod of tmpl needs to serve Bedrock players.
+func templateBedrockPod(srv *v1alpha1.MinecraftServer, obs *observed, plan *updatePlan, tmpl appliedTemplate) bedrockPod {
+	if tmpl.applied == nil {
+		return bedrockPodFor(srv, obs.class, obs.svc)
+	}
+	if tmpl.applied.Runtime.Type == runtimev1.SoftwareBedrock {
+		return nativeBedrockPod(tmpl.applied.Server, obs.class, obs.svc)
+	}
+	if srv.Spec.Bedrock != nil && (slices.ContainsFunc(tmpl.applied.Server.Addons, resolve.IsLegacyGeyser) || !plan.full && !plan.same) {
+		// The translator, its backend and its authentication settings must
+		// roll together, even if a content check or backup delays the update.
+		return bedrockPod{env: templateBedrockEnv(obs.sts)}
+	}
+	return bedrockPodFor(srv, obs.class, obs.svc)
+}
+
 func serviceType(typ corev1.ServiceType) corev1.ServiceType {
 	return cmp.Or(typ, corev1.ServiceTypeLoadBalancer)
 }

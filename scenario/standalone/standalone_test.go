@@ -17,7 +17,7 @@ import (
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/qumine/operator/agent"
-	api "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/server"
@@ -67,13 +67,13 @@ func TestStandaloneOperator(t *testing.T) {
 	}()
 	class := optest.Class()
 	class.Spec.CatalogName = "local"
-	class.Spec.Exposure = &api.Exposure{Service: &api.ExposureService{Type: corev1.ServiceTypeNodePort}}
+	class.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: corev1.ServiceTypeNodePort}}
 	const nativeImage = "registry.example.org/qumine/server@sha256:813abca1be368a8cf134bace53cf1e6cea655322efcf75cb98a4d270a7a1b67a"
-	catalog := &api.MinecraftRuntimeCatalog{Name: "local", Spec: api.MinecraftRuntimeCatalogSpec{Images: []api.RuntimeImage{
-		{Type: api.SoftwarePaper, Version: "1.21.1", Image: optest.OlderPaper, DataVersion: 3955},
-		{Type: api.SoftwarePaper, Version: "26.4", Image: optest.PaperImage, DataVersion: 5136},
-		{Type: api.SoftwareBedrock, Version: "1.26.71.1", Image: nativeImage},
-		{Type: api.SoftwarePumpkin, Version: "26.4", Image: nativeImage},
+	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "local", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
+		{Type: v1alpha1.SoftwarePaper, Version: "1.21.1", Image: optest.OlderPaper, DataVersion: 3955},
+		{Type: v1alpha1.SoftwarePaper, Version: "26.4", Image: optest.PaperImage, DataVersion: 5136},
+		{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1", Image: nativeImage},
+		{Type: v1alpha1.SoftwarePumpkin, Version: "26.4", Image: nativeImage},
 	}}}
 	srv := optest.NewServer("direct", class.Name)
 	srv.Spec.Hostnames = nil
@@ -83,17 +83,17 @@ func TestStandaloneOperator(t *testing.T) {
 	direct.Spec.Exposure.Service.Type = corev1.ServiceTypeLoadBalancer
 	bedrock := optest.NewServer("bedrock", direct.Name)
 	bedrock.Spec.Hostnames = nil
-	bedrock.Spec.BedrockPacks = []api.BedrockPack{{URL: "https://packs.example.org/fixture.mcpack", Checksum: api.Checksum("sha256:" + strings.Repeat("a", 64))}}
-	bedrock.Spec.Software = api.Software{Type: api.SoftwareBedrock, Version: "1.26.71.1"}
+	bedrock.Spec.BedrockPacks = []v1alpha1.BedrockPack{{URL: "https://packs.example.org/fixture.mcpack", Checksum: v1alpha1.Checksum("sha256:" + strings.Repeat("a", 64))}}
+	bedrock.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1"}
 	pumpkin := optest.NewServer("pumpkin", class.Name)
 	pumpkin.Spec.Hostnames = nil
-	pumpkin.Spec.Software = api.Software{Type: api.SoftwarePumpkin, Version: "26.4"}
+	pumpkin.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwarePumpkin, Version: "26.4"}
 	for _, obj := range []client.Object{&corev1.Namespace{Name: srv.Namespace}, catalog, class, srv, direct, bedrock, pumpkin} {
 		if err := mgr.GetClient().Create(ctx, obj); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, game := range []*api.MinecraftServer{srv, bedrock, pumpkin} {
+	for _, game := range []*v1alpha1.MinecraftServer{srv, bedrock, pumpkin} {
 		key := client.ObjectKeyFromObject(game)
 		err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 20*time.Second, true, func(ctx context.Context) (bool, error) {
 			var svc corev1.Service

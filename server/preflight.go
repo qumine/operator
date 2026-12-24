@@ -121,24 +121,19 @@ func (r *Reconciler) checkContent(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return nil
 	}
 	var result agentv1.JobResult
-	if json.Unmarshal([]byte(msg), &result) == nil {
-		if state == job.Succeeded && result.Phase == agentv1.PhaseSucceeded {
-			if !p.desired.Runtime.Resolve {
-				return nil
-			}
-			if rt := result.Runtime; rt != nil && rt.JavaMajor == p.desired.Server.Software.JavaMajor() {
-				base := resolve.RuntimeStatus(p.desired.Runtime)
-				selected := v1alpha1.RuntimeStatus{Type: v1alpha1.SoftwareType(rt.Type), Version: v1alpha1.GameVersion(rt.Version), Image: base.Image, DataVersion: rt.DataVersion, LoaderVersion: rt.LoaderVersion, Build: rt.Build, InstallSHA256: rt.InstallSHA256}
-				if resolve.ValidSelection(srv.Spec.Software, base, selected) {
-					p.checked = &selected
-					return nil
-				}
-			}
-			msg = "the runtime check did not return a matching installation pin"
-		} else {
-			msg = result.Message
+	parsed := json.Unmarshal([]byte(msg), &result) == nil
+	switch {
+	case parsed && state == job.Succeeded && result.Phase == agentv1.PhaseSucceeded:
+		if !p.desired.Runtime.Resolve {
+			return nil
 		}
-	} else if state == job.Succeeded {
+		if p.checked = checkedRuntime(srv, p.desired, result); p.checked != nil {
+			return nil
+		}
+		msg = "the runtime check did not return a matching installation pin"
+	case parsed:
+		msg = result.Message
+	case state == job.Succeeded:
 		msg = job.NoResult
 	}
 	p.checkReason = v1alpha1.ServerReasonContentCheckFailed
@@ -147,6 +142,24 @@ func (r *Reconciler) checkContent(ctx context.Context, srv *v1alpha1.MinecraftSe
 		p.checkMessage += ". The previous configuration was kept"
 	}
 	return nil
+}
+
+// checkedRuntime is the installation a check Job resolved for desired, nil
+// unless it matches the approved request.
+func checkedRuntime(srv *v1alpha1.MinecraftServer, desired *resolve.Applied, result agentv1.JobResult) *v1alpha1.RuntimeStatus {
+	rt := result.Runtime
+	if rt == nil || rt.JavaMajor != desired.Server.Software.JavaMajor() {
+		return nil
+	}
+	base := resolve.RuntimeStatus(desired.Runtime)
+	selected := v1alpha1.RuntimeStatus{
+		Type: v1alpha1.SoftwareType(rt.Type), Version: v1alpha1.GameVersion(rt.Version), Image: base.Image,
+		DataVersion: rt.DataVersion, LoaderVersion: rt.LoaderVersion, Build: rt.Build, InstallSHA256: rt.InstallSHA256,
+	}
+	if !resolve.ValidSelection(srv.Spec.Software, base, selected) {
+		return nil
+	}
+	return &selected
 }
 
 func checkServerUID(o client.Object) []string {

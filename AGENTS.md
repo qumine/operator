@@ -11,7 +11,7 @@ Read the [quickstart](docs/quickstart.md) and the nearest tests. Check `git stat
 | Change | Start here | Important neighboring code |
 |---|---|---|
 | CRD schema or defaults | `api/qumine/v1alpha1/` | `api/test/`, `resolve/`, [API guide](api/README.md) |
-| Provisioning, sleep or wake | `server/reconcile.go`, `server/lifecycle.go` | `server/status.go`, `workload/`, [lifecycle](docs/lifecycle.md) |
+| Provisioning, sleep or wake | `server/reconcile.go`, `server/converge.go`, `server/lifecycle.go` | `server/status.go`, `workload/`, [lifecycle](docs/lifecycle.md) |
 | Storage and backups | `backup/`, `restore/`, `queue/` | `job/`, `objectstore/`, [backup mechanics](docs/backups.md) |
 | Console, stats and files | `proxy/`, `agent/` | `sandbox/`, `config/rbac/` |
 | Controller wiring and installation | `cmd/operator/`, `config/` | `charts/operator/`, `scenario/` |

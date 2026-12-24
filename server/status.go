@@ -11,12 +11,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
-	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
@@ -231,301 +228,65 @@ func (b *statusBuilder) updatePending(pending, platformOnly bool) {
 	b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, reason, msg)
 }
 
-func (b *statusBuilder) routable(hostnames []string, port int32) {
-	b.next.Addresses = nil
-	set := func(status metav1.ConditionStatus, reason, msg string) {
-		b.setCondition(v1alpha1.ServerConditionRoutable, status, reason, msg)
-	}
-	switch {
-	case resolve.ServiceExposure(b.obs.class) != nil:
-		b.serviceRoutable(set)
-		return
-	case resolve.Gateway(b.obs.class) == nil:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNotExposed, fmt.Sprintf(
-			"the class does not expose servers; Pods in namespace %s reach it at %s.%s.svc:%d",
-			b.srv.Namespace, ServiceName(b.srv), b.srv.Namespace, gamePort(b.srv)))
+// upgrade ends the recorded rollback point once the Pod on tmpl accepts
+// players or another selection is applied, and until then records whether
+// tmpl's content was attempted.
+func (b *statusBuilder) upgrade(tmpl appliedTemplate) {
+	u, pod := b.next.Upgrade, b.obs.pod
+	if u == nil {
 		return
 	}
-	if len(hostnames) == 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoHostnames, "the server has no hostnames")
+	if tmpl.applied == nil || u.TargetHash != tmpl.applied.SelectionSHA256() {
+		b.next.Upgrade = nil
 		return
 	}
-	addresses, conflicts, failure := b.listenerAddresses(nativeBedrock(b.srv), port)
-	b.next.Addresses = addresses
-	if failure != nil {
-		reason := v1alpha1.ServerReasonRouteNotAccepted
-		if failure.Reason == gatewayv1alpha1.RouteReasonHostnameConflict {
-			reason = v1alpha1.ServerReasonHostnameConflict
-		}
-		set(metav1.ConditionFalse, reason, cmp.Or(failure.Message, "waiting for the gateway to serve the route"))
+	if pod == nil || pod.Annotations[AnnotationConfigHash] != tmpl.hash {
 		return
 	}
-	if len(conflicts) > 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonHostnameConflict, "another route already serves "+strings.Join(conflicts, ", "))
-		return
+	if workload.Ready(pod) {
+		b.next.Upgrade = nil
+	} else if workload.Started(pod) || lastTermination(pod) != nil {
+		u.AttemptedContentSHA256 = resolve.ContentSHA256(tmpl.applied.Server)
 	}
-	set(metav1.ConditionTrue, reasonRoutable, "the gateway serves every hostname")
 }
 
-func matchesListener(ref, want gwapiv1.ParentReference) bool {
-	return ref.Name == want.Name && ptr.Equal(ref.Namespace, want.Namespace) && ptr.Equal(ref.SectionName, want.SectionName) &&
-		ptr.Deref(ref.Group, "gateway.networking.k8s.io") == "gateway.networking.k8s.io" && ptr.Deref(ref.Kind, "Gateway") == "Gateway" && ref.Port == nil
-}
-
-func (b *statusBuilder) listenerAddresses(bedrock bool, port int32) ([]v1alpha1.ServerAddress, []string, *metav1.Condition) {
-	gw := resolve.Gateway(b.obs.class)
-	ref := gw.ParentRef
-	protocol := gatewayv1alpha1.RouteConditionJavaBackendAvailable
-	if bedrock {
-		listener := gw.BedrockListener()
-		if listener == nil {
-			return nil, nil, &metav1.Condition{}
-		}
-		ref = *listener
-		protocol = gatewayv1alpha1.RouteConditionBedrockBackendAvailable
+// agentReading publishes the last reading of the server's agent. The health
+// of its sidecars counts only while the reading is current.
+func (b *statusBuilder) agentReading(a agentReading, current bool) {
+	b.players(a.players)
+	if current {
+		b.voice, b.geyser, b.blueMap = a.voice, a.geyser, a.blueMap
 	}
-	route := b.obs.route
-	if route == nil || port == 0 || len(route.Spec.Hostnames) == 0 || !slices.ContainsFunc(route.Spec.ParentRefs, func(r gwapiv1.ParentReference) bool { return matchesListener(r, ref) }) {
-		return nil, nil, &metav1.Condition{}
+	if a.used {
+		b.usedBytes(a.usedBytes)
 	}
-	for _, p := range route.Status.Parents {
-		if string(p.ControllerName) != gatewayv1alpha1.ControllerName || !matchesListener(p.ParentRef, ref) {
-			continue
-		}
-		if failure := listenerFailure(p.Conditions, route.Generation, protocol); failure != nil {
-			return nil, nil, failure
-		}
-		var addresses []v1alpha1.ServerAddress
-		var conflicts []string
-		for _, h := range route.Spec.Hostnames {
-			if slices.Contains(p.ConflictedHostnames, h) {
-				conflicts = append(conflicts, string(h))
-				continue
-			}
-			addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
-			if !slices.Contains(addresses, addr) && (!bedrock || len(addresses) < maxBedrockAddresses) {
-				addresses = append(addresses, addr)
-			}
-		}
-		return addresses, conflicts, nil
-	}
-	return nil, nil, &metav1.Condition{}
-}
-
-// listenerFailure returns the rejecting condition, an empty condition
-// while evidence is pending, or nil when the listener can publish.
-func listenerFailure(conditions []metav1.Condition, generation int64, protocol string) *metav1.Condition {
-	for _, typ := range []string{string(gwapiv1.RouteConditionAccepted), gatewayv1alpha1.RouteConditionProgrammed, string(gwapiv1.RouteConditionResolvedRefs)} {
-		c := meta.FindStatusCondition(conditions, typ)
-		if c == nil || c.ObservedGeneration != generation {
-			return &metav1.Condition{}
-		}
-		if c.Status == metav1.ConditionTrue {
-			continue
-		}
-		// ResolvedRefs covers every port. Gateway v0.2 can prove this
-		// protocol resolved even when another port failed. Drained masks
-		// reference errors and older gateways only report the aggregate.
-		if typ == string(gwapiv1.RouteConditionResolvedRefs) && c.Status == metav1.ConditionFalse {
-			backend := meta.FindStatusCondition(conditions, protocol)
-			if backend != nil && backend.ObservedGeneration == generation &&
-				(backend.Status == metav1.ConditionTrue && backend.Reason == "Ready" || backend.Status == metav1.ConditionFalse && backend.Reason == "NoReadyEndpoints") {
-				continue
-			}
-		}
-		return c
-	}
-	return nil
-}
-
-// bedrock reports a dedicated Bedrock server or the optional Bedrock
-// listener for a Java server. The gateway listener port is 0 when unknown.
-func (b *statusBuilder) bedrock(hostnames []string, port int32) {
-	b.next.BedrockAddresses = nil
-	if b.srv.Spec.Bedrock == nil && !nativeBedrock(b.srv) {
-		meta.RemoveStatusCondition(&b.next.Conditions, v1alpha1.ServerConditionBedrockPublished)
-		return
-	}
-	set := func(status metav1.ConditionStatus, reason, msg string) {
-		b.setCondition(v1alpha1.ServerConditionBedrockPublished, status, reason, msg)
-	}
-	if e := resolve.ServiceExposure(b.obs.class); e != nil {
-		if serviceType(e.Type) != corev1.ServiceTypeLoadBalancer {
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonUnsupportedExposure,
-				"a NodePort Service gives TCP and UDP different node ports, which Bedrock clients cannot use; Bedrock needs a LoadBalancer Service or a gateway")
-			return
-		}
-		ips, found := loadBalancerIPs(b.obs.svc)
-		if !found {
-			msg := "waiting for the load balancer's address"
-			if !nativeBedrock(b.srv) {
-				msg += " for Geyser to advertise before startup"
-			}
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, msg)
-			return
-		}
-		if len(ips) == 0 {
-			if !nativeBedrock(b.srv) {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the load balancer has no IP address for Geyser to advertise, only a hostname")
-				return
-			}
-			var cfg runtimev1.ServerConfig
-			if b.obs.applied != nil {
-				cfg = b.obs.applied.Server
-			}
-			if native := nativeBedrockPod(cfg, b.obs.class, b.obs.svc); native.wait != "" {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, native.wait)
-				return
-			}
-		}
-		for _, in := range b.obs.svc.Status.LoadBalancer.Ingress {
-			addr := v1alpha1.ServerAddress{Hostname: cmp.Or(in.Hostname, in.IP), Port: runtimev1.BedrockPort}
-			if addr.Hostname != "" && !slices.Contains(b.next.BedrockAddresses, addr) && len(b.next.BedrockAddresses) < maxBedrockAddresses {
-				b.next.BedrockAddresses = append(b.next.BedrockAddresses, addr)
-			}
-		}
-		set(metav1.ConditionTrue, reasonPublished, "Bedrock players join on the load balancer's address, port 19132")
-		return
-	}
-	gw := resolve.Gateway(b.obs.class)
-	switch {
-	case gw == nil:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonUnsupportedExposure, fmt.Sprintf(
-			"the class does not expose servers; Pods in namespace %s reach Bedrock at %s.%s.svc:%d",
-			b.srv.Namespace, ServiceName(b.srv), b.srv.Namespace, runtimev1.BedrockPort))
-		return
-	case gw.BedrockListener() == nil:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener,
-			"the class's gateway has no Bedrock listener (set bedrockSectionName or bedrockParentRef)")
-		return
-	case len(hostnames) == 0:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoHostnames, "the server has no hostnames")
-		return
-	}
-	addresses, conflicted, failure := b.listenerAddresses(true, port)
-	b.next.BedrockAddresses = addresses
-	if failure != nil {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoBedrockListener, cmp.Or(failure.Message, "waiting for the gateway's Bedrock listener to serve the route"))
-		return
-	}
-	if len(addresses) == 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonHostnameConflict, "no Bedrock hostname is available")
-		return
-	}
-	msg := "Bedrock players join with the server's hostnames on the gateway"
-	if len(conflicted) > 0 {
-		msg += "; another route already serves " + strings.Join(conflicted, ", ")
-	}
-	set(metav1.ConditionTrue, reasonPublished, msg)
-}
-
-// ports sets PortsExposed and status.ports while spec.ports is set, and
-// removes them otherwise. Ports with appProtocol http are never published:
-// the operator's proxy reaches them.
-func (b *statusBuilder) ports() {
-	b.next.Ports = nil
-	if len(b.srv.Spec.Ports) == 0 {
-		meta.RemoveStatusCondition(&b.next.Conditions, v1alpha1.ServerConditionPortsExposed)
-		return
-	}
-	set := func(status metav1.ConditionStatus, reason, msg string) {
-		b.setCondition(v1alpha1.ServerConditionPortsExposed, status, reason, msg)
-	}
-	want := publishedPorts(b.srv)
-	switch {
-	case len(want) == 0:
-		set(metav1.ConditionTrue, reasonExposed, "the ports have appProtocol http: the operator's proxy reaches them")
-		return
-	case !portsExposed(b.obs.class):
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNotExposed, fmt.Sprintf(
-			"the class does not publish extra ports; Pods in namespace %s reach them on the server's Pod", b.srv.Namespace))
-		return
-	}
-	svc := b.obs.portsSvc
-	if resolve.ServiceExposure(b.obs.class) != nil {
-		svc = b.obs.svc
-	}
-	if svc == nil || IsHeadless(svc) {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "creating the Service")
-		return
-	}
-	address := ""
-	if svc.Spec.Type != corev1.ServiceTypeNodePort {
-		for _, in := range svc.Status.LoadBalancer.Ingress {
-			if address = cmp.Or(in.IP, in.Hostname); address != "" {
-				break
-			}
-		}
-		if address == "" {
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for the load balancer to assign an address")
-			return
-		}
-	}
-	var statuses []v1alpha1.PortStatus
-	var changed []string
-	for _, p := range want {
-		i := slices.IndexFunc(svc.Spec.Ports, func(sp corev1.ServicePort) bool {
-			return sp.Name == p.Name && sp.Port == p.Port && sp.Protocol == corev1.Protocol(p.Protocol)
-		})
-		if i < 0 {
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "updating the Service")
-			return
-		}
-		public := p.Port
-		if svc.Spec.Type == corev1.ServiceTypeNodePort {
-			if public = svc.Spec.Ports[i].NodePort; public == 0 {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for node ports")
-				return
-			}
-			if public != p.Port {
-				changed = append(changed, fmt.Sprintf("%s on %d", p.Name, public))
-			}
-		}
-		statuses = append(statuses, v1alpha1.PortStatus{Name: p.Name, Protocol: p.Protocol, Address: address, Port: public})
-	}
-	b.next.Ports = statuses
-	if len(changed) > 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNodePortChanged,
-			"the cluster gave node ports other than the ports' own numbers, which the server's software advertises: "+strings.Join(changed, ", "))
-		return
-	}
-	if address == "" {
-		set(metav1.ConditionTrue, reasonExposed, "every port is published with its own number on any node's address")
-		return
-	}
-	set(metav1.ConditionTrue, reasonExposed, "every port is published with its own number on the load balancer's address")
-}
-
-func (b *statusBuilder) serviceRoutable(set func(metav1.ConditionStatus, string, string)) {
-	svc := b.obs.svc
-	if svc == nil || IsHeadless(svc) {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "creating the Service")
-		return
-	}
-	if svc.Spec.Type == corev1.ServiceTypeNodePort {
-		for _, p := range svc.Spec.Ports {
-			if p.NodePort != 0 {
-				set(metav1.ConditionTrue, reasonRoutable, fmt.Sprintf("players join on port %d of any node's address", p.NodePort))
-				return
-			}
-		}
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for a node port")
-		return
-	}
-	for _, in := range svc.Status.LoadBalancer.Ingress {
-		host := cmp.Or(in.Hostname, in.IP)
-		if addr := (v1alpha1.ServerAddress{Hostname: host, Port: gamePort(b.srv)}); host != "" && !slices.Contains(b.next.Addresses, addr) {
-			b.next.Addresses = append(b.next.Addresses, addr)
-		}
-	}
-	if len(b.next.Addresses) == 0 {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for the load balancer to assign an address")
-		return
-	}
-	set(metav1.ConditionTrue, reasonRoutable, "the load balancer has an address")
 }
 
 func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
+	pod, prev := b.obs.pod, b.next.Phase
+	b.next.Phase = b.phase()
+	if !workload.Started(pod) {
+		b.next.Players = nil
+	}
+	b.ready()
+	b.voiceChat()
+	b.bedrockReady()
+	b.blueMapReady()
+	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
+	if stopped(b.next.Phase) && !stopped(prev) {
+		b.next.LastStopTime = &b.now
+	}
+	b.progressing()
+	b.dataInitialized()
+	b.storage()
+	if t := lastTermination(pod); t != nil && !b.keepLastTermination {
+		b.next.LastTermination = t
+	}
+	return b.next
+}
+
+// phase summarizes what this pass observed and scales to.
+func (b *statusBuilder) phase() v1alpha1.ServerPhase {
 	obs, pod := b.obs, b.obs.pod
 	replicas := int32(0)
 	switch {
@@ -534,125 +295,116 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 	case obs.sts != nil:
 		replicas = ptr.Deref(obs.sts.Spec.Replicas, 0)
 	}
-
-	var phase v1alpha1.ServerPhase
 	switch {
 	case b.restoring != "":
-		phase = v1alpha1.ServerRestoring
+		return v1alpha1.ServerRestoring
 	case b.bootstrapping != "" || b.bootstrapFailed != "" || (b.blockedBy != nil && obs.sts == nil):
-		phase = v1alpha1.ServerPending
+		return v1alpha1.ServerPending
 	case replicas == 0 && pod == nil && b.sleeping:
-		phase = v1alpha1.ServerSleeping
+		return v1alpha1.ServerSleeping
 	case replicas == 0 && pod != nil:
-		phase = v1alpha1.ServerStopping
+		return v1alpha1.ServerStopping
 	case replicas == 0 && b.startWait == "":
-		phase = v1alpha1.ServerStopped
+		return v1alpha1.ServerStopped
 	case workload.CrashLooping(pod):
-		phase = v1alpha1.ServerFailed
+		return v1alpha1.ServerFailed
 	case workload.Ready(pod):
-		phase = v1alpha1.ServerRunning
+		return v1alpha1.ServerRunning
 	case waitingForContainer(pod):
-		phase = v1alpha1.ServerProvisioning
-	default:
-		phase = v1alpha1.ServerStarting
+		return v1alpha1.ServerProvisioning
 	}
-	prevPhase := b.next.Phase
-	b.next.Phase = phase
-	if !workload.Started(pod) {
-		b.next.Players = nil
-	}
+	return v1alpha1.ServerStarting
+}
 
-	switch phase {
+func (b *statusBuilder) ready() {
+	pod := b.obs.pod
+	status, reason, msg := metav1.ConditionFalse, reasonPending, "the server is not provisioned"
+	switch b.next.Phase {
 	case v1alpha1.ServerRunning:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionTrue, reasonReady, "the server accepts players")
+		status, reason, msg = metav1.ConditionTrue, reasonReady, "the server accepts players"
 		if c := workload.PodCondition(pod, corev1.PodReady); c != nil {
 			b.next.LastReadyTime = &metav1.Time{Time: c.LastTransitionTime.UTC()}
 		}
 	case v1alpha1.ServerFailed:
-		reason, msg := v1alpha1.ServerReasonCrashLooping, "the server keeps crashing on start: "+waitingMessage(pod)
+		reason, msg = v1alpha1.ServerReasonCrashLooping, "the server keeps crashing on start: "+waitingMessage(pod)
 		if r, m := exitReason(pod); r != "" && r != agentv1.ReasonServerExited {
 			reason, msg = r, m
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reason, msg)
 	case v1alpha1.ServerStopped, v1alpha1.ServerStopping:
-		msg := "the server is stopped"
+		reason, msg = reasonStopped, "the server is stopped"
 		if b.cannotStart != "" {
 			msg = "the server stays stopped: " + b.cannotStart
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonStopped, msg)
 	case v1alpha1.ServerSleeping:
-		msg := "the server sleeps; a player joining wakes it"
+		reason, msg = "Sleeping", "the server sleeps; a player joining wakes it"
 		if b.srv.Spec.WakePolicy == v1alpha1.WakeOnRequest {
 			msg = "the server sleeps; only a new startRequest wakes it"
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Sleeping", msg)
 	case v1alpha1.ServerRestoring:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Restoring", "MinecraftRestore "+b.restoring+" is replacing the data")
+		reason, msg = "Restoring", "MinecraftRestore "+b.restoring+" is replacing the data"
 	case v1alpha1.ServerProvisioning:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod)))
+		reason, msg = reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod))
 	case v1alpha1.ServerStarting:
-		reason, msg := reasonStarting, startingMessage(pod)
+		reason, msg = reasonStarting, startingMessage(pod)
 		if r, m := exitReason(pod); r != "" && r != agentv1.ReasonServerExited && r != agentv1.ReasonBootstrapFailed {
 			reason, msg = r, m
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reason, msg)
-	default:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonPending, "the server is not provisioned")
 	}
-	b.voiceChat()
-	b.bedrockReady()
-	b.blueMapReady()
-	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
-	if stopped(phase) && !stopped(prevPhase) {
-		b.next.LastStopTime = &b.now
-	}
+	b.setCondition(v1alpha1.ServerConditionReady, status, reason, msg)
+}
+
+func (b *statusBuilder) progressing() {
+	phase := b.next.Phase
 	awake := phase == v1alpha1.ServerRunning || phase == v1alpha1.ServerProvisioning || phase == v1alpha1.ServerStarting || phase == v1alpha1.ServerFailed
+	status, reason, msg := metav1.ConditionTrue, "", ""
 	switch {
 	case phase == v1alpha1.ServerRestoring:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, "Restoring", "a restore is replacing the data")
+		reason, msg = "Restoring", "a restore is replacing the data"
 	case awake && b.goingToSleep != "":
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, v1alpha1.ServerReasonGoingToSleep, b.goingToSleep)
+		reason, msg = v1alpha1.ServerReasonGoingToSleep, b.goingToSleep
 	case phase == v1alpha1.ServerProvisioning:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod)))
+		reason, msg = reasonProvisioning, cmp.Or(b.startWait, startingMessage(b.obs.pod))
 	case phase == v1alpha1.ServerStarting:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonStarting, "the server is starting")
+		reason, msg = reasonStarting, "the server is starting"
 	case phase == v1alpha1.ServerStopping:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonStopping, "the server is saving the world and stopping")
+		reason, msg = reasonStopping, "the server is saving the world and stopping"
 	default:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionFalse, reasonStable, "no change in progress")
+		status, reason, msg = metav1.ConditionFalse, reasonStable, "no change in progress"
 	}
+	b.setCondition(v1alpha1.ServerConditionProgressing, status, reason, msg)
+}
 
-	b.next.DataInitializedTime = obs.dataInitialized
-	bootstrapExit, bootstrapMsg := exitReason(pod)
-	b.next.World = obs.world
+func (b *statusBuilder) dataInitialized() {
+	b.next.DataInitializedTime, b.next.World = b.obs.dataInitialized, b.obs.world
+	exit, exitMsg := exitReason(b.obs.pod)
+	status, reason := metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending
+	msg := "the data directory is initialized when the server first accepts players"
 	switch {
-	case obs.dataInitialized != nil:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionTrue, reasonInitialized, "the data directory is initialized")
+	case b.obs.dataInitialized != nil:
+		status, reason, msg = metav1.ConditionTrue, reasonInitialized, "the data directory is initialized"
 	case b.bootstrapFailed != "":
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapFailed, b.bootstrapFailed)
-	case bootstrapExit == agentv1.ReasonBootstrapFailed:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapFailed, bootstrapMsg)
+		reason, msg = v1alpha1.ServerReasonBootstrapFailed, b.bootstrapFailed
+	case exit == agentv1.ReasonBootstrapFailed:
+		reason, msg = v1alpha1.ServerReasonBootstrapFailed, exitMsg
 	case b.bootstrapping != "":
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending, b.bootstrapping)
-	default:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending,
-			"the data directory is initialized when the server first accepts players")
+		msg = b.bootstrapping
 	}
+	b.setCondition(v1alpha1.ServerConditionDataInitialized, status, reason, msg)
+}
 
-	if obs.pvc != nil {
-		used := int64(0)
-		if b.next.Storage != nil {
-			used = b.next.Storage.UsedBytes
-		}
-		b.next.Storage = &v1alpha1.StorageStatus{ClaimName: v1alpha1.ObjectName(obs.pvc.Name), UsedBytes: used}
-		if q, ok := obs.pvc.Status.Capacity[corev1.ResourceStorage]; ok {
-			b.next.Storage.Capacity = &q
-		}
+func (b *statusBuilder) storage() {
+	pvc := b.obs.pvc
+	if pvc == nil {
+		return
 	}
-	if t := lastTermination(pod); t != nil && !b.keepLastTermination {
-		b.next.LastTermination = t
+	next := &v1alpha1.StorageStatus{ClaimName: v1alpha1.ObjectName(pvc.Name)}
+	if b.next.Storage != nil {
+		next.UsedBytes = b.next.Storage.UsedBytes
 	}
-	return b.next
+	if q, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
+		next.Capacity = &q
+	}
+	b.next.Storage = next
 }
 
 func (b *statusBuilder) setCondition(typ string, status metav1.ConditionStatus, reason, msg string) {
@@ -735,15 +487,6 @@ func exitReason(pod *corev1.Pod) (string, string) {
 		return "", ""
 	}
 	return reason, kube.Truncate(msg, kube.MaxConditionMessage)
-}
-
-func listenerPortOf(gw *gwapiv1.Gateway, section string) int32 {
-	for _, l := range gw.Spec.Listeners {
-		if string(l.Name) == section {
-			return l.Port
-		}
-	}
-	return 0
 }
 
 func degradedReason(obs *observed, run runDecision, sched scheduleResult) (string, string) {

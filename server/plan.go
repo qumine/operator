@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/sha256"
 	"fmt"
-	"slices"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,10 +55,15 @@ type updatePlan struct {
 	same bool
 	// platformOnly means the spec generation is applied, so a difference
 	// comes from the class or catalog.
-	platformOnly              bool
-	pendingSince              *metav1.Time
-	full                      bool
-	backupGate                string
+	platformOnly bool
+	pendingSince *metav1.Time
+	full         bool
+	backupGate   string
+	// backupName names the BeforeUpdate backup this pass gates the update on.
+	backupName string
+	// prepared means a restore already checked the desired content on this
+	// volume, unchecked that a Job must check it first.
+	prepared, unchecked       bool
 	checkReason, checkMessage string
 	checked                   *v1alpha1.RuntimeStatus
 }
@@ -82,6 +86,7 @@ func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.A
 	p.pendingSince = platformPendingSince(srv, platformPending(obs, desired) && !p.same, now)
 	delayed := updateOverdue(srv, obs.class, p.pendingSince, now)
 	p.full = obs.sts == nil || obs.applied == nil || !running || restartRequested || immediate || delayed
+	p.prepared, p.unchecked = p.contentDecision(obs)
 	return p
 }
 
@@ -101,16 +106,6 @@ func holdFirstBoot(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolv
 		return desired
 	}
 	return &held
-}
-
-func (p *updatePlan) waitForBackup(phase v1alpha1.OperationPhase) {
-	switch phase {
-	case v1alpha1.OperationCompleted:
-	case v1alpha1.OperationFailed:
-		p.backupGate, p.full = gateFailed, false
-	default:
-		p.backupGate, p.full = gateRunning, false
-	}
 }
 
 // appliedTemplate is what the Pod template runs after a pass.
@@ -193,6 +188,19 @@ func overdueRequeue(class *v1alpha1.MinecraftServerClass, since *metav1.Time, no
 	return 5 * time.Minute
 }
 
+// templateProblem is why a template must stay stopped: its configuration is
+// unknown, the class revoked its import claim, or its runtime cannot open
+// the world on the volume (a restore brought back a newer one).
+func templateProblem(obs *observed, tmpl appliedTemplate) string {
+	if tmpl.applied == nil {
+		return configurationUnknown
+	}
+	if claim := tmpl.applied.Pod.PackImportClaim; claim != "" && claim != string(obs.class.Spec.PackImportClaim) {
+		return "the class no longer permits the applied pack import claim"
+	}
+	return cannotOpen(resolve.RuntimeStatus(tmpl.applied.Runtime), obs.world)
+}
+
 // cannotOpen says why rt cannot open world, the world on the volume; it is
 // empty when rt can.
 func cannotOpen(rt v1alpha1.RuntimeStatus, world *v1alpha1.WorldStatus) string {
@@ -205,41 +213,4 @@ func cannotOpen(rt v1alpha1.RuntimeStatus, world *v1alpha1.WorldStatus) string {
 		return fmt.Sprintf("the world on the volume has data version %d, newer than %s %s (%d)", world.DataVersion, rt.Type, rt.Version, rt.DataVersion)
 	}
 	return ""
-}
-
-// beforeUpdateNeeded protects game, loader, addon and pack changes, which can
-// change the world format or remove modded blocks from the world.
-// A server without a StatefulSet starts for the first time, which is no
-// update.
-func beforeUpdateNeeded(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied) bool {
-	if obs.sts == nil || obs.dataInitialized == nil {
-		return false
-	}
-	b := srv.Spec.Backups
-	required := b != nil && b.RequireBeforeUpdate
-	if !required && (obs.class.Spec.Backups == nil || b != nil && b.BeforeUpdate != nil && !*b.BeforeUpdate) {
-		return false
-	}
-	// A successful restore already supplied this exact selection and took its
-	// own safety backup. Do not back up the restored world as an upgrade.
-	if saved := workload.RecordedSelection(obs.pvc); saved != nil && saved.Runtime == resolve.RuntimeStatus(desired.Runtime) && saved.ContentSHA256 == resolve.ContentSHA256(desired.Server) {
-		return false
-	}
-	if obs.applied == nil {
-		// The template's configuration is missing or was edited, so only
-		// the world recorded on the volume tells what the update changes.
-		w := obs.world
-		return w == nil || v1alpha1.SoftwareType(desired.Runtime.Type) != w.SoftwareType || desired.Runtime.DataVersion > w.DataVersion
-	}
-	worldVersion := obs.applied.Runtime.DataVersion
-	if obs.world != nil && obs.world.DataVersion > worldVersion {
-		worldVersion = obs.world.DataVersion
-	}
-	return desired.Runtime.Type != obs.applied.Runtime.Type || desired.Runtime.DataVersion > worldVersion ||
-		desired.Runtime.LoaderVersion != obs.applied.Runtime.LoaderVersion ||
-		desired.Runtime.Version != obs.applied.Runtime.Version ||
-		desired.Runtime.Build != obs.applied.Runtime.Build ||
-		!slices.Equal(desired.Server.Addons, obs.applied.Server.Addons) ||
-		!slices.Equal(desired.Server.BedrockPacks, obs.applied.Server.BedrockPacks) ||
-		!resolve.SameModpack(desired.Server.Modpack, obs.applied.Server.Modpack)
 }

@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- When the operator cannot start or its manager stops with an error, it now logs `running the operator` with the reason in `err`. Update any log alert that matches an earlier message, such as `creating manager` or `running manager`.
+
 ## 0.9.0 · 2026-12-24
 
 Existing worlds need no migration, and upgrading Operator restarts no running server.
