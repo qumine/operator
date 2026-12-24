@@ -61,7 +61,7 @@ const guidance = {
 const serverFields = {
   'spec.backups.finalBackup': 'Request a final backup for initialized data on a class with backup storage. Namespace termination can bypass capture.',
   'status.storage.claimName': 'Active world PVC. It has no owner reference. The server finalizer can delete it even without a final backup on classes without storage.',
-  'status.addresses[].port': 'Public game port. See [protocols and ports](../api/README.md#who-writes-what).',
+  'status.addresses[].port': 'Public game port. See [protocols and ports](../api/README.md#exposure-and-ports).',
   'status.bedrockAddresses[].port': 'Bedrock port for both TCP and UDP, normally 19132.',
 };
 

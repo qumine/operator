@@ -23,7 +23,7 @@ The controller Deployment opts in to the Kubernetes API token on the `qumine-ope
 | ConfigMap | `<server>-access` | Operators and allowlist, applied live by the agent |
 | Secret | `<server>-agent` | The agent's bearer token, derived from `qumine-operator-key` in the operator's namespace |
 | StatefulSet | `<server>` | Zero or one game Pod. Non-root with read-only root filesystem, dropped capabilities and no API token. |
-| Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#who-writes-what). |
+| Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#exposure-and-ports). |
 | Service | `<server>-ports` | [Published extra ports](updates.md#ports-and-plugin-settings) for a Gateway class. Removed when no longer needed. |
 | NetworkPolicies | `<server>`, `<server>-jobs`, `<server>-files` | Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
 | MinecraftRoute | `<server>` | Gateway exposure only. Tracks messages, drain, wake and activity. Uses the [appropriate listener parents](bedrock.md#publication-conditions) and optional [voice bridge](voice.md). |

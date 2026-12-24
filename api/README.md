@@ -50,7 +50,10 @@ The [lifecycle guide](../docs/lifecycle.md) describes `status.phase`, including 
 
 The gateway does not import `qumine.io`; the operator is the only component that knows both groups.
 
-**Exposure.** A class exposes its servers in one of two ways:
+## Exposure and ports
+
+A class exposes its servers in one of two ways:
+
 - **`exposure.gateway`:** every server's hostnames go on a QuMine gateway, so all servers share one address. This is required for `OnDemand` sleep and wake and for the PROXY protocol.
   - The Gateway uses GatewayClass `controllerName: gateway.qumine.io/minecraft` and listeners of `protocol: gateway.qumine.io/Minecraft`, plus one of `gateway.qumine.io/Bedrock` for Bedrock players (`bedrockSectionName`, see [Bedrock routing](../docs/bedrock.md)).
   - Gateway data-plane Pods carry `gateway.networking.k8s.io/gateway-name: <Gateway name>`, which the operator's NetworkPolicy relies on.
