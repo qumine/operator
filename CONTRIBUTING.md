@@ -63,7 +63,7 @@ make test
 
 API envtest installs CRDs and the backup admission policy into a real API server. It checks defaults, CEL rejections, object size, updates, status, timestamp read-back and trigger ownership.
 
-`make test` downloads isolated API server and etcd binaries for Kubernetes 1.36. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. CI runs the full race suite on 1.36 and repeats the API server tests on 1.35 and 1.37. Run `make test-1.35` or `make test-1.37` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior.
+`make test` downloads isolated API server and etcd binaries for Kubernetes 1.37. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. CI runs the full race suite on 1.37 and repeats the API server tests on 1.35 and 1.36 without the race detector. Run `make test-1.35` or `make test-1.36` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior.
 
 `make chart` renders the chart for Kubernetes 1.35, 1.36 and 1.37 and checks that Helm rejects 1.34. Use `--kube-version 1.35.0` for a manual offline render if your Helm client defaults to an older version.
 

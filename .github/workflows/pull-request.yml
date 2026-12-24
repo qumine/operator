@@ -129,18 +129,19 @@ jobs:
           path: ~/.cache/go-build
           key: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.github/workflows/pull-request.yml') }}
           restore-keys: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
-      # On a miss, compile the common Kubernetes dependencies only once.
-      - name: Prime cold race builds with the full Kubernetes 1.36 suite
+      # On a miss, compile the common Kubernetes dependencies only once with
+      # the race detector and once without.
+      - name: Prime cold builds with the Kubernetes 1.37 and 1.36 suites
         id: prime
         if: steps.race.outputs.cache-hit != 'true' || steps.dependencies.outputs.cache-hit != 'true'
-        run: make test
+        run: make --keep-going test test-1.36
       - name: Run the remaining Kubernetes suites in parallel
         if: ${{ !cancelled() && steps.race.outcome == 'success' }}
         env:
           WARM: ${{ steps.prime.outcome == 'skipped' }}
         run: |
-          targets=(test-1.35 test-1.37)
-          if [[ "$WARM" == true ]]; then targets+=(test); fi
+          targets=(test-1.35)
+          if [[ "$WARM" == true ]]; then targets+=(test-1.36 test); fi
           make -j3 --keep-going --output-sync=target "${targets[@]}"
       - name: Save test dependencies on main
         if: >-
@@ -151,7 +152,7 @@ jobs:
         with:
           path: *dependency-paths
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
-      - name: Save the race build cache on main
+      - name: Save the test build cache on main
         if: >-
           github.ref == 'refs/heads/main' &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
