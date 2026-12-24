@@ -95,6 +95,7 @@ func (w *world) reportActivity(t *testing.T, f func(*gatewayv1alpha1.MinecraftRo
 }
 
 func TestOnDemandSleepAndWake(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := scenario(t)
 		w.Fixtures("ondemand-class", true)
@@ -242,6 +243,7 @@ func (w *world) gate(t *testing.T, srv *v1alpha1.MinecraftServer, phase v1alpha1
 // is reverted (or replaced): it would wait at the head of the server's
 // queue for a stop that no longer comes, holding every later backup.
 func TestRevertedUpdateCancelsItsBackup(t *testing.T) {
+	t.Parallel()
 	w := scenario(t)
 	w.Fixtures("reverted", true)
 	srv := w.RunningServer("revert", "reverted", func(s *v1alpha1.MinecraftServer) { s.Spec.Software.Version = "1.21.1" })
@@ -262,6 +264,7 @@ func TestRevertedUpdateCancelsItsBackup(t *testing.T) {
 // volume (a restore brought back a newer world) or its configuration is
 // missing or was edited. Then it stays stopped and says why.
 func TestFailedUpdateBackupNeverStartsAnOlderRuntime(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		update func(t *testing.T, w *world, srv *v1alpha1.MinecraftServer)
@@ -288,6 +291,7 @@ func TestFailedUpdateBackupNeverStartsAnOlderRuntime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			w := scenario(t)
 			w.Fixtures("kept-back", true)
 			srv := w.RunningServer("kept-back", "kept-back", func(s *v1alpha1.MinecraftServer) { s.Spec.Software.Version = "1.21.1" })
@@ -323,6 +327,7 @@ func TestFailedUpdateBackupNeverStartsAnOlderRuntime(t *testing.T) {
 // steer the location's credentials to that key: not when the backup is
 // deleted, and not when it is published.
 func TestBackupIgnoresForgedStorageAnnotations(t *testing.T) {
+	t.Parallel()
 	w := scenario(t)
 	w.Fixtures("forged-class", true)
 	srv := w.RunningServer("forged", "forged-class", nil)
@@ -373,6 +378,7 @@ func TestBackupIgnoresForgedStorageAnnotations(t *testing.T) {
 }
 
 func TestBackupPinsServerAndFailure(t *testing.T) {
+	t.Parallel()
 	w := scenario(t)
 	w.Fixtures("pin-class", true)
 	srv := w.RunningServer("pin", "pin-class", nil)
@@ -399,6 +405,7 @@ func TestBackupPinsServerAndFailure(t *testing.T) {
 }
 
 func TestFoliaBackupWaitsForTheStoppedVolume(t *testing.T) {
+	t.Parallel()
 	w := scenario(t)
 	w.Fixtures("folia-class", true)
 	srv := w.RunningServer("folia", "folia-class", func(s *v1alpha1.MinecraftServer) {
@@ -448,6 +455,7 @@ func TestFoliaBackupWaitsForTheStoppedVolume(t *testing.T) {
 // A change confined to addons can remove blocks too. Its rollback point
 // must be the last ready content, even when the game version is unchanged.
 func TestAddonUpdateCapturesLastReadySelection(t *testing.T) {
+	t.Parallel()
 	w := scenario(t)
 	w.Fixtures("plugins", true)
 	srv := w.RunningServer("plugins", "plugins", func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunOnDemand })

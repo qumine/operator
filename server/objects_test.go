@@ -429,6 +429,7 @@ func TestServerMetricsIsolation(t *testing.T) {
 }
 
 func TestAccessStampInvalidation(t *testing.T) {
+	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	c.Fixtures("standard", false)
 	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
@@ -482,6 +483,7 @@ func TestSelectionStampTracksVerifiedConfigRevision(t *testing.T) {
 }
 
 func TestPolicyRevisionInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c, Network: optest.Network}
@@ -528,6 +530,7 @@ func TestPolicyRevisionInvalidation(t *testing.T) {
 }
 
 func TestRouteChangesWithoutServerGeneration(t *testing.T) {
+	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c}
 	srv := optest.NewServer("demo", "standard")

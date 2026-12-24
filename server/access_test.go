@@ -168,6 +168,7 @@ func (a *reportingAgents) set(rep *agentv1.AccessReport) {
 // spec changes and while the server is stopped; a change of spec.access
 // clears it until the agent reports at the new generation.
 func TestAccessDriftPublished(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		agents := &reportingAgents{Agents: optest.NewAgents(optest.NewMemoryStore())}
 		agents.set(&agentv1.AccessReport{Generation: 1, OperatorsRemoved: []agentv1.AccessPlayer{{UUID: aliceUUID, Name: "Alice"}},

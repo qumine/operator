@@ -125,6 +125,7 @@ func TestBlueMapReady(t *testing.T) {
 // An import needs an empty volume, which the map's mounts would fill. The map
 // follows at the next start, without restarting the imported world.
 func TestBlueMapWaitsForAnImport(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("maps", false)
 	optest.Edit(c, &v1alpha1.MinecraftRuntimeCatalog{Name: "maps"}, func(k *v1alpha1.MinecraftRuntimeCatalog) {
