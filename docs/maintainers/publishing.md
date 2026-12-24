@@ -96,8 +96,6 @@ Inspect the failed run, draft and registry before repeating the same approval on
 
 After file and image attestations succeed, another approved run can resume without rebuilding. It verifies the four uploaded assets and both image tags against the original workflow, signed tag and approved commit. It rechecks the draft, tag and registry before promotion. A published release, conflicting artifacts, incomplete draft or missing provenance blocks recovery. With no draft, both the version and short commit image tags must be unused. Investigate conflicts and use a new version for corrections. Leave existing artifacts intact.
 
-The one-time v0.2.0 workflow has retired. Follow the [historical verification steps](../releases.md) for its chart provenance.
-
 ## Discord announcements
 
 The **Announce** job in **Release** runs after
