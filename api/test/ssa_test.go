@@ -17,15 +17,6 @@ import (
 // \u003c (more than any UTF-8 sequence). URLs get '&', escaped the same way.
 const escaped = "<"
 
-// apply writes u with server-side apply, as tools that manage servers do.
-func apply(t *testing.T, u *unstructured.Unstructured, manager string) error {
-	t.Helper()
-	obj := u.DeepCopy()
-	obj.SetResourceVersion("")
-	obj.SetManagedFields(nil)
-	return k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(manager), client.ForceOwnership)
-}
-
 // maxServer returns the valid server with every list and free-text string at
 // its maximum size, written in the costliest characters each field allows.
 func maxServer(t *testing.T, name string) *unstructured.Unstructured {
@@ -142,7 +133,7 @@ func hostname(i int) string {
 // silently, and the apply manager loses its fields.
 func TestServerSideApplyWorstCaseFits(t *testing.T) {
 	u := maxServer(t, "srv-ssa-max")
-	if err := apply(t, u, "gitops"); err != nil {
+	if err := k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(u), client.FieldOwner("gitops")); err != nil {
 		t.Fatalf("applying the worst-case server: %v", err)
 	}
 	deleteWhenDone(t, u)
