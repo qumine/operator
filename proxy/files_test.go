@@ -9,12 +9,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 
@@ -25,7 +23,6 @@ import (
 // filesAgent answers like the agent's file API: a write or an operation
 // with 204, a read with the file, both with the file's version as ETag.
 type filesAgent struct {
-	mu    sync.Mutex
 	calls []string
 }
 
@@ -38,9 +35,7 @@ func (a *filesAgent) Status(context.Context, agent.Endpoint) (agentv1.Status, er
 func (a *filesAgent) Console(context.Context, agent.Endpoint, string) error { return nil }
 
 func (a *filesAgent) Proxy(_ context.Context, ep agent.Endpoint, method, path string, query url.Values, _ io.Reader) (*http.Response, error) {
-	a.mu.Lock()
 	a.calls = append(a.calls, method+" "+ep.Address+" "+path+"?"+query.Encode())
-	a.mu.Unlock()
 	if method == http.MethodGet {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/octet-stream"}, "Etag": {etag}},
 			Body: io.NopCloser(strings.NewReader("foo"))}, nil
@@ -48,9 +43,9 @@ func (a *filesAgent) Proxy(_ context.Context, ep agent.Endpoint, method, path st
 	return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{"Etag": {etag}}, Body: http.NoBody}, nil
 }
 
-func serveFiles(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
+func serveFiles(t *testing.T, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).Build()
 	ag, rv := &filesAgent{}, &reviews{Client: c}
 	s := &Server{Client: rv, APIReader: c, Agents: optest.Keyring, AgentClient: ag}
 	ts := httptest.NewServer(s.Handler())
@@ -80,7 +75,7 @@ func TestFileOperations(t *testing.T) {
 		{name: "two operations", query: "op=mkdir&op=rename", code: http.StatusBadRequest},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ts, ag, rv := serveFiles(t, interceptor.Funcs{}, srv, runningPod(srv))
+			ts, ag, rv := serveFiles(t, srv, runningPod(srv))
 			resp := do(t, http.MethodPost, ts.URL+base+"plugins/new?"+tt.query, "")
 			if resp.StatusCode != tt.code {
 				t.Fatalf("POST ?%s: %s, want %d", tt.query, resp.Status, tt.code)
@@ -105,7 +100,7 @@ func TestFileOperations(t *testing.T) {
 // conditions of a write reach the agent.
 func TestFileVersions(t *testing.T) {
 	srv := server("srv")
-	ts, ag, _ := serveFiles(t, interceptor.Funcs{}, srv, runningPod(srv))
+	ts, ag, _ := serveFiles(t, srv, runningPod(srv))
 	const u = "/v1/namespaces/t/servers/srv/files/server.properties"
 	if resp := do(t, http.MethodGet, ts.URL+u, ""); resp.StatusCode != http.StatusOK || resp.Header.Get("ETag") != etag {
 		t.Errorf("GET: %s, ETag %q, want %q", resp.Status, resp.Header.Get("ETag"), etag)
