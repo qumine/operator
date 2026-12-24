@@ -21,7 +21,7 @@ Pull requests and merge groups run four checks in parallel. None has a path filt
 | `Build` | Operator build, Helm, install bundle, GoReleaser and signed tag checks |
 | `Docs` | Documentation site and its links |
 
-Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles).
+Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles). All four checks must pass and review conversations must be resolved before merging. See [CI administration](maintainers/ci.md) for cache settings.
 
 ## Reproduce a failure
 
@@ -30,7 +30,3 @@ See [contributor checks](../CONTRIBUTING.md#test-your-changes). Use `make test` 
 The suites share a runner and a Go build cache. All three start together when both the build and test dependency caches match exactly. Otherwise, 1.37 and then 1.36 run first to compile shared dependencies with and without the race detector. Failures still allow the other suites to report results, and any failing suite fails the check.
 
 CI checks the envtest index for the latest available patch in each minor, even on a cache hit. Local runs prefer installed binaries. Run `make test-1.35 ENVTEST_VERSION_SUFFIX='!'` to check for newer patches, or use the version in the CI log with `make test-compat ENVTEST_K8S_VERSION=1.35.0` to reproduce a particular run.
-
-## How the merge queue works
-
-GitHub tests the queued commit against the current base. All four checks must pass and review conversations must be resolved. Squash merging uses the PR title as the commit subject. See [CI administration](maintainers/ci.md) for cache settings.
