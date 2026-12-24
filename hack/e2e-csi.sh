@@ -46,12 +46,13 @@ wait_for() {
 
 field() { k -n "$NS" get "$1" "$2" -o jsonpath="$3" 2>/dev/null; }
 has_phase() { [ "$(field "$1" "$2" '{.status.phase}')" = "$3" ]; }
+ended() { has_phase "$1" "$2" Completed || has_phase "$1" "$2" Failed; }
+is_ready() { [ "$(field "$1" "$2" '{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
 uid_of() { field "$1" "$2" '{.metadata.uid}'; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 server_ready() {
-	has_phase minecraftserver "$SERVER" Running &&
-		[ "$(field pod "$SERVER-0" '{.status.conditions[?(@.type=="Ready")].status}')" = True ]
+	has_phase minecraftserver "$SERVER" Running && is_ready pod "$SERVER-0"
 }
 server_gone() { ! k -n "$NS" get pod "$SERVER-0" >/dev/null 2>&1 && has_phase minecraftserver "$SERVER" Stopped; }
 
@@ -130,11 +131,11 @@ EOF
 
 backup_message() { field minecraftbackup "$1" '{.status.conditions[?(@.type=="Succeeded")].message}'; }
 wait_backup() {
-	wait_for "$2" "backup $1 to end" sh -c "[ \"\$(kubectl --context $CONTEXT -n $NS get minecraftbackup $1 -o jsonpath='{.status.phase}')\" = Completed ] || [ \"\$(kubectl --context $CONTEXT -n $NS get minecraftbackup $1 -o jsonpath='{.status.phase}')\" = Failed ]"
+	wait_for "$2" "backup $1 to end" ended minecraftbackup "$1"
 	echo "backup $1: $(field minecraftbackup "$1" '{.status.phase}') ($(backup_message "$1"))" >&2
 }
 wait_restore() {
-	wait_for "$2" "restore $1 to end" sh -c "kubectl --context $CONTEXT -n $NS get minecraftrestore $1 -o jsonpath='{.status.phase}' | grep -E '^(Completed|Failed)$'"
+	wait_for "$2" "restore $1 to end" ended minecraftrestore "$1"
 	has_phase minecraftrestore "$1" Completed ||
 		die "restore $1: $(field minecraftrestore "$1" '{.status.conditions[?(@.type=="Succeeded")].message}')"
 	echo "restore $1 completed" >&2
@@ -303,8 +304,8 @@ spec:
   network:
     egress: Internet
 EOF
-	wait_for 60 "location $LOCATION to be ready" sh -c "kubectl --context $CONTEXT get minecraftbackuplocation $LOCATION -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' | grep -x True"
-	wait_for 60 "class $CLASS to be ready" sh -c "kubectl --context $CONTEXT get minecraftserverclass $CLASS -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' | grep -x True"
+	wait_for 60 "location $LOCATION to be ready" is_ready minecraftbackuplocation "$LOCATION"
+	wait_for 60 "class $CLASS to be ready" is_ready minecraftserverclass "$CLASS"
 }
 
 run() {
