@@ -18,9 +18,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/qumine/operator/agent"
-	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/workload"
@@ -90,97 +90,11 @@ func (r *Reconciler) runSnapshot(ctx context.Context, b *v1alpha1.MinecraftBacku
 			fmt.Sprintf("the snapshot was not cut within %s of pausing the server's saves", maxSavePause))
 	}
 	if !found {
-		vol, err := workload.CachedVolumes(ctx, r.Client, srv)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
-			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, fmt.Sprintf("the server's volume %q does not exist", vol.Claim))
-		}
-		// Once the snapshot exists the server may stop: it is cut from the
-		// volume either way.
-		if b.Status.CapturedBy == v1alpha1.BackupCapturedByAgent {
-			// The process recorded must be the one the pause reaches, as
-			// resumeSaves reads it: a cache behind a restart names the
-			// process before it.
-			pod, err := workload.ServerPod(ctx, r.APIReader, srv)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
-			if err != nil || !workload.Ready(pod) || workload.Session(pod) == "" {
-				return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the server stopped during the backup")
-			}
-			pause, err = r.pauseSaves(ctx, b, srv, lease, pod, ep)
-			switch refused, ok := errors.AsType[*agent.StatusError](err); {
-			case errors.Is(err, errReservationLost):
-				return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "another operation holds the server")
-			case errors.Is(err, agent.ErrNotFound):
-				return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
-					"the server's agent predates the save pause API (POST "+agentv1.PathPause+"), so a running server cannot be snapshotted; update its runtime image, or stop the server to back it up")
-			case ok:
-				return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the server's agent did not pause its saves: "+refused.Message)
-			case errors.Is(err, errSaveUnanswered):
-				return ctrl.Result{RequeueAfter: backupPollInterval}, nil
-			case err != nil:
-				return ctrl.Result{}, err
-			}
-		} else if ok, err := r.volumeAlone(ctx, srv); err != nil || !ok {
-			return ctrl.Result{RequeueAfter: backupPollInterval}, err
-		}
-		snap.SetName(b.Name)
-		snap.SetNamespace(b.Namespace)
-		snap.SetLabels(map[string]string{kube.LabelManagedBy: kube.ManagedBy, v1alpha1.LabelServerUID: string(srv.UID),
-			kube.LabelOperation: string(b.UID)})
-		spec := map[string]any{"source": map[string]any{"persistentVolumeClaimName": vol.Claim}}
-		if loc.Spec.VolumeSnapshotClassName != nil {
-			spec["volumeSnapshotClassName"] = string(*loc.Spec.VolumeSnapshotClassName)
-		}
-		snap.Object["spec"] = spec
-		switch err := r.Create(ctx, snap); {
-		case kube.Refused(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err):
-			// A quota or the location's snapshot class rejects it; retrying
-			// would keep the server's saves paused.
-			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "creating the VolumeSnapshot: "+err.Error())
-		case err != nil && pause.Session != "":
-			// Retried until the pause's deadline, not the controller's backoff.
-			logf.FromContext(ctx).Error(err, "creating the VolumeSnapshot")
-			return ctrl.Result{RequeueAfter: backupPollInterval}, nil
-		case err != nil:
-			return ctrl.Result{}, fmt.Errorf("creating the VolumeSnapshot: %w", err)
-		}
-		return ctrl.Result{RequeueAfter: backupPollInterval}, nil
+		return r.requestSnapshot(ctx, b, srv, loc, snap, lease, pause)
 	}
 	if created != "" {
-		// A cut after the pause's deadline may capture writes halfway, also
-		// one seen only now.
-		if cut, err := time.Parse(time.RFC3339, created); err == nil && pause.Session != "" &&
-			!pause.Deadline.IsZero() && !cut.Before(pause.Deadline) {
-			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
-				fmt.Sprintf("the snapshot was not cut within %s of pausing the server's saves", maxSavePause))
-		}
-		if b.Status.VolumeSnapshot == nil {
-			// Recorded before saves resume. The recorded cut releases the
-			// server (queue.CaptureRunning); the backup completes once the
-			// snapshot is ready.
-			b.Status.VolumeSnapshot = &v1alpha1.VolumeSnapshotReference{Name: v1alpha1.ObjectName(snap.GetName()), UID: v1alpha1.UID(snap.GetUID())}
-			if err := r.Status().Update(ctx, b); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		// The snapshot counts only once the paused process's agent answered
-		// that its pause still held.
-		switch p, err := r.resumeSaves(ctx, b); {
-		case errors.Is(err, errSavesPending):
-			return ctrl.Result{RequeueAfter: backupPollInterval}, nil
-		case err != nil:
-			return ctrl.Result{}, err
-		case p.Gone:
-			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
-				"the server process whose saves were paused was gone before its agent answered the resume, so the snapshot does not count")
-		case p.Expired:
-			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
-				"the server's agent resumed its saves at its own deadline or as the server stopped, or it predates the pause API, before the operator resumed them, so the snapshot does not count")
+		if res, done, err := r.confirmCut(ctx, b, snap, created, pause); done || err != nil {
+			return res, err
 		}
 	}
 	if msg, found, _ := unstructured.NestedString(snap.Object, "status", "error", "message"); found && msg != "" {
@@ -208,6 +122,103 @@ func (r *Reconciler) runSnapshot(ctx context.Context, b *v1alpha1.MinecraftBacku
 	}
 	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionTrue, "Completed", "the snapshot is ready")
 	return ctrl.Result{}, r.Status().Update(ctx, b)
+}
+
+// requestSnapshot creates snap from the server's volume, once it holds
+// still: its agent paused saving, or nothing uses it.
+func (r *Reconciler) requestSnapshot(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
+	loc *v1alpha1.MinecraftBackupLocation, snap *unstructured.Unstructured, lease *coordinationv1.Lease, pause queue.SavePause) (ctrl.Result, error) {
+	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, fmt.Sprintf("the server's volume %q does not exist", vol.Claim))
+	}
+	// Once the snapshot exists the server may stop: it is cut from the
+	// volume either way.
+	if b.Status.CapturedBy == v1alpha1.BackupCapturedByAgent {
+		// The process recorded must be the one the pause reaches, as
+		// resumeSaves reads it: a cache behind a restart names the
+		// process before it.
+		pod, err := workload.ServerPod(ctx, r.APIReader, srv)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
+		if err != nil || !workload.Ready(pod) || workload.Session(pod) == "" {
+			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the server stopped during the backup")
+		}
+		pause, err = r.pauseSaves(ctx, b, srv, lease, pod, ep)
+		if errors.Is(err, errSaveUnanswered) {
+			return ctrl.Result{RequeueAfter: backupPollInterval}, nil
+		}
+		if msg := pauseRefusal(err); msg != "" {
+			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, msg)
+		}
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+	} else if ok, err := r.volumeAlone(ctx, srv); err != nil || !ok {
+		return ctrl.Result{RequeueAfter: backupPollInterval}, err
+	}
+	snap.SetName(b.Name)
+	snap.SetNamespace(b.Namespace)
+	snap.SetLabels(map[string]string{kube.LabelManagedBy: kube.ManagedBy, v1alpha1.LabelServerUID: string(srv.UID),
+		kube.LabelOperation: string(b.UID)})
+	spec := map[string]any{"source": map[string]any{"persistentVolumeClaimName": vol.Claim}}
+	if loc.Spec.VolumeSnapshotClassName != nil {
+		spec["volumeSnapshotClassName"] = string(*loc.Spec.VolumeSnapshotClassName)
+	}
+	snap.Object["spec"] = spec
+	switch err := r.Create(ctx, snap); {
+	case kube.Refused(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err):
+		// A quota or the location's snapshot class rejects it; retrying
+		// would keep the server's saves paused.
+		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "creating the VolumeSnapshot: "+err.Error())
+	case err != nil && pause.Session != "":
+		// Retried until the pause's deadline, not the controller's backoff.
+		logf.FromContext(ctx).Error(err, "creating the VolumeSnapshot")
+	case err != nil:
+		return ctrl.Result{}, fmt.Errorf("creating the VolumeSnapshot: %w", err)
+	}
+	return ctrl.Result{RequeueAfter: backupPollInterval}, nil
+}
+
+// confirmCut records the cut of snap, created at that time, and resumes the
+// server's saves. done ends the pass until the paused process's agent
+// answered that its pause still held: the snapshot counts only then.
+func (r *Reconciler) confirmCut(ctx context.Context, b *v1alpha1.MinecraftBackup, snap *unstructured.Unstructured,
+	created string, pause queue.SavePause) (res ctrl.Result, done bool, err error) {
+	// A cut after the pause's deadline may capture writes halfway, also
+	// one seen only now.
+	if cut, err := time.Parse(time.RFC3339, created); err == nil && pause.Session != "" &&
+		!pause.Deadline.IsZero() && !cut.Before(pause.Deadline) {
+		return ctrl.Result{}, true, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
+			fmt.Sprintf("the snapshot was not cut within %s of pausing the server's saves", maxSavePause))
+	}
+	if b.Status.VolumeSnapshot == nil {
+		// Recorded before saves resume. The recorded cut releases the
+		// server (queue.CaptureRunning); the backup completes once the
+		// snapshot is ready.
+		b.Status.VolumeSnapshot = &v1alpha1.VolumeSnapshotReference{Name: v1alpha1.ObjectName(snap.GetName()), UID: v1alpha1.UID(snap.GetUID())}
+		if err := r.Status().Update(ctx, b); err != nil {
+			return ctrl.Result{}, true, err
+		}
+	}
+	switch p, err := r.resumeSaves(ctx, b); {
+	case errors.Is(err, errSavesPending):
+		return ctrl.Result{RequeueAfter: backupPollInterval}, true, nil
+	case err != nil:
+		return ctrl.Result{}, true, err
+	case p.Gone:
+		return ctrl.Result{}, true, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
+			"the server process whose saves were paused was gone before its agent answered the resume, so the snapshot does not count")
+	case p.Expired:
+		return ctrl.Result{}, true, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
+			"the server's agent resumed its saves at its own deadline or as the server stopped, or it predates the pause API, before the operator resumed them, so the snapshot does not count")
+	}
+	return ctrl.Result{}, false, nil
 }
 
 // volumeAlone reports whether a stopped volume can be captured, from

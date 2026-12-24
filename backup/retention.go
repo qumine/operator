@@ -19,6 +19,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/job"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/objectstore"
@@ -185,27 +186,8 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 	}
 
 	if hasLoc && loc.Spec.Method == v1alpha1.BackupObjectStore {
-		store, err := r.Stores(ctx, loc)
-		if err != nil {
+		if err := r.deleteStored(ctx, b, loc, terminating); err != nil {
 			return ctrl.Result{}, err
-		}
-		staging := objectstore.StagingKey(loc, b)
-		abortUploads(ctx, store, staging)
-		_ = store.Delete(ctx, staging)
-		if os := b.Status.ObjectStore; os != nil && b.Status.Phase == v1alpha1.OperationCompleted {
-			switch {
-			case !objectstore.KeyBelongsTo(os.Key, b):
-				logf.FromContext(ctx).Info("refusing to delete an archive outside the backup's own key space", "key", os.Key)
-			case terminating:
-				exp := cmp.Or(b.Status.ExpirationTime, new(metav1.NewTime(time.Now().Add(OrphanRetention(loc)))))
-				if err := store.SetExpiry(ctx, os.Key, exp.Time); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
-					return ctrl.Result{}, fmt.Errorf("recording the archive's expiry: %w", err)
-				}
-			default:
-				if err := store.Delete(ctx, os.Key); err != nil {
-					return ctrl.Result{}, fmt.Errorf("deleting the archive: %w", err)
-				}
-			}
 		}
 	}
 	if !terminating && b.Status.Method == v1alpha1.BackupVolumeSnapshot {
@@ -219,6 +201,37 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 	}
 
 	return ctrl.Result{}, kube.SetFinalizer(ctx, r.Client, b, Finalizer, false)
+}
+
+// deleteStored deletes what b stored at loc. While its namespace terminates
+// the archive stays, with its expiry recorded for the location's sweep.
+func (r *Reconciler) deleteStored(ctx context.Context, b *v1alpha1.MinecraftBackup, loc *v1alpha1.MinecraftBackupLocation, terminating bool) error {
+	store, err := r.Stores(ctx, loc)
+	if err != nil {
+		return err
+	}
+	staging := objectstore.StagingKey(loc, b)
+	abortUploads(ctx, store, staging)
+	_ = store.Delete(ctx, staging)
+	archive := b.Status.ObjectStore
+	if archive == nil || b.Status.Phase != v1alpha1.OperationCompleted {
+		return nil
+	}
+	if !objectstore.KeyBelongsTo(archive.Key, b) {
+		logf.FromContext(ctx).Info("refusing to delete an archive outside the backup's own key space", "key", archive.Key)
+		return nil
+	}
+	if terminating {
+		exp := cmp.Or(b.Status.ExpirationTime, new(metav1.NewTime(time.Now().Add(OrphanRetention(loc)))))
+		if err := store.SetExpiry(ctx, archive.Key, exp.Time); err != nil && !errors.Is(err, objectstore.ErrNotFound) {
+			return fmt.Errorf("recording the archive's expiry: %w", err)
+		}
+		return nil
+	}
+	if err := store.Delete(ctx, archive.Key); err != nil {
+		return fmt.Errorf("deleting the archive: %w", err)
+	}
+	return nil
 }
 
 // Offline snapshots also say CapturedByOperator, but CSI never starts a

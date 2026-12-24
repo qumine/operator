@@ -14,9 +14,10 @@ import (
 	"k8s.io/utils/ptr"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/qumine/operator/agent"
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/workload"
@@ -184,4 +185,19 @@ func (r *Reconciler) resumeSaves(ctx context.Context, b *v1alpha1.MinecraftBacku
 	p.Resumed = time.Now()
 	_, err = r.recordPause(ctx, b, srv, lease, p)
 	return p, err
+}
+
+// pauseRefusal is why err, from pauseSaves, ends the backup, "" when a later
+// pass may ask again.
+func pauseRefusal(err error) string {
+	refused, ok := errors.AsType[*agent.StatusError](err)
+	switch {
+	case errors.Is(err, errReservationLost):
+		return "another operation holds the server"
+	case errors.Is(err, agent.ErrNotFound):
+		return "the server's agent predates the save pause API (POST " + agentv1.PathPause + "), so a running server cannot be snapshotted; update its runtime image, or stop the server to back it up"
+	case ok:
+		return "the server's agent did not pause its saves: " + refused.Message
+	}
+	return ""
 }

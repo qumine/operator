@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -22,9 +23,10 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/qumine/operator/agent"
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/queue"
@@ -179,57 +181,21 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	running := workload.Ready(pod)
-	stoppedOnly := b.Spec.Trigger == v1alpha1.BackupBeforeUpdate || b.Spec.Trigger == v1alpha1.BackupBeforeRestore ||
-		b.Spec.Trigger == v1alpha1.BackupFinal
-	if stoppedOnly && pod != nil {
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, r.pending(ctx, b, "waiting for the server to stop")
-	}
-	sts := &appsv1.StatefulSet{}
-	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.StatefulSetName(srv)}, sts)
-	if err != nil {
+	if wait, why, err := r.captureWait(ctx, b, srv, pod); err != nil {
 		return ctrl.Result{}, err
+	} else if why != "" {
+		return ctrl.Result{RequeueAfter: wait}, r.pending(ctx, b, why)
 	}
-	// Neither the agent nor a Job captures a server that starts or stops: a
-	// Job only a volume no server is meant to use (without a Pod, replicas
-	// may be about to start one). A draining server is about to sleep; an
-	// agent capture would keep it up while the gateway treats it as asleep.
-	stopping := !running && (pod != nil || found && ptr.Deref(sts.Spec.Replicas, 0) != 0)
-	draining := running && found && sts.Annotations[server.AnnotationDrainStarted] != ""
-	if stopping || draining {
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, r.pending(ctx, b, "waiting for the server to start or stop")
-	}
-	if sw := offlineBackupType(srv); running && sw != "" {
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, r.pending(ctx, b,
-			string(sw)+" requires an offline backup. Stop the server or wait for it to sleep.")
-	}
-	capturedBy, through, rt := v1alpha1.BackupCapturedByOperator, "stopped volume", srv.Status.Runtime
 	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	running := workload.Ready(pod)
+	capturedBy, through := v1alpha1.BackupCapturedByOperator, "stopped volume"
 	if running {
 		capturedBy, through = v1alpha1.BackupCapturedByAgent, "server's agent"
-	} else {
-		var world *v1alpha1.WorldStatus
-		if vol.PVC != nil {
-			world = workload.RecordedWorld(vol.PVC)
-		}
-		rt = capturedRuntime(rt, world)
 	}
-	// An offline world can still belong to the previous version even if
-	// the replacement template uses exactly the same data format.
-	contentSHA256 := ""
-	if saved := workload.RecordedSelection(vol.PVC); saved != nil {
-		rt = &saved.Runtime
-		contentSHA256 = saved.ContentSHA256
-	}
-
-	attempted := false
-	if u := srv.Status.Upgrade; u != nil && !running && u.AttemptedContentSHA256 != "" && srv.Status.Runtime != nil &&
-		resolve.SelectionSHA256(u.AttemptedContentSHA256, *srv.Status.Runtime) == u.TargetHash {
-		rt, contentSHA256, attempted = srv.Status.Runtime, u.AttemptedContentSHA256, true
-	}
+	rt, contentSHA256, attempted := capturedContent(srv, vol, running)
 
 	uploadID := ""
 	if loc.Spec.Method == v1alpha1.BackupObjectStore {
@@ -279,6 +245,59 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: time.Second}, nil
+}
+
+// captureWait says why srv cannot be captured yet, "" when it can, and when
+// to look again.
+func (r *Reconciler) captureWait(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer, pod *corev1.Pod) (wait time.Duration, why string, err error) {
+	stoppedOnly := b.Spec.Trigger == v1alpha1.BackupBeforeUpdate || b.Spec.Trigger == v1alpha1.BackupBeforeRestore ||
+		b.Spec.Trigger == v1alpha1.BackupFinal
+	if stoppedOnly && pod != nil {
+		return 5 * time.Second, "waiting for the server to stop", nil
+	}
+	sts := &appsv1.StatefulSet{}
+	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.StatefulSetName(srv)}, sts)
+	if err != nil {
+		return 0, "", err
+	}
+	// Neither the agent nor a Job captures a server that starts or stops: a
+	// Job only a volume no server is meant to use (without a Pod, replicas
+	// may be about to start one). A draining server is about to sleep; an
+	// agent capture would keep it up while the gateway treats it as asleep.
+	running := workload.Ready(pod)
+	stopping := !running && (pod != nil || found && ptr.Deref(sts.Spec.Replicas, 0) != 0)
+	draining := running && found && sts.Annotations[server.AnnotationDrainStarted] != ""
+	if stopping || draining {
+		return 5 * time.Second, "waiting for the server to start or stop", nil
+	}
+	if sw := offlineBackupType(srv); running && sw != "" {
+		return 30 * time.Second, string(sw) + " requires an offline backup. Stop the server or wait for it to sleep.", nil
+	}
+	return 0, "", nil
+}
+
+// capturedContent is the runtime and managed content a capture of vol
+// records. attempted means an update tried to start on the volume and did
+// not become ready.
+func capturedContent(srv *v1alpha1.MinecraftServer, vol workload.Volume, running bool) (rt *v1alpha1.RuntimeStatus, contentSHA256 string, attempted bool) {
+	rt = srv.Status.Runtime
+	if u := srv.Status.Upgrade; u != nil && !running && u.AttemptedContentSHA256 != "" && rt != nil &&
+		resolve.SelectionSHA256(u.AttemptedContentSHA256, *rt) == u.TargetHash {
+		return rt, u.AttemptedContentSHA256, true
+	}
+	// An offline world can still belong to the previous version even if
+	// the replacement template uses exactly the same data format.
+	if saved := workload.RecordedSelection(vol.PVC); saved != nil {
+		return &saved.Runtime, saved.ContentSHA256, false
+	}
+	if running {
+		return rt, "", false
+	}
+	var world *v1alpha1.WorldStatus
+	if vol.PVC != nil {
+		world = workload.RecordedWorld(vol.PVC)
+	}
+	return capturedRuntime(rt, world), "", false
 }
 
 // capturedRuntime is what a capture of a stopped volume records: the world
@@ -379,5 +398,4 @@ type agentClient interface {
 }
 
 func CaptureJobName(b *v1alpha1.MinecraftBackup) string { return "qumine-backup-" + string(b.UID)[:13] }
-
-func verifyJobName(b *v1alpha1.MinecraftBackup) string { return "qumine-verify-" + string(b.UID)[:13] }
+func verifyJobName(b *v1alpha1.MinecraftBackup) string  { return "qumine-verify-" + string(b.UID)[:13] }
