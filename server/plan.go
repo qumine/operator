@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -54,10 +55,15 @@ type updatePlan struct {
 	same bool
 	// platformOnly means the spec generation is applied, so a difference
 	// comes from the class or catalog.
-	platformOnly              bool
-	pendingSince              *metav1.Time
-	full                      bool
-	backupGate                string
+	platformOnly bool
+	pendingSince *metav1.Time
+	full         bool
+	backupGate   string
+	// backupName names the BeforeUpdate backup this pass gates the update on.
+	backupName string
+	// prepared means a restore already checked the desired content on this
+	// volume, unchecked that a Job must check it first.
+	prepared, unchecked       bool
 	checkReason, checkMessage string
 	checked                   *v1alpha1.RuntimeStatus
 }
@@ -80,6 +86,7 @@ func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.A
 	p.pendingSince = platformPendingSince(srv, platformPending(obs, desired) && !p.same, now)
 	delayed := updateOverdue(srv, obs.class, p.pendingSince, now)
 	p.full = obs.sts == nil || obs.applied == nil || !running || restartRequested || immediate || delayed
+	p.prepared, p.unchecked = p.contentDecision(obs)
 	return p
 }
 
@@ -181,6 +188,19 @@ func overdueRequeue(class *v1alpha1.MinecraftServerClass, since *metav1.Time, no
 	return 5 * time.Minute
 }
 
+// templateProblem is why a template must stay stopped: its configuration is
+// unknown, the class revoked its import claim, or its runtime cannot open
+// the world on the volume (a restore brought back a newer one).
+func templateProblem(obs *observed, tmpl appliedTemplate) string {
+	if tmpl.applied == nil {
+		return configurationUnknown
+	}
+	if claim := tmpl.applied.Pod.PackImportClaim; claim != "" && claim != string(obs.class.Spec.PackImportClaim) {
+		return "the class no longer permits the applied pack import claim"
+	}
+	return cannotOpen(resolve.RuntimeStatus(tmpl.applied.Runtime), obs.world)
+}
+
 // cannotOpen says why rt cannot open world, the world on the volume; it is
 // empty when rt can.
 func cannotOpen(rt v1alpha1.RuntimeStatus, world *v1alpha1.WorldStatus) string {
@@ -193,14 +213,4 @@ func cannotOpen(rt v1alpha1.RuntimeStatus, world *v1alpha1.WorldStatus) string {
 		return fmt.Sprintf("the world on the volume has data version %d, newer than %s %s (%d)", world.DataVersion, rt.Type, rt.Version, rt.DataVersion)
 	}
 	return ""
-}
-
-func (p *updatePlan) waitForBackup(phase v1alpha1.OperationPhase) {
-	switch phase {
-	case v1alpha1.OperationCompleted:
-	case v1alpha1.OperationFailed:
-		p.backupGate, p.full = gateFailed, false
-	default:
-		p.backupGate, p.full = gateRunning, false
-	}
 }

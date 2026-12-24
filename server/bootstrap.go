@@ -11,6 +11,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )

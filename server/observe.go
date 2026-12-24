@@ -15,6 +15,7 @@ import (
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/serverclass"
@@ -110,50 +111,60 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 	}
 
 	if obs.sts != nil {
-		a := obs.sts.Annotations
-		obs.appliedGeneration, _ = strconv.ParseInt(a[AnnotationAppliedGeneration], 10, 64)
-		if raw := a[AnnotationAppliedClass]; raw != "" {
-			var c v1alpha1.AppliedClassStatus
-			if err := json.Unmarshal([]byte(raw), &c); err == nil {
-				obs.appliedClass = &c
-			}
-		}
-		if obs.applied, obs.appliedHash, err = readAppliedConfig(ctx, r.Client, srv, obs.sts, &obs.configRevision); err != nil {
+		if err := r.observeTemplate(ctx, srv, obs); err != nil {
 			return nil, err
-		}
-		// The cache can lag behind the ConfigMap just applied, and an
-		// update from a configuration that is gone waits for a backup.
-		// It can lag behind the StatefulSet too, whose earlier ConfigMap
-		// was collected since.
-		if obs.applied == nil {
-			if obs.applied, obs.appliedHash, err = AppliedConfig(ctx, r.APIReader, srv, obs.sts); err != nil {
-				return nil, err
-			}
-		}
-		if obs.applied == nil {
-			live := &appsv1.StatefulSet{}
-			found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(obs.sts), live)
-			if err != nil {
-				return nil, err
-			}
-			obs.staleTemplate = !found ||
-				live.Spec.Template.Annotations[AnnotationConfigHash] != obs.sts.Spec.Template.Annotations[AnnotationConfigHash]
 		}
 	}
 	if obs.pvc != nil {
-		obs.dataInitialized = workload.InitializedTime(obs.pvc)
-		obs.world = workload.RecordedWorld(obs.pvc)
-		if q, ok := obs.pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
-			obs.volumeSize = &q
-		}
-		if raw := obs.pvc.Annotations[workload.AnnotationNewWorld]; raw != "" {
-			var nw v1alpha1.NewWorld
-			if err := json.Unmarshal([]byte(raw), &nw); err == nil {
-				obs.newWorld = &nw
-			}
-		}
+		observeVolume(obs)
 	}
 	return obs, nil
+}
+
+// observeTemplate reads what the StatefulSet's Pod template runs.
+func (r *Reconciler) observeTemplate(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed) error {
+	a := obs.sts.Annotations
+	obs.appliedGeneration, _ = strconv.ParseInt(a[AnnotationAppliedGeneration], 10, 64)
+	obs.appliedClass = decodeAnnotation[v1alpha1.AppliedClassStatus](a[AnnotationAppliedClass])
+	var err error
+	if obs.applied, obs.appliedHash, err = readAppliedConfig(ctx, r.Client, srv, obs.sts, &obs.configRevision); err != nil || obs.applied != nil {
+		return err
+	}
+	// The cache can lag behind the ConfigMap just applied, and an
+	// update from a configuration that is gone waits for a backup.
+	// It can lag behind the StatefulSet too, whose earlier ConfigMap
+	// was collected since.
+	if obs.applied, obs.appliedHash, err = AppliedConfig(ctx, r.APIReader, srv, obs.sts); err != nil || obs.applied != nil {
+		return err
+	}
+	live := &appsv1.StatefulSet{}
+	found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(obs.sts), live)
+	if err != nil {
+		return err
+	}
+	obs.staleTemplate = !found ||
+		live.Spec.Template.Annotations[AnnotationConfigHash] != obs.sts.Spec.Template.Annotations[AnnotationConfigHash]
+	return nil
+}
+
+// observeVolume reads what the active volume records about its world.
+func observeVolume(obs *observed) {
+	obs.dataInitialized = workload.InitializedTime(obs.pvc)
+	obs.world = workload.RecordedWorld(obs.pvc)
+	if q, ok := obs.pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
+		obs.volumeSize = &q
+	}
+	obs.newWorld = decodeAnnotation[v1alpha1.NewWorld](obs.pvc.Annotations[workload.AnnotationNewWorld])
+}
+
+// decodeAnnotation is the JSON value of an annotation, nil when it is unset
+// or cannot be read.
+func decodeAnnotation[T any](raw string) *T {
+	var v T
+	if raw == "" || json.Unmarshal([]byte(raw), &v) != nil {
+		return nil
+	}
+	return &v
 }
 
 // configurationUnknown is why a template stays stopped when AppliedConfig

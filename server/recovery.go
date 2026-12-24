@@ -74,19 +74,19 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 		return ctrl.Result{}, err
 	}
 	if found {
-		if !metav1.IsControlledBy(&rs, srv) || rs.Spec.ServerUID != v1alpha1.UID(srv.UID) || !ptr.Equal(rs.Spec.Source.Backup, req.Backup) || (rs.Spec.Source.NewWorld != nil) != req.NewWorld || rs.Spec.ExpectedSelection == "" || !queue.WantsSafetyBackup(&rs) {
+		if !recovers(&rs, srv) {
 			return fail("This recovery name is already in use.")
 		}
 		switch rs.Status.Phase {
 		case v1alpha1.OperationCompleted:
 			st.next.Upgrade = nil
-			if req.NewWorld {
-				if sb := rs.Status.SafetyBackup; sb != nil {
-					st.next.Upgrade = &v1alpha1.UpgradeStatus{TargetHash: rs.Spec.ExpectedSelection, Backup: v1alpha1.LocalBackupReference{Name: sb.Name, UID: sb.UID}}
-				}
-				return report(v1alpha1.OperationCompleted, "The new world and its software are ready to start.")
+			if !req.NewWorld {
+				return report(v1alpha1.OperationCompleted, "The world and its saved selection were restored.")
 			}
-			return report(v1alpha1.OperationCompleted, "The world and its saved selection were restored.")
+			if sb := rs.Status.SafetyBackup; sb != nil {
+				st.next.Upgrade = &v1alpha1.UpgradeStatus{TargetHash: rs.Spec.ExpectedSelection, Backup: v1alpha1.LocalBackupReference{Name: sb.Name, UID: sb.UID}}
+			}
+			return report(v1alpha1.OperationCompleted, "The new world and its software are ready to start.")
 		case v1alpha1.OperationFailed:
 			if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c != nil && c.Message != "" {
 				return fail(c.Message)
@@ -102,51 +102,25 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 	if (req.Backup == nil) != req.NewWorld {
 		return fail("Choose one saved backup or a new world.")
 	}
-	var saved *v1alpha1.RuntimeStatus
 	// Create decodes its response into the restore, including the backup
 	// reference. Keep that write separate from the cached recovery request.
 	source := v1alpha1.DataSource{Backup: req.Backup.DeepCopy()}
+	var saved *v1alpha1.RuntimeStatus // what the backup ran, nil for a new world
 	if req.NewWorld {
 		source.NewWorld = &v1alpha1.NewWorld{}
 	} else {
-		var b v1alpha1.MinecraftBackup
-		found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: srv.Namespace, Name: string(req.Backup.Name)}, &b)
-		if err != nil {
+		var problem string
+		if saved, problem, err = r.recoveryBackup(ctx, srv); err != nil {
 			return ctrl.Result{}, err
-		}
-		if !found || b.UID != types.UID(req.Backup.UID) || b.Spec.ServerUID != v1alpha1.UID(srv.UID) || string(b.Spec.ServerName) != srv.Name ||
-			!b.DeletionTimestamp.IsZero() || b.Status.Phase != v1alpha1.OperationCompleted {
-			return fail("The selected backup is no longer available for this server.")
-		}
-		saved = b.Status.Runtime
-		if saved == nil || saved.Image == "" || b.Status.ContentSHA256 != resolve.RequestedContentSHA256(&srv.Spec) {
-			return fail("The proposed software, pack or addons do not match the saved selection.")
+		} else if problem != "" {
+			return fail(problem)
 		}
 	}
-	// Resolve the candidate against the approved catalog, not the current
-	// volume. It can be older than the live world but must match its backup.
-	in.Applied, in.World, in.NewWorld = nil, nil, source.NewWorld
-	in.Initialized = !req.NewWorld
-	in.Server = srv.DeepCopy()
-	in.Server.Status.CheckedRuntime = nil
-	candidate := resolve.Compute(in)
-	if v := candidate.Blocked; v != nil {
-		return fail(v.Message)
-	}
-	if len(candidate.Violations) > 0 {
-		return fail(candidate.Violations[0].Message)
+	candidate, problem := recoveryCandidate(in, source.NewWorld, saved)
+	if problem != "" {
+		return fail(problem)
 	}
 	desired := candidate.Desired
-	if saved != nil && desired.Runtime.Image != saved.Image {
-		return fail("The catalog no longer offers the exact runtime image saved with this world.")
-	}
-	if saved != nil && desired.Runtime.Resolve {
-		// Select the saved build even if the provider now defaults to another.
-		desired.Server.Software.LoaderVersion = saved.LoaderVersion
-		desired.Server.Software.Build = saved.Build
-	} else if saved != nil && resolve.RuntimeStatus(desired.Runtime) != *saved {
-		return fail("The game build or loader in the catalog differs from the backup.")
-	}
 	plan := updatePlan{desired: desired, desiredHash: desired.Hash()}
 	if err := r.checkContent(ctx, srv, &plan); err != nil {
 		return ctrl.Result{}, err
@@ -193,4 +167,65 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 		return ctrl.Result{}, err
 	}
 	return report(v1alpha1.OperationRunning, "A safety backup will be taken before replacing the world.")
+}
+
+// recovers reports whether rs is the restore srv's recovery request created.
+func recovers(rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer) bool {
+	req := srv.Spec.Recovery
+	return metav1.IsControlledBy(rs, srv) && rs.Spec.ServerUID == v1alpha1.UID(srv.UID) &&
+		ptr.Equal(rs.Spec.Source.Backup, req.Backup) && (rs.Spec.Source.NewWorld != nil) == req.NewWorld &&
+		rs.Spec.ExpectedSelection != "" && queue.WantsSafetyBackup(rs)
+}
+
+// recoveryBackup reads the runtime of the backup a recovery asks for. problem
+// says why that backup cannot be recovered.
+func (r *Reconciler) recoveryBackup(ctx context.Context, srv *v1alpha1.MinecraftServer) (saved *v1alpha1.RuntimeStatus, problem string, err error) {
+	ref := srv.Spec.Recovery.Backup
+	var b v1alpha1.MinecraftBackup
+	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: srv.Namespace, Name: string(ref.Name)}, &b)
+	if err != nil {
+		return nil, "", err
+	}
+	if !found || b.UID != types.UID(ref.UID) || b.Spec.ServerUID != v1alpha1.UID(srv.UID) || string(b.Spec.ServerName) != srv.Name ||
+		!b.DeletionTimestamp.IsZero() || b.Status.Phase != v1alpha1.OperationCompleted {
+		return nil, "The selected backup is no longer available for this server.", nil
+	}
+	saved = b.Status.Runtime
+	if saved == nil || saved.Image == "" || b.Status.ContentSHA256 != resolve.RequestedContentSHA256(&srv.Spec) {
+		return nil, "The proposed software, pack or addons do not match the saved selection.", nil
+	}
+	return saved, "", nil
+}
+
+// recoveryCandidate resolves what the recovered server starts from against
+// the approved catalog, not the current volume. It can be older than the
+// live world but must match saved, the backup's runtime. problem says why
+// there is none.
+func recoveryCandidate(in resolve.Input, newWorld *v1alpha1.NewWorld, saved *v1alpha1.RuntimeStatus) (candidate resolve.Result, problem string) {
+	in.Applied, in.World, in.NewWorld = nil, nil, newWorld
+	in.Initialized = newWorld == nil
+	in.Server = in.Server.DeepCopy()
+	in.Server.Status.CheckedRuntime = nil
+	candidate = resolve.Compute(in)
+	if v := candidate.Blocked; v != nil {
+		return candidate, v.Message
+	}
+	if len(candidate.Violations) > 0 {
+		return candidate, candidate.Violations[0].Message
+	}
+	if saved == nil {
+		return candidate, ""
+	}
+	desired := candidate.Desired
+	switch {
+	case desired.Runtime.Image != saved.Image:
+		return candidate, "The catalog no longer offers the exact runtime image saved with this world."
+	case desired.Runtime.Resolve:
+		// Select the saved build even if the provider now defaults to another.
+		desired.Server.Software.LoaderVersion = saved.LoaderVersion
+		desired.Server.Software.Build = saved.Build
+	case resolve.RuntimeStatus(desired.Runtime) != *saved:
+		return candidate, "The game build or loader in the catalog differs from the backup."
+	}
+	return candidate, ""
 }

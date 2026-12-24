@@ -17,6 +17,7 @@ import (
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
 )
@@ -69,41 +70,7 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 		b.setCondition(v1alpha1.ServerConditionBedrockPublished, status, reason, msg)
 	}
 	if e := resolve.ServiceExposure(b.obs.class); e != nil {
-		if serviceType(e.Type) != corev1.ServiceTypeLoadBalancer {
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonUnsupportedExposure,
-				"a NodePort Service gives TCP and UDP different node ports, which Bedrock clients cannot use; Bedrock needs a LoadBalancer Service or a gateway")
-			return
-		}
-		ips, found := loadBalancerIPs(b.obs.svc)
-		if !found {
-			msg := "waiting for the load balancer's address"
-			if !nativeBedrock(b.srv) {
-				msg += " for Geyser to advertise before startup"
-			}
-			set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, msg)
-			return
-		}
-		if len(ips) == 0 {
-			if !nativeBedrock(b.srv) {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the load balancer has no IP address for Geyser to advertise, only a hostname")
-				return
-			}
-			var cfg runtimev1.ServerConfig
-			if b.obs.applied != nil {
-				cfg = b.obs.applied.Server
-			}
-			if native := nativeBedrockPod(cfg, b.obs.class, b.obs.svc); native.wait != "" {
-				set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, native.wait)
-				return
-			}
-		}
-		for _, in := range b.obs.svc.Status.LoadBalancer.Ingress {
-			addr := v1alpha1.ServerAddress{Hostname: cmp.Or(in.Hostname, in.IP), Port: runtimev1.BedrockPort}
-			if addr.Hostname != "" && !slices.Contains(b.next.BedrockAddresses, addr) && len(b.next.BedrockAddresses) < maxBedrockAddresses {
-				b.next.BedrockAddresses = append(b.next.BedrockAddresses, addr)
-			}
-		}
-		set(metav1.ConditionTrue, reasonPublished, "Bedrock players join on the load balancer's address, port 19132")
+		b.serviceBedrock(e, set)
 		return
 	}
 	gw := resolve.Gateway(b.obs.class)
@@ -138,6 +105,45 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 	set(metav1.ConditionTrue, reasonPublished, msg)
 }
 
+// serviceBedrock reports Bedrock on the class's own Service, without a
+// gateway.
+func (b *statusBuilder) serviceBedrock(e *v1alpha1.ExposureService, set func(metav1.ConditionStatus, string, string)) {
+	if serviceType(e.Type) != corev1.ServiceTypeLoadBalancer {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonUnsupportedExposure,
+			"a NodePort Service gives TCP and UDP different node ports, which Bedrock clients cannot use; Bedrock needs a LoadBalancer Service or a gateway")
+		return
+	}
+	native := nativeBedrock(b.srv)
+	ips, found := loadBalancerIPs(b.obs.svc)
+	switch {
+	case !found && native:
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "waiting for the load balancer's address")
+		return
+	case !found:
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "waiting for the load balancer's address for Geyser to advertise before startup")
+		return
+	case len(ips) == 0 && !native:
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the load balancer has no IP address for Geyser to advertise, only a hostname")
+		return
+	case len(ips) == 0:
+		var cfg runtimev1.ServerConfig
+		if b.obs.applied != nil {
+			cfg = b.obs.applied.Server
+		}
+		if wait := nativeBedrockPod(cfg, b.obs.class, b.obs.svc).wait; wait != "" {
+			set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, wait)
+			return
+		}
+	}
+	for _, in := range b.obs.svc.Status.LoadBalancer.Ingress {
+		addr := v1alpha1.ServerAddress{Hostname: cmp.Or(in.Hostname, in.IP), Port: runtimev1.BedrockPort}
+		if addr.Hostname != "" && !slices.Contains(b.next.BedrockAddresses, addr) && len(b.next.BedrockAddresses) < maxBedrockAddresses {
+			b.next.BedrockAddresses = append(b.next.BedrockAddresses, addr)
+		}
+	}
+	set(metav1.ConditionTrue, reasonPublished, "Bedrock players join on the load balancer's address, port 19132")
+}
+
 // ports sets PortsExposed and status.ports while spec.ports is set, and
 // removes them otherwise. Ports with appProtocol http are never published:
 // the operator's proxy reaches them.
@@ -168,14 +174,10 @@ func (b *statusBuilder) ports() {
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "creating the Service")
 		return
 	}
+	nodePorts := svc.Spec.Type == corev1.ServiceTypeNodePort
 	address := ""
-	if svc.Spec.Type != corev1.ServiceTypeNodePort {
-		for _, in := range svc.Status.LoadBalancer.Ingress {
-			if address = cmp.Or(in.IP, in.Hostname); address != "" {
-				break
-			}
-		}
-		if address == "" {
+	if !nodePorts {
+		if address = loadBalancerAddress(svc); address == "" {
 			set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for the load balancer to assign an address")
 			return
 		}
@@ -191,7 +193,7 @@ func (b *statusBuilder) ports() {
 			return
 		}
 		public := p.Port
-		if svc.Spec.Type == corev1.ServiceTypeNodePort {
+		if nodePorts {
 			if public = svc.Spec.Ports[i].NodePort; public == 0 {
 				set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "waiting for node ports")
 				return
@@ -242,6 +244,17 @@ func (b *statusBuilder) serviceRoutable(set func(metav1.ConditionStatus, string,
 		return
 	}
 	set(metav1.ConditionTrue, reasonRoutable, "the load balancer has an address")
+}
+
+// loadBalancerAddress is the first address svc's load balancer reports, ""
+// while it has none.
+func loadBalancerAddress(svc *corev1.Service) string {
+	for _, in := range svc.Status.LoadBalancer.Ingress {
+		if address := cmp.Or(in.IP, in.Hostname); address != "" {
+			return address
+		}
+	}
+	return ""
 }
 
 // listenerPorts are the ports of the class's Java and Bedrock listeners,

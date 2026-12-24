@@ -27,6 +27,7 @@ import (
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/serverclass"
@@ -38,55 +39,11 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.Add(r.poller); err != nil {
 		return err
 	}
-	// Backups and restores name their server in the spec; whoever creates
-	// them need not set labels.
-	byServerName := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-		var name string
-		switch op := o.(type) {
-		case *v1alpha1.MinecraftBackup:
-			name = string(op.Spec.ServerName)
-		case *v1alpha1.MinecraftRestore:
-			name = string(op.Spec.ServerName)
-		}
-		if name == "" {
-			return nil
-		}
-		return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
-	})
-	byServerLabel := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-		labels := o.GetLabels()
-		// Job and operation watches already report progress. Only game
-		// and file manager Pods contribute directly to server state.
-		if _, pod := o.(*corev1.Pod); pod && labels[kube.LabelComponent] == "job" {
-			return nil
-		}
-		name := cmp.Or(labels[v1alpha1.LabelServerName], labels[kube.LabelJobServer])
-		if name == "" {
-			return nil
-		}
-		return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
-	})
+	byServerName := handler.EnqueueRequestsFromMapFunc(serverOfOperation)
+	byServerLabel := handler.EnqueueRequestsFromMapFunc(serverOfLabels)
 	controller := ctrl.NewControllerManagedBy(mgr)
-	if r.DisableGateway {
-		r.gatewayProblem = "gateway integration is disabled. Enable it on the operator or choose a class with Service exposure"
-	} else {
-		routeKind := gatewayv1alpha1.SchemeGroupVersion.WithKind("MinecraftRoute")
-		_, err := mgr.GetRESTMapper().RESTMapping(routeKind.GroupKind(), routeKind.Version)
-		switch {
-		case meta.IsNoMatchError(err):
-			r.gatewayProblem = "MinecraftRoute is missing. Install QuMine Gateway and restart the operator"
-			ctrl.Log.Info("MinecraftRoute not installed, running without gateway integration")
-		case err != nil:
-			return fmt.Errorf("discovering MinecraftRoute: %w", err)
-		default:
-			controller.Owns(&gatewayv1alpha1.MinecraftRoute{})
-			kind := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
-			if _, err := mgr.GetRESTMapper().RESTMapping(kind.GroupKind(), kind.Version); err == nil {
-				controller.Watches(&gwapiv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.serversOfGateway), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
-			} else if !meta.IsNoMatchError(err) {
-				return fmt.Errorf("discovering Gateway: %w", err)
-			}
-		}
+	if err := r.watchGateway(mgr, controller); err != nil {
+		return err
 	}
 	return controller.
 		For(&v1alpha1.MinecraftServer{}).
@@ -105,6 +62,62 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		WatchesRawSource(source.Channel(r.poller.changed, &handler.EnqueueRequestForObject{})).
 		Named("minecraftserver").
 		Complete(r)
+}
+
+// watchGateway watches routes and Gateways where their APIs are installed,
+// and otherwise records why routes are unavailable.
+func (r *Reconciler) watchGateway(mgr ctrl.Manager, controller *builder.Builder) error {
+	if r.DisableGateway {
+		r.gatewayProblem = "gateway integration is disabled. Enable it on the operator or choose a class with Service exposure"
+		return nil
+	}
+	route := gatewayv1alpha1.SchemeGroupVersion.WithKind("MinecraftRoute")
+	if _, err := mgr.GetRESTMapper().RESTMapping(route.GroupKind(), route.Version); meta.IsNoMatchError(err) {
+		r.gatewayProblem = "MinecraftRoute is missing. Install QuMine Gateway and restart the operator"
+		ctrl.Log.Info("MinecraftRoute not installed, running without gateway integration")
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("discovering MinecraftRoute: %w", err)
+	}
+	controller.Owns(&gatewayv1alpha1.MinecraftRoute{})
+	gateway := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
+	if _, err := mgr.GetRESTMapper().RESTMapping(gateway.GroupKind(), gateway.Version); meta.IsNoMatchError(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("discovering Gateway: %w", err)
+	}
+	controller.Watches(&gwapiv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.serversOfGateway), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+	return nil
+}
+
+// serverOfOperation maps a backup or restore to the server its spec names;
+// whoever creates one need not set labels.
+func serverOfOperation(_ context.Context, o client.Object) []reconcile.Request {
+	var name string
+	switch op := o.(type) {
+	case *v1alpha1.MinecraftBackup:
+		name = string(op.Spec.ServerName)
+	case *v1alpha1.MinecraftRestore:
+		name = string(op.Spec.ServerName)
+	}
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
+}
+
+func serverOfLabels(_ context.Context, o client.Object) []reconcile.Request {
+	labels := o.GetLabels()
+	// Job and operation watches already report progress. Only game
+	// and file manager Pods contribute directly to server state.
+	if _, pod := o.(*corev1.Pod); pod && labels[kube.LabelComponent] == "job" {
+		return nil
+	}
+	name := cmp.Or(labels[v1alpha1.LabelServerName], labels[kube.LabelJobServer])
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
 }
 
 // A files Pod's idle timer is armed on creation. Extending its deadline

@@ -14,6 +14,7 @@ import (
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
@@ -227,7 +228,65 @@ func (b *statusBuilder) updatePending(pending, platformOnly bool) {
 	b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, reason, msg)
 }
 
+// upgrade ends the recorded rollback point once the Pod on tmpl accepts
+// players or another selection is applied, and until then records whether
+// tmpl's content was attempted.
+func (b *statusBuilder) upgrade(tmpl appliedTemplate) {
+	u, pod := b.next.Upgrade, b.obs.pod
+	if u == nil {
+		return
+	}
+	if tmpl.applied == nil || u.TargetHash != tmpl.applied.SelectionSHA256() {
+		b.next.Upgrade = nil
+		return
+	}
+	if pod == nil || pod.Annotations[AnnotationConfigHash] != tmpl.hash {
+		return
+	}
+	if workload.Ready(pod) {
+		b.next.Upgrade = nil
+	} else if workload.Started(pod) || lastTermination(pod) != nil {
+		u.AttemptedContentSHA256 = resolve.ContentSHA256(tmpl.applied.Server)
+	}
+}
+
+// agentReading publishes the last reading of the server's agent. The health
+// of its sidecars counts only while the reading is current.
+func (b *statusBuilder) agentReading(a agentReading, current bool) {
+	b.players(a.players)
+	if current {
+		b.voice, b.geyser, b.blueMap = a.voice, a.geyser, a.blueMap
+	}
+	if a.used {
+		b.usedBytes(a.usedBytes)
+	}
+}
+
 func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
+	pod, prev := b.obs.pod, b.next.Phase
+	b.next.Phase = b.phase()
+	if !workload.Started(pod) {
+		b.next.Players = nil
+	}
+	b.ready()
+	b.voiceChat()
+	b.bedrockReady()
+	b.blueMapReady()
+	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
+	if stopped(b.next.Phase) && !stopped(prev) {
+		b.next.LastStopTime = &b.now
+	}
+	b.progressing()
+	b.dataInitialized()
+	b.storage()
+	if t := lastTermination(pod); t != nil && !b.keepLastTermination {
+		b.next.LastTermination = t
+	}
+	return b.next
+}
+
+// phase summarizes what this pass observed and scales to.
+func (b *statusBuilder) phase() v1alpha1.ServerPhase {
 	obs, pod := b.obs, b.obs.pod
 	replicas := int32(0)
 	switch {
@@ -236,125 +295,116 @@ func (b *statusBuilder) build() v1alpha1.MinecraftServerStatus {
 	case obs.sts != nil:
 		replicas = ptr.Deref(obs.sts.Spec.Replicas, 0)
 	}
-
-	var phase v1alpha1.ServerPhase
 	switch {
 	case b.restoring != "":
-		phase = v1alpha1.ServerRestoring
+		return v1alpha1.ServerRestoring
 	case b.bootstrapping != "" || b.bootstrapFailed != "" || (b.blockedBy != nil && obs.sts == nil):
-		phase = v1alpha1.ServerPending
+		return v1alpha1.ServerPending
 	case replicas == 0 && pod == nil && b.sleeping:
-		phase = v1alpha1.ServerSleeping
+		return v1alpha1.ServerSleeping
 	case replicas == 0 && pod != nil:
-		phase = v1alpha1.ServerStopping
+		return v1alpha1.ServerStopping
 	case replicas == 0 && b.startWait == "":
-		phase = v1alpha1.ServerStopped
+		return v1alpha1.ServerStopped
 	case workload.CrashLooping(pod):
-		phase = v1alpha1.ServerFailed
+		return v1alpha1.ServerFailed
 	case workload.Ready(pod):
-		phase = v1alpha1.ServerRunning
+		return v1alpha1.ServerRunning
 	case waitingForContainer(pod):
-		phase = v1alpha1.ServerProvisioning
-	default:
-		phase = v1alpha1.ServerStarting
+		return v1alpha1.ServerProvisioning
 	}
-	prevPhase := b.next.Phase
-	b.next.Phase = phase
-	if !workload.Started(pod) {
-		b.next.Players = nil
-	}
+	return v1alpha1.ServerStarting
+}
 
-	switch phase {
+func (b *statusBuilder) ready() {
+	pod := b.obs.pod
+	status, reason, msg := metav1.ConditionFalse, reasonPending, "the server is not provisioned"
+	switch b.next.Phase {
 	case v1alpha1.ServerRunning:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionTrue, reasonReady, "the server accepts players")
+		status, reason, msg = metav1.ConditionTrue, reasonReady, "the server accepts players"
 		if c := workload.PodCondition(pod, corev1.PodReady); c != nil {
 			b.next.LastReadyTime = &metav1.Time{Time: c.LastTransitionTime.UTC()}
 		}
 	case v1alpha1.ServerFailed:
-		reason, msg := v1alpha1.ServerReasonCrashLooping, "the server keeps crashing on start: "+waitingMessage(pod)
+		reason, msg = v1alpha1.ServerReasonCrashLooping, "the server keeps crashing on start: "+waitingMessage(pod)
 		if r, m := exitReason(pod); r != "" && r != agentv1.ReasonServerExited {
 			reason, msg = r, m
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reason, msg)
 	case v1alpha1.ServerStopped, v1alpha1.ServerStopping:
-		msg := "the server is stopped"
+		reason, msg = reasonStopped, "the server is stopped"
 		if b.cannotStart != "" {
 			msg = "the server stays stopped: " + b.cannotStart
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonStopped, msg)
 	case v1alpha1.ServerSleeping:
-		msg := "the server sleeps; a player joining wakes it"
+		reason, msg = "Sleeping", "the server sleeps; a player joining wakes it"
 		if b.srv.Spec.WakePolicy == v1alpha1.WakeOnRequest {
 			msg = "the server sleeps; only a new startRequest wakes it"
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Sleeping", msg)
 	case v1alpha1.ServerRestoring:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, "Restoring", "MinecraftRestore "+b.restoring+" is replacing the data")
+		reason, msg = "Restoring", "MinecraftRestore "+b.restoring+" is replacing the data"
 	case v1alpha1.ServerProvisioning:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod)))
+		reason, msg = reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod))
 	case v1alpha1.ServerStarting:
-		reason, msg := reasonStarting, startingMessage(pod)
+		reason, msg = reasonStarting, startingMessage(pod)
 		if r, m := exitReason(pod); r != "" && r != agentv1.ReasonServerExited && r != agentv1.ReasonBootstrapFailed {
 			reason, msg = r, m
 		}
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reason, msg)
-	default:
-		b.setCondition(v1alpha1.ServerConditionReady, metav1.ConditionFalse, reasonPending, "the server is not provisioned")
 	}
-	b.voiceChat()
-	b.bedrockReady()
-	b.blueMapReady()
-	stopped := func(p v1alpha1.ServerPhase) bool { return p == v1alpha1.ServerStopped || p == v1alpha1.ServerSleeping }
-	if stopped(phase) && !stopped(prevPhase) {
-		b.next.LastStopTime = &b.now
-	}
+	b.setCondition(v1alpha1.ServerConditionReady, status, reason, msg)
+}
+
+func (b *statusBuilder) progressing() {
+	phase := b.next.Phase
 	awake := phase == v1alpha1.ServerRunning || phase == v1alpha1.ServerProvisioning || phase == v1alpha1.ServerStarting || phase == v1alpha1.ServerFailed
+	status, reason, msg := metav1.ConditionTrue, "", ""
 	switch {
 	case phase == v1alpha1.ServerRestoring:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, "Restoring", "a restore is replacing the data")
+		reason, msg = "Restoring", "a restore is replacing the data"
 	case awake && b.goingToSleep != "":
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, v1alpha1.ServerReasonGoingToSleep, b.goingToSleep)
+		reason, msg = v1alpha1.ServerReasonGoingToSleep, b.goingToSleep
 	case phase == v1alpha1.ServerProvisioning:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonProvisioning, cmp.Or(b.startWait, startingMessage(pod)))
+		reason, msg = reasonProvisioning, cmp.Or(b.startWait, startingMessage(b.obs.pod))
 	case phase == v1alpha1.ServerStarting:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonStarting, "the server is starting")
+		reason, msg = reasonStarting, "the server is starting"
 	case phase == v1alpha1.ServerStopping:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionTrue, reasonStopping, "the server is saving the world and stopping")
+		reason, msg = reasonStopping, "the server is saving the world and stopping"
 	default:
-		b.setCondition(v1alpha1.ServerConditionProgressing, metav1.ConditionFalse, reasonStable, "no change in progress")
+		status, reason, msg = metav1.ConditionFalse, reasonStable, "no change in progress"
 	}
+	b.setCondition(v1alpha1.ServerConditionProgressing, status, reason, msg)
+}
 
-	b.next.DataInitializedTime = obs.dataInitialized
-	bootstrapExit, bootstrapMsg := exitReason(pod)
-	b.next.World = obs.world
+func (b *statusBuilder) dataInitialized() {
+	b.next.DataInitializedTime, b.next.World = b.obs.dataInitialized, b.obs.world
+	exit, exitMsg := exitReason(b.obs.pod)
+	status, reason := metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending
+	msg := "the data directory is initialized when the server first accepts players"
 	switch {
-	case obs.dataInitialized != nil:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionTrue, reasonInitialized, "the data directory is initialized")
+	case b.obs.dataInitialized != nil:
+		status, reason, msg = metav1.ConditionTrue, reasonInitialized, "the data directory is initialized"
 	case b.bootstrapFailed != "":
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapFailed, b.bootstrapFailed)
-	case bootstrapExit == agentv1.ReasonBootstrapFailed:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapFailed, bootstrapMsg)
+		reason, msg = v1alpha1.ServerReasonBootstrapFailed, b.bootstrapFailed
+	case exit == agentv1.ReasonBootstrapFailed:
+		reason, msg = v1alpha1.ServerReasonBootstrapFailed, exitMsg
 	case b.bootstrapping != "":
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending, b.bootstrapping)
-	default:
-		b.setCondition(v1alpha1.ServerConditionDataInitialized, metav1.ConditionFalse, v1alpha1.ServerReasonBootstrapPending,
-			"the data directory is initialized when the server first accepts players")
+		msg = b.bootstrapping
 	}
+	b.setCondition(v1alpha1.ServerConditionDataInitialized, status, reason, msg)
+}
 
-	if obs.pvc != nil {
-		used := int64(0)
-		if b.next.Storage != nil {
-			used = b.next.Storage.UsedBytes
-		}
-		b.next.Storage = &v1alpha1.StorageStatus{ClaimName: v1alpha1.ObjectName(obs.pvc.Name), UsedBytes: used}
-		if q, ok := obs.pvc.Status.Capacity[corev1.ResourceStorage]; ok {
-			b.next.Storage.Capacity = &q
-		}
+func (b *statusBuilder) storage() {
+	pvc := b.obs.pvc
+	if pvc == nil {
+		return
 	}
-	if t := lastTermination(pod); t != nil && !b.keepLastTermination {
-		b.next.LastTermination = t
+	next := &v1alpha1.StorageStatus{ClaimName: v1alpha1.ObjectName(pvc.Name)}
+	if b.next.Storage != nil {
+		next.UsedBytes = b.next.Storage.UsedBytes
 	}
-	return b.next
+	if q, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
+		next.Capacity = &q
+	}
+	b.next.Storage = next
 }
 
 func (b *statusBuilder) setCondition(typ string, status metav1.ConditionStatus, reason, msg string) {
