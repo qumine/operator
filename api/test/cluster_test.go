@@ -121,6 +121,10 @@ func TestMinecraftServerClassInvalid(t *testing.T) {
 		{"parentRef to a Service", gw("parentRef", map[string]any{"name": "minecraft", "namespace": "qumine-system", "sectionName": "java", "group": "", "kind": "Service"}), "parentRef must reference a Gateway"},
 		{"parentRef without listener", gw("parentRef", map[string]any{"name": "minecraft", "namespace": "qumine-system"}), "parentRef must select a listener with sectionName"},
 		{"parentRef with a port", gw("parentRef", map[string]any{"name": "minecraft", "namespace": "qumine-system", "sectionName": "java", "port": int64(25565)}), "parentRef must select its listener by sectionName, not port"},
+		{"bedrockParentRef without namespace", gw("bedrockParentRef", map[string]any{"name": "bedrock", "sectionName": "bedrock"}), "bedrockParentRef must set namespace"},
+		{"bedrockParentRef to a Service", gw("bedrockParentRef", map[string]any{"name": "bedrock", "namespace": "qumine-system", "sectionName": "bedrock", "group": "", "kind": "Service"}), "bedrockParentRef must reference a Gateway"},
+		{"bedrockParentRef without listener", gw("bedrockParentRef", map[string]any{"name": "bedrock", "namespace": "qumine-system"}), "bedrockParentRef must select a listener with sectionName"},
+		{"bedrockParentRef with a port", gw("bedrockParentRef", map[string]any{"name": "bedrock", "namespace": "qumine-system", "sectionName": "bedrock", "port": int64(19132)}), "bedrockParentRef must select its listener by sectionName, not port"},
 		{"gateway and service", func(o map[string]any) {
 			set(o, map[string]any{"type": "NodePort"}, "spec", "exposure", "service")
 		}, "set exactly one of gateway or service"},
