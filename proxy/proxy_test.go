@@ -25,9 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -36,6 +34,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/workload"
 )
 
@@ -84,13 +83,6 @@ func (a *recordingAgent) Proxy(_ context.Context, ep agent.Endpoint, method, pat
 		Body: io.NopCloser(strings.NewReader("ok"))}, nil
 }
 
-func testScheme() *runtime.Scheme {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = v1alpha1.AddToScheme(scheme)
-	return scheme
-}
-
 type presigner struct{}
 
 func (presigner) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
@@ -105,7 +97,7 @@ func setup(t *testing.T, objs ...client.Object) (*httptest.Server, *recordingAge
 
 func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *recordingAgent, client.Client) {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
 	ts, ag := serve(t, c, c)
 	return ts, ag, c
 }
@@ -115,7 +107,7 @@ func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*h
 func serve(t *testing.T, cache client.Client, live client.Reader) (*httptest.Server, *recordingAgent) {
 	t.Helper()
 	ag := &recordingAgent{}
-	s := &Server{Client: &reviews{Client: cache}, APIReader: live, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag,
+	s := &Server{Client: &reviews{Client: cache}, APIReader: live, Agents: optest.Keyring, AgentClient: ag,
 		Stores: func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) { return presigner{}, nil }}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -235,8 +227,8 @@ func TestAgentRefusals(t *testing.T) {
 			}))
 			t.Cleanup(ag.Close)
 			srv := server("srv")
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
-			s := &Server{Client: &reviews{Client: c}, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
+			s := &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring,
 				AgentClient: agentAt{agent.NewClient(), strings.TrimPrefix(ag.URL, "http://")}}
 			ts := httptest.NewServer(s.Handler())
 			t.Cleanup(ts.Close)
@@ -277,7 +269,7 @@ func TestAuthorization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var reviewed []string
 			var sar authzv1.SubjectAccessReviewSpec
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).WithInterceptorFuncs(interceptor.Funcs{
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).WithInterceptorFuncs(interceptor.Funcs{
 				Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
 					switch r := obj.(type) {
 					case *authnv1.TokenReview:
@@ -293,7 +285,7 @@ func TestAuthorization(t *testing.T) {
 				},
 			}).Build()
 			ag := &recordingAgent{}
-			s := &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag}
+			s := &Server{Client: c, APIReader: c, Agents: optest.Keyring, AgentClient: ag}
 			ts := httptest.NewServer(s.Handler())
 			defer ts.Close()
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/namespaces/t/servers/srv/console", strings.NewReader(`{"command":"op alice"}`))
@@ -432,10 +424,10 @@ func TestFilesNeedTheServersVolume(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			live := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tt.objs...).Build()
+			live := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(tt.objs...).Build()
 			cache := live
 			if tt.cached != nil {
-				cache = fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tt.cached...).Build()
+				cache = fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(tt.cached...).Build()
 			}
 			ts, ag := serve(t, cache, live)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -471,8 +463,8 @@ func TestReadyFilesPodStillChecksLiveRestore(t *testing.T) {
 	rs := &v1alpha1.MinecraftRestore{Namespace: srv.Namespace, Name: "restore",
 		Spec:   v1alpha1.MinecraftRestoreSpec{ServerUID: v1alpha1.UID(srv.UID), ServerName: v1alpha1.ServerName(srv.Name)},
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
-	cache := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, sts, files).Build()
-	live := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, sts, files, rs).Build()
+	cache := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, sts, files).Build()
+	live := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, sts, files, rs).Build()
 	ts, ag := serve(t, cache, live)
 	resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", "")
 	if resp.StatusCode != http.StatusConflict || len(ag.calls) != 0 {
@@ -697,11 +689,10 @@ func (a *streamingAgent) Proxy(ctx context.Context, _ agent.Endpoint, _, _ strin
 // and a log stream take as long as they need.
 func TestRequestBodyDeadline(t *testing.T) {
 	srv := server("srv")
-	keys := agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef"))
 	t.Run("a trickled body without a token", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).Build()
-			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: keys, AgentClient: &recordingAgent{}})
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).Build()
+			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: optest.Keyring, AgentClient: &recordingAgent{}})
 			_, _ = io.WriteString(conn, "POST /v1/namespaces/t/servers/srv/console HTTP/1.1\r\nHost: proxy\r\nContent-Length: 100000\r\n\r\n{")
 			r := bufio.NewReader(conn)
 			resp, err := http.ReadResponse(r, nil)
@@ -718,9 +709,9 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 	t.Run("a slow authorized upload", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
 			ag := &streamingAgent{ctxs: make(chan context.Context, 1), body: http.NoBody}
-			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: keys, AgentClient: ag})
+			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring, AgentClient: ag})
 			upload := strings.Repeat("x", 1000)
 			_, _ = io.WriteString(conn, "PUT /v1/namespaces/t/servers/srv/files/world.zip HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer t\r\nContent-Length: 1000\r\n\r\n"+upload[:500])
 			time.Sleep(time.Minute)
@@ -737,10 +728,10 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 	t.Run("a long log stream", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
 			logs, w := io.Pipe()
 			ag := &streamingAgent{ctxs: make(chan context.Context, 1), body: logs}
-			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: keys, AgentClient: ag})
+			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring, AgentClient: ag})
 			_, _ = io.WriteString(conn, "GET /v1/namespaces/t/servers/srv/logs HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer t\r\n\r\n")
 			ctx := <-ag.ctxs
 			time.Sleep(time.Minute)

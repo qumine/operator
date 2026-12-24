@@ -18,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/qumine/operator/optest"
 )
 
 // proxyNames are the stock Service's names in the operator's namespace.
@@ -100,7 +102,7 @@ func served(t *testing.T, cert func(*tls.ClientHelloInfo) (*tls.Certificate, err
 // Clients in the cluster verify the proxy with the CA the operator
 // publishes, under either DNS name of its Service.
 func TestManagedCertificateVerifiesAgainstThePublishedCA(t *testing.T) {
-	c := fake.NewClientBuilder().WithScheme(testScheme()).Build()
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).Build()
 	m, err := LoadOrCreateCertificate(t.Context(), c, "qumine-system", "qumine-operator-proxy")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +121,7 @@ func TestManagedCertificateVerifiesAgainstThePublishedCA(t *testing.T) {
 func TestReplicasStartingTogetherShareOneCertificate(t *testing.T) {
 	arrived, release := make(chan struct{}, 2), make(chan struct{})
 	var creates atomic.Int32
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			// Neither creates the Secret before both found none.
 			if _, ok := obj.(*corev1.Secret); ok && creates.Add(1) <= 2 {
@@ -170,7 +172,7 @@ func TestManagedCertificateIsRenewedBeforeItExpires(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(&corev1.Secret{
+		c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(&corev1.Secret{
 			Namespace: "qumine-system", Name: CertSecretName, Type: corev1.SecretTypeTLS, Data: data,
 		}).Build()
 		m, err := LoadOrCreateCertificate(t.Context(), c, "qumine-system", "qumine-operator-proxy")

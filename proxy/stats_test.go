@@ -25,12 +25,13 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/optest"
 )
 
 func statsServer(t *testing.T, ag agentClient, denied map[string]bool, objs ...client.Object) *Server {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).Build()
-	return &Server{Client: &reviews{Client: c, denied: denied}, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).Build()
+	return &Server{Client: &reviews{Client: c, denied: denied}, APIReader: c, Agents: optest.Keyring,
 		AgentClient: ag}
 }
 

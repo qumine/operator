@@ -19,6 +19,7 @@ import (
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/optest"
 )
 
 // filesAgent answers like the agent's file API: a write or an operation
@@ -49,9 +50,9 @@ func (a *filesAgent) Proxy(_ context.Context, ep agent.Endpoint, method, path st
 
 func serveFiles(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
 	ag, rv := &filesAgent{}, &reviews{Client: c}
-	s := &Server{Client: rv, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag}
+	s := &Server{Client: rv, APIReader: c, Agents: optest.Keyring, AgentClient: ag}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts, ag, rv
