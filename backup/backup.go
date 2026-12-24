@@ -129,10 +129,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res 
 	if b.Status.Phase == "" || b.Status.Phase == v1alpha1.OperationPending {
 		return r.start(ctx, &b, srv, class, loc)
 	}
-	if loc.Spec.Method == v1alpha1.BackupVolumeSnapshot {
-		return r.runSnapshot(ctx, &b, srv, loc)
-	}
-	return r.runObjectStore(ctx, &b)
+	return r.runSnapshot(ctx, &b, srv, loc)
 }
 
 // subject reads the server and class a backup is taken of, and fails the
