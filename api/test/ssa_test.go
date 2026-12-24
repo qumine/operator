@@ -128,9 +128,9 @@ func hostname(i int) string {
 // server-side apply, which also runs the O(n^2) uniqueness rules against the
 // CEL cost budget, then writes the largest status the operator produces
 // (condition messages cut to 1024 bytes). The stored object must stay within
-// the 1.35 MB budget the docs give for it, well below etcd's 1.5 MiB request
-// limit: a write above that limit makes the API server drop managedFields
-// silently, and the apply manager loses its fields.
+// 1.35 MB, this test's own margin below etcd's 1.5 MiB request limit: a write
+// above that limit makes the API server drop managedFields silently, and the
+// apply manager loses its fields.
 func TestServerSideApplyWorstCaseFits(t *testing.T) {
 	u := maxServer(t, "srv-ssa-max")
 	if err := k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(u), client.FieldOwner("gitops")); err != nil {
@@ -250,7 +250,7 @@ func TestServerSideApplyWorstCaseFits(t *testing.T) {
 	size := storedSize(t, stored)
 	t.Logf("worst-case object: %d bytes after apply, %d bytes with status", applied, size)
 	if size > 1_350_000 {
-		t.Errorf("worst-case object is %d bytes; the documented budget is 1.35 MB", size)
+		t.Errorf("worst-case object is %d bytes, over the 1.35 MB budget", size)
 	}
 }
 
