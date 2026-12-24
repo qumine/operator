@@ -329,13 +329,11 @@ var errCaptureLive = errors.New("a Pod of the capture Job still runs")
 // still read the volume once its Job is deleted: until an uncached read
 // shows none runs, b stays Running, holding its server stopped and its turn.
 func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reason, msg string) error {
-	if b.Status.Phase == v1alpha1.OperationRunning {
-		before := b.Status.DeepCopy()
-		kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
-		if !equality.Semantic.DeepEqual(before, &b.Status) {
-			if err := r.Status().Update(ctx, b); err != nil {
-				return err
-			}
+	before := b.Status.DeepCopy()
+	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
+	if b.Status.Phase == v1alpha1.OperationRunning && !equality.Semantic.DeepEqual(before, &b.Status) {
+		if err := r.Status().Update(ctx, b); err != nil {
+			return err
 		}
 	}
 	if b.Status.Phase == v1alpha1.OperationRunning && usesCaptureJob(b) {
@@ -360,7 +358,6 @@ func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reas
 	b.Status.Phase = v1alpha1.OperationFailed
 	b.Status.CompletionTime = new(metav1.Now())
 	b.Status.ObservedGeneration = b.Generation
-	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
 	exp, err := r.expiration(ctx, b)
 	if err != nil {
 		return err

@@ -464,13 +464,11 @@ func (r *Reconciler) progress(ctx context.Context, rs *v1alpha1.MinecraftRestore
 // records the failure in its condition first, so passes that retry the
 // rollback or the Failed write keep its reason.
 func (r *Reconciler) fail(ctx context.Context, rs *v1alpha1.MinecraftRestore, reason, msg string) error {
-	if rs.Status.Phase == v1alpha1.OperationRunning {
-		before := rs.Status.DeepCopy()
-		kube.SetCondition(&rs.Status.Conditions, rs.Generation, v1alpha1.RestoreConditionSucceeded, metav1.ConditionFalse, reason, msg)
-		if !equality.Semantic.DeepEqual(before, &rs.Status) {
-			if err := r.Status().Update(ctx, rs); err != nil {
-				return err
-			}
+	before := rs.Status.DeepCopy()
+	kube.SetCondition(&rs.Status.Conditions, rs.Generation, v1alpha1.RestoreConditionSucceeded, metav1.ConditionFalse, reason, msg)
+	if rs.Status.Phase == v1alpha1.OperationRunning && !equality.Semantic.DeepEqual(before, &rs.Status) {
+		if err := r.Status().Update(ctx, rs); err != nil {
+			return err
 		}
 	}
 	if err := r.rollback(ctx, rs); err != nil {
@@ -479,7 +477,6 @@ func (r *Reconciler) fail(ctx context.Context, rs *v1alpha1.MinecraftRestore, re
 	rs.Status.Phase = v1alpha1.OperationFailed
 	rs.Status.CompletionTime = new(metav1.Now())
 	rs.Status.ObservedGeneration = rs.Generation
-	kube.SetCondition(&rs.Status.Conditions, rs.Generation, v1alpha1.RestoreConditionSucceeded, metav1.ConditionFalse, reason, msg)
 	return r.Status().Update(ctx, rs)
 }
 
