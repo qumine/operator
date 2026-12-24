@@ -4,7 +4,7 @@ The [release workflow](../../.github/workflows/release.yml) rehearses SSH-signed
 
 ## Development images
 
-The [development image workflow](../../.github/workflows/main-image.yml) is opt-in. Set `OPERATOR_MAIN_IMAGE=true` to publish `ghcr.io/qumine/operator:main` from the public repository when build inputs change or a maintainer runs the workflow on `main`. A superseded run skips publication. The binary reports `main-<commit SHA>` with `--version`. Stable images, charts and attestations use the release workflow.
+Publishing from [Dev Release](../../.github/workflows/dev-release.yml) is opt-in. Set `OPERATOR_MAIN_IMAGE=true` to publish `ghcr.io/qumine/operator:main` from the public repository on every push to `main` once its checks pass, or when a maintainer runs the workflow there. A superseded run skips publication. The binary reports `main-<commit SHA>` with `--version`. Stable images, charts and attestations use the release workflow.
 
 ## Release notes and version choice
 
@@ -34,7 +34,7 @@ and publication approval remain the release controls.
 The test starts real Minecraft servers. Review the [Minecraft EULA](https://aka.ms/MinecraftEULA) and dispatch it only if you accept it. The map scenario also needs the [BlueMap terms](../e2e-test.md#scenarios). Or [run it locally](../e2e-test.md).
 
 ```sh
-gh workflow run e2e.yml --ref main -f accept_eula=true -f accept_bluemap_download=true
+gh workflow run dev-release.yml --ref main -f accept_eula=true -f accept_bluemap_download=true
 ```
 
 Verify the pinned [API contracts](../../api/contracts.md) and test standalone operation as well as the optional gateway integration. Call out CRD, phase and volume migration steps in the [lifecycle guide](../lifecycle.md#upgrade). Check that the latest server release provides a compatible catalog. The three component versions may advance independently.
@@ -100,7 +100,7 @@ The one-time v0.2.0 workflow has retired. Follow the [historical verification st
 
 ## Discord announcements
 
-[Discord release announcement](../../.github/workflows/discord.yml) runs after
+The **Announce** job in **Release** runs after
 the approved publication succeeds. It checks that GitHub lists the exact
 tag as published and stable, then sends the first three changelog bullets and
 a link to all notes. Rehearsals and drafts never announce a release.
@@ -110,8 +110,8 @@ Discord webhook URL without a query string or a `/github` suffix. The optional
 Actions variable `DISCORD_RELEASES_ROLE_ID` is the numeric ID of the opt-in
 role. Only that role can be mentioned, subject to Discord permissions.
 
-A missing webhook skips automatic announcements. For one silent test, run **Discord release announcement** from **Actions**
-on `main`. The card is labeled as a test and never mentions the role. It
+A missing webhook skips automatic announcements. For one silent test, run **Release** from **Actions**
+on `main` with `test_announcement`, which skips every other job. The card is labeled as a test and never mentions the role. It
 does not create a tag or release. Check the delivery step for confirmation.
 A failed announcement does not invalidate a published release. Check Discord
 before retrying a failed delivery to avoid duplicates.
