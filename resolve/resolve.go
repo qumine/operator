@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -513,13 +514,14 @@ func software(in Input, r *Result) (runtimev1.Runtime, runtimev1.ServerConfig, *
 
 // UpstreamImage returns the digest authorized for on-demand resolution.
 // An active default grants the distribution, never a deprecated selection.
-// Admission clients use the same policy as the controller.
+// Admission clients use the same policy as the controller. Every Pumpkin
+// release runs in the native image of the catalog's own Pumpkin entry.
 func UpstreamImage(cat *v1alpha1.MinecraftRuntimeCatalog, sw v1alpha1.Software) string {
 	game := softwareOf(sw)
-	if cat == nil || game.Type.Native() || !runtimev1.ValidPin(game.Version) {
+	if cat == nil || game.Type == runtimev1.SoftwareBedrock || !runtimev1.ValidPin(game.Version) {
 		return ""
 	}
-	family := false
+	image := ""
 	for _, e := range cat.Spec.Images {
 		if e.Type != sw.Type {
 			continue
@@ -527,10 +529,15 @@ func UpstreamImage(cat *v1alpha1.MinecraftRuntimeCatalog, sw v1alpha1.Software) 
 		if e.Version == sw.Version && e.Deprecated {
 			return ""
 		}
-		family = family || !e.Deprecated
+		if !e.Deprecated {
+			image = e.Image
+		}
 	}
-	if !family {
+	if image == "" || len(cat.Spec.JavaRuntimes) == 0 {
 		return ""
+	}
+	if game.Type == runtimev1.SoftwarePumpkin {
+		return image
 	}
 	for _, r := range cat.Spec.JavaRuntimes {
 		if int(r.JavaMajor) == game.JavaMajor() {
@@ -541,7 +548,7 @@ func UpstreamImage(cat *v1alpha1.MinecraftRuntimeCatalog, sw v1alpha1.Software) 
 }
 
 // checkSoftware always enforces class policy and world compatibility.
-// Missing Java versions may be resolved only by an administrator-approved
+// Missing versions may be resolved only by an administrator-approved
 // image, and only within a family the class already offers.
 func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, string, *Violation) {
 	var entry *v1alpha1.RuntimeImage
@@ -560,6 +567,12 @@ func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, stri
 	}
 	if w := in.World; w != nil && w.SoftwareType != "" && !CompatibleSoftware(w.SoftwareType, sw.Type) {
 		return reject(v1alpha1.ServerReasonIncompatibleSoftware, fmt.Sprintf("the world was saved by %s and cannot be opened by %s without corrupting it", w.SoftwareType, sw.Type))
+	}
+	// A Pumpkin world records no data version to compare.
+	if w := in.World; w != nil && in.Applied != nil && sw.Type == v1alpha1.SoftwarePumpkin && w.SoftwareType == sw.Type {
+		if last := in.Applied.Server.Software; last.Type == runtimev1.SoftwarePumpkin && olderGame(string(sw.Version), last.Version) {
+			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("Pumpkin %s is older than %s, which last ran the world", sw.Version, last.Version))
+		}
 	}
 	var rt v1alpha1.RuntimeStatus
 	if entry != nil {
@@ -595,6 +608,18 @@ func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, stri
 	return rt, request, nil
 }
 
+// olderGame compares release versions by their numbers.
+func olderGame(a, b string) bool {
+	numbers := func(v string) (out []int) {
+		for part := range strings.SplitSeq(v, ".") {
+			n, _ := strconv.Atoi(part)
+			out = append(out, n)
+		}
+		return out
+	}
+	return slices.Compare(numbers(a), numbers(b)) < 0
+}
+
 // Ignore unrelated changes such as a new MOTD or restart request. Retry a
 // failed Job on the next generation, but reuse a successful pin until one
 // of the inputs changes.
@@ -628,13 +653,13 @@ func ValidSelection(sw v1alpha1.Software, base, selected v1alpha1.RuntimeStatus)
 	if err != nil || len(sum) != sha256.Size || hex.EncodeToString(sum) != selected.InstallSHA256 {
 		return false
 	}
-	if selected.Type != sw.Type || selected.Version != sw.Version || selected.Image != base.Image || selected.DataVersion < 1 || base.DataVersion > 0 && selected.DataVersion != base.DataVersion {
+	if selected.Type != sw.Type || selected.Version != sw.Version || selected.Image != base.Image || selected.DataVersion < 0 || family.Native() != (selected.DataVersion == 0) || base.DataVersion > 0 && selected.DataVersion != base.DataVersion {
 		return false
 	}
 	if sw.LoaderVersion != "" && sw.LoaderVersion != selected.LoaderVersion || sw.Build != "" && sw.Build != selected.Build {
 		return false
 	}
-	if family.ModLoader() != (selected.LoaderVersion != "") || family.PaperLike() != (selected.Build != "") {
+	if family.ModLoader() != (selected.LoaderVersion != "") || (family.PaperLike() || family.Native()) != (selected.Build != "") {
 		return false
 	}
 	return (selected.LoaderVersion == "" || runtimev1.ValidPin(selected.LoaderVersion)) && (selected.Build == "" || runtimev1.ValidPin(selected.Build))
