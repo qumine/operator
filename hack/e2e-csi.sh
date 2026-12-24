@@ -439,6 +439,7 @@ case ${1:-all} in
 setup) setup ;;
 run) run ;;
 teardown) teardown ;;
-all) setup && run && teardown ;;
+# An && list would turn off errexit inside the functions.
+all) setup; run; teardown ;;
 *) die "usage: $0 [setup|run|teardown|all]" ;;
 esac

@@ -182,6 +182,7 @@ setup) setup ;;
 check) suite -run '^TestInstallation$' ;;
 run) run ;;
 teardown) teardown ;;
-all) setup && run && teardown ;;
+# An && list would turn off errexit inside the functions.
+all) setup; run; teardown ;;
 *) die "usage: $0 [setup|check|run|teardown|all]" ;;
 esac
