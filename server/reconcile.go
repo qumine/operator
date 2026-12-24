@@ -6,48 +6,33 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/event"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	"sigs.k8s.io/controller-runtime/pkg/source"
-	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
-
-	agentv1 "github.com/qumine/operator/api/agent/v1"
-	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
-	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/agent"
+	agentv1 "github.com/qumine/operator/api/agent/v1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/sandbox"
-	"github.com/qumine/operator/serverclass"
 	"github.com/qumine/operator/workload"
 )
 
@@ -82,40 +67,6 @@ type Reconciler struct {
 
 type agentClient interface {
 	Status(ctx context.Context, ep agent.Endpoint) (agentv1.Status, error)
-}
-
-type observed struct {
-	accessGeneration int64 // stamped on the access ConfigMap in this pass
-	class            *v1alpha1.MinecraftServerClass
-	// classProblem explains a missing class.
-	classProblem string
-	catalog      *v1alpha1.MinecraftRuntimeCatalog
-	sts          *appsv1.StatefulSet
-	pvc          *corev1.PersistentVolumeClaim
-	pod          *corev1.Pod
-	route        *gatewayv1alpha1.MinecraftRoute
-	svc          *corev1.Service
-	// portsSvc is the Service that publishes spec.ports beside a gateway.
-	portsSvc *corev1.Service
-
-	// What the StatefulSet's Pod template references.
-	applied           *resolve.Applied
-	appliedHash       string
-	configRevision    configRevision
-	appliedGeneration int64
-	appliedClass      *v1alpha1.AppliedClassStatus
-	// staleTemplate means the live StatefulSet is gone or names another
-	// configuration, so the cached one's missing ConfigMap says nothing.
-	staleTemplate bool
-
-	// claimName is the active data volume (workload.AnnotationVolume).
-	claimName string
-
-	// From the PVC's annotations.
-	world           *v1alpha1.WorldStatus
-	dataInitialized *metav1.Time
-	volumeSize      *resource.Quantity
-	newWorld        *v1alpha1.NewWorld
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
@@ -536,18 +487,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	return r.report(ctx, &srv, obs, p, plan, tmpl, run, sched, st)
 }
 
-// sleepEvent tells kubectl users what a new sleep request, just recorded,
-// led to.
-func (r *Reconciler) sleepEvent(srv *v1alpha1.MinecraftServer, run runDecision) {
-	switch run.sleepOutcome {
-	case sleepRequested:
-		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequested", "Sleep", "going to sleep at the user's request")
-	case sleepNoHostnames, sleepNotApplicable:
-		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequestIgnored", "Sleep",
-			"spec.sleepRequest is recorded without effect: %s", run.sleepIgnored)
-	}
-}
-
 // holdForRestore stops the server for rs and, once the Jobs' NetworkPolicy
 // is applied as the last step, records rs's UID on it: the restore starts
 // its work only then. The restore replaces the world, the access files
@@ -591,305 +530,6 @@ func (r *Reconciler) holdForRestore(ctx context.Context, srv *v1alpha1.Minecraft
 	return ctrl.Result{RequeueAfter: 10 * time.Second}, r.writeStatus(ctx, srv, st)
 }
 
-// bootstrap fills a new server's first volume from spec.bootstrap.backup.
-func (r *Reconciler) bootstrap(ctx context.Context, srv *v1alpha1.MinecraftServer, p resolve.Result, st *statusBuilder) (ctrl.Result, error) {
-	if err := r.applyJobPolicy(ctx, srv, ""); err != nil {
-		return ctrl.Result{}, err
-	}
-	rs, err := r.bootstrapRestore(ctx, srv)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	st.violations(p.Violations)
-	if string(rs.Spec.ServerUID) != string(srv.UID) {
-		// A previous server's (this one was recreated under its name), or
-		// one a user created; its deletion need not enqueue this server.
-		if !rs.DeletionTimestamp.IsZero() {
-			st.bootstrapping = fmt.Sprintf("waiting for MinecraftRestore %q of another server to be deleted", rs.Name)
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, r.writeStatus(ctx, srv, st)
-		}
-		st.bootstrapFailed = fmt.Sprintf("MinecraftRestore %q belongs to another server; delete it to bootstrap this one", rs.Name)
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, r.writeStatus(ctx, srv, st)
-	}
-	switch rs.Status.Phase {
-	case v1alpha1.OperationFailed:
-		msg := "restoring the bootstrap backup failed"
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c != nil {
-			msg += ": " + c.Message
-		}
-		st.bootstrapFailed = msg
-		return ctrl.Result{}, r.writeStatus(ctx, srv, st)
-	case v1alpha1.OperationCompleted:
-		// The cache can lag behind the restore's commit; an uncached read
-		// tells that from a volume deleted since.
-		vol, err := workload.Volumes(ctx, r.APIReader, srv)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if vol.Initialized() {
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
-		st.bootstrapFailed = fmt.Sprintf("the bootstrapped volume no longer exists; delete MinecraftRestore %q to bootstrap again", rs.Name)
-		return ctrl.Result{}, r.writeStatus(ctx, srv, st)
-	default:
-		st.bootstrapping = "restoring the bootstrap backup"
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, r.writeStatus(ctx, srv, st)
-	}
-}
-
-func (r *Reconciler) report(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed, p resolve.Result,
-	plan updatePlan, tmpl appliedTemplate, run runDecision, sched scheduleResult, st *statusBuilder) (ctrl.Result, error) {
-	violations := p.Violations
-	if sched.violation != nil {
-		violations = append(violations, *sched.violation)
-	}
-	st.violations(violations)
-	if u := st.next.Upgrade; u != nil {
-		switch {
-		case tmpl.applied == nil || u.TargetHash != tmpl.applied.SelectionSHA256():
-			st.next.Upgrade = nil
-		case obs.pod != nil && obs.pod.Annotations[AnnotationConfigHash] == tmpl.hash:
-			if workload.Ready(obs.pod) {
-				st.next.Upgrade = nil
-			} else if workload.Started(obs.pod) || lastTermination(obs.pod) != nil {
-				u.AttemptedContentSHA256 = resolve.ContentSHA256(tmpl.applied.Server)
-			}
-		}
-	}
-	st.next.ObservedRestartRequest = tmpl.token
-	if tmpl.applied != nil {
-		st.next.Runtime = new(resolve.RuntimeStatus(tmpl.applied.Runtime))
-	}
-	st.next.AppliedGeneration, st.next.AppliedClass = tmpl.generation, tmpl.class
-	st.replicas, st.sleeping = &run.replicas, run.sleeping
-	st.goingToSleep = goingToSleep(run)
-	st.updatePending(!plan.full && !plan.same, plan.platformOnly)
-	if plan.checkReason != "" {
-		st.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, plan.checkReason, plan.checkMessage)
-	}
-	if plan.backupGate != "" {
-		st.beforeUpdate(plan.backupGate)
-	}
-	st.next.PlatformUpdatePendingSince = plan.pendingSince
-	st.wake(run.wake)
-	st.activity(run.activity)
-	st.next.NextScheduledBackupTime = sched.next
-	st.degraded(degradedReason(obs, run, sched))
-	javaPort, bedrockPort, err := r.listenerPorts(ctx, obs.class)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	primaryPort := javaPort
-	if nativeBedrock(srv) {
-		primaryPort = bedrockPort
-	}
-	st.routable(p.Hostnames, primaryPort)
-	st.bedrock(p.Hostnames, bedrockPort)
-	st.ports()
-	if r.poller != nil {
-		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
-			st.players(a.players)
-			if a.current(obs.pod, time.Now()) {
-				st.voice, st.geyser, st.blueMap = a.voice, a.geyser, a.blueMap
-			}
-			if a.used {
-				st.usedBytes(a.usedBytes)
-			}
-		}
-	}
-
-	run.after(sched.requeue)
-	run.after(overdueRequeue(obs.class, plan.pendingSince, time.Now()))
-	return ctrl.Result{RequeueAfter: run.requeue}, r.writeStatus(ctx, srv, st)
-}
-
-func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer) (*observed, error) {
-	obs := &observed{}
-	ns := srv.Namespace
-	class, problem, err := serverclass.ResolveCached(ctx, r.Client, srv)
-	if err != nil {
-		return nil, err
-	}
-
-	obs.class, obs.classProblem = class, problem
-	if class != nil {
-		cat := &v1alpha1.MinecraftRuntimeCatalog{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, cat)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			obs.catalog = cat
-		}
-	}
-	vol, err := workload.ObserveVolumes(ctx, r.Client, srv)
-	if err != nil {
-		return nil, err
-	}
-	obs.sts, obs.claimName, obs.pvc = vol.StatefulSet, vol.Claim, vol.PVC
-	if obs.pod, err = workload.ServerPod(ctx, r.Client, srv); err != nil {
-		return nil, err
-	}
-	if r.gatewayProblem == "" {
-		route := &gatewayv1alpha1.MinecraftRoute{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}, route)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			obs.route = route
-		}
-	}
-	svc := &corev1.Service{}
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}, svc)
-	if err != nil {
-		return nil, err
-	}
-	if found {
-		obs.svc = svc
-	}
-	portsSvc := &corev1.Service{}
-	found, err = kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)}, portsSvc)
-	if err != nil {
-		return nil, err
-	}
-	if found && metav1.IsControlledBy(portsSvc, srv) {
-		obs.portsSvc = portsSvc
-	}
-
-	if obs.sts != nil {
-		a := obs.sts.Annotations
-		obs.appliedGeneration, _ = strconv.ParseInt(a[AnnotationAppliedGeneration], 10, 64)
-		if raw := a[AnnotationAppliedClass]; raw != "" {
-			var c v1alpha1.AppliedClassStatus
-			if err := json.Unmarshal([]byte(raw), &c); err == nil {
-				obs.appliedClass = &c
-			}
-		}
-		if obs.applied, obs.appliedHash, err = readAppliedConfig(ctx, r.Client, srv, obs.sts, &obs.configRevision); err != nil {
-			return nil, err
-		}
-		// The cache can lag behind the ConfigMap just applied, and an
-		// update from a configuration that is gone waits for a backup.
-		// It can lag behind the StatefulSet too, whose earlier ConfigMap
-		// was collected since.
-		if obs.applied == nil {
-			if obs.applied, obs.appliedHash, err = AppliedConfig(ctx, r.APIReader, srv, obs.sts); err != nil {
-				return nil, err
-			}
-		}
-		if obs.applied == nil {
-			live := &appsv1.StatefulSet{}
-			found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(obs.sts), live)
-			if err != nil {
-				return nil, err
-			}
-			obs.staleTemplate = !found ||
-				live.Spec.Template.Annotations[AnnotationConfigHash] != obs.sts.Spec.Template.Annotations[AnnotationConfigHash]
-		}
-	}
-	if obs.pvc != nil {
-		obs.dataInitialized = workload.InitializedTime(obs.pvc)
-		obs.world = workload.RecordedWorld(obs.pvc)
-		if q, ok := obs.pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
-			obs.volumeSize = &q
-		}
-		if raw := obs.pvc.Annotations[workload.AnnotationNewWorld]; raw != "" {
-			var nw v1alpha1.NewWorld
-			if err := json.Unmarshal([]byte(raw), &nw); err == nil {
-				obs.newWorld = &nw
-			}
-		}
-	}
-	return obs, nil
-}
-
-// configurationUnknown is why a template stays stopped when AppliedConfig
-// cannot read its configuration.
-const configurationUnknown = "the configuration it last applied is missing or was edited"
-
-// AppliedConfig is the configuration sts's Pod template starts from and its
-// hash, nil when it references none that can be read and matches its hash.
-// Namespace editors can edit the ConfigMap; the hash is an integrity check
-// against that, not a security boundary.
-func AppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet) (*resolve.Applied, string, error) {
-	return readAppliedConfig(ctx, c, srv, sts, nil)
-}
-
-func readAppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet, revision *configRevision) (*resolve.Applied, string, error) {
-	hash := sts.Spec.Template.Annotations[AnnotationConfigHash]
-	if hash == "" {
-		return nil, "", nil
-	}
-	cm := &corev1.ConfigMap{}
-	found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: ConfigName(srv, hash)}, cm)
-	if err != nil || !found {
-		return nil, "", err
-	}
-	// The stored text is checked, not a re-encoding: a field added to or
-	// removed from Applied since it was written must not invalidate it.
-	raw := []byte(cm.Data[ConfigFile])
-	if resolve.HashOf(raw) != hash {
-		return nil, "", nil
-	}
-	var applied resolve.Applied
-	// The requested count is only a capacity hint. The stored version may
-	// differ, for example when a managed addon replaced a legacy plugin.
-	if n := len(srv.Spec.Addons); n > 0 && srv.Status.AppliedGeneration == srv.Generation {
-		applied.Server.Addons = make([]runtimev1.Addon, 0, n)
-	}
-	if json.Unmarshal(raw, &applied) != nil {
-		return nil, "", nil
-	}
-	// Unmarshal replaces an explicit [] with a new empty slice. Only an
-	// omitted field leaves the empty preallocated slice untouched.
-	if len(applied.Server.Addons) == 0 && cap(applied.Server.Addons) > 0 {
-		applied.Server.Addons = nil
-	}
-	if revision != nil {
-		*revision = configRevision{uid: cm.UID, resourceVersion: cm.ResourceVersion}
-	}
-	return &applied, hash, nil
-}
-
-// listenerPorts are the ports of the class's Java and Bedrock listeners,
-// 0 when unknown. The Gateway API is optional, so a missing kind counts as
-// no Gateway.
-func (r *Reconciler) listenerPorts(ctx context.Context, class *v1alpha1.MinecraftServerClass) (java, bedrock int32, err error) {
-	gw := resolve.Gateway(class)
-	if gw == nil || r.gatewayProblem != "" {
-		return 0, 0, nil
-	}
-	java, err = r.listenerPort(ctx, &gw.ParentRef)
-	if err != nil {
-		return 0, 0, err
-	}
-	bedrock, err = r.listenerPort(ctx, gw.BedrockListener())
-	return java, bedrock, err
-}
-
-func gatewayKey(ref *gwapiv1.ParentReference) types.NamespacedName {
-	if ref == nil || ref.Namespace == nil {
-		return types.NamespacedName{}
-	}
-	return types.NamespacedName{Namespace: string(*ref.Namespace), Name: string(ref.Name)}
-}
-
-func (r *Reconciler) listenerPort(ctx context.Context, ref *gwapiv1.ParentReference) (int32, error) {
-	if ref == nil || ref.Namespace == nil || ref.SectionName == nil {
-		return 0, nil
-	}
-	obj := &gwapiv1.Gateway{}
-	found, err := kube.GetReadOnly(ctx, r.Client, gatewayKey(ref), obj)
-	if meta.IsNoMatchError(err) {
-		return 0, nil
-	}
-	if err != nil || !found {
-		return 0, err
-	}
-	return listenerPortOf(obj, string(*ref.SectionName)), nil
-}
-
 func (r *Reconciler) writeStatus(ctx context.Context, srv *v1alpha1.MinecraftServer, st *statusBuilder) error {
 	if err := r.publishAccess(ctx, srv, st); err != nil {
 		return err
@@ -912,69 +552,6 @@ func (r *Reconciler) updateStatus(ctx context.Context, srv *v1alpha1.MinecraftSe
 	return r.Status().Update(ctx, srv)
 }
 
-// publishAccess sets status.access from the agent's last access report
-// when the agent asserted the access generation the operator stamps now:
-// the report then describes in-game changes since the current spec.access.
-// A report from an older generation (the agent has not applied the change,
-// or a live apply waits for the next start) is not published, and a
-// status.access of another generation is cleared, on every status write: a
-// tool adopting it would apply drift from an older spec onto the new one.
-// Otherwise status.access stays, also while the server is stopped or
-// asleep: the next start keeps the in-game changes, so it stays true.
-func (r *Reconciler) publishAccess(ctx context.Context, srv *v1alpha1.MinecraftServer, st *statusBuilder) error {
-	prev := st.next.Access
-	var rep *v1alpha1.AccessStatus
-	if r.poller != nil {
-		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
-			rep = a.access
-		}
-	}
-	if prev == nil && rep == nil {
-		return nil
-	}
-	generation := st.obs.accessGeneration
-	if generation == 0 {
-		// Blocked and restoring servers can publish status before applying
-		// the access ConfigMap. Only those paths need a separate read.
-		_, revision, err := r.accessConfigMap(ctx, srv)
-		if err != nil {
-			return err
-		}
-		generation = revision.stamp
-	}
-	st.next.Access = nextAccess(prev, rep, generation)
-	return nil
-}
-
-// Ignore the report time when deciding whether a poll changed access.
-func sameAccess(prev, rep *v1alpha1.AccessStatus) bool {
-	if prev == nil || rep == nil {
-		return prev == rep
-	}
-	return prev.Generation == rep.Generation && prev.Invalid == rep.Invalid && prev.MoreAdded == rep.MoreAdded &&
-		ptr.Equal(prev.AllowlistEnabled, rep.AllowlistEnabled) &&
-		slices.Equal(prev.OperatorsAdded, rep.OperatorsAdded) && slices.Equal(prev.OperatorsRemoved, rep.OperatorsRemoved) &&
-		slices.Equal(prev.PlayersAdded, rep.PlayersAdded) && slices.Equal(prev.PlayersRemoved, rep.PlayersRemoved)
-}
-
-// nextAccess is status.access after prev, given the agent's report rep
-// (nil without one) and the access generation the operator stamps. A report
-// whose content prev already shows keeps prev's observedTime, so a restarted
-// poll or operator writes nothing.
-func nextAccess(prev, rep *v1alpha1.AccessStatus, generation int64) *v1alpha1.AccessStatus {
-	switch {
-	case rep != nil && rep.Generation == generation:
-		if sameAccess(prev, rep) {
-			return prev
-		}
-		return rep.DeepCopy()
-	case prev != nil && prev.Generation != generation:
-		return nil
-	default:
-		return prev
-	}
-}
-
 // pollAgent polls the agent in srv's Pod while the Pod is ready, and stops
 // polling the server's agent otherwise.
 func (r *Reconciler) pollAgent(ctx context.Context, key types.NamespacedName, srv *v1alpha1.MinecraftServer, pod *corev1.Pod) {
@@ -988,177 +565,4 @@ func (r *Reconciler) pollAgent(ctx context.Context, key types.NamespacedName, sr
 		t.geyser, t.blueMap = geyserAddress(pod), blueMapAddress(pod)
 	}
 	r.poller.watch(ctx, t)
-}
-
-func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
-	r.poller = newPoller(r.AgentClient, r.tickUsage)
-	if err := mgr.Add(r.poller); err != nil {
-		return err
-	}
-	// Backups and restores name their server in the spec; whoever creates
-	// them need not set labels.
-	byServerName := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-		var name string
-		switch op := o.(type) {
-		case *v1alpha1.MinecraftBackup:
-			name = string(op.Spec.ServerName)
-		case *v1alpha1.MinecraftRestore:
-			name = string(op.Spec.ServerName)
-		}
-		if name == "" {
-			return nil
-		}
-		return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
-	})
-	byServerLabel := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-		labels := o.GetLabels()
-		// Job and operation watches already report progress. Only game
-		// and file manager Pods contribute directly to server state.
-		if _, pod := o.(*corev1.Pod); pod && labels[kube.LabelComponent] == "job" {
-			return nil
-		}
-		name := cmp.Or(labels[v1alpha1.LabelServerName], labels[kube.LabelJobServer])
-		if name == "" {
-			return nil
-		}
-		return []reconcile.Request{{Namespace: o.GetNamespace(), Name: name}}
-	})
-	controller := ctrl.NewControllerManagedBy(mgr)
-	if r.DisableGateway {
-		r.gatewayProblem = "gateway integration is disabled. Enable it on the operator or choose a class with Service exposure"
-	} else {
-		routeKind := gatewayv1alpha1.SchemeGroupVersion.WithKind("MinecraftRoute")
-		_, err := mgr.GetRESTMapper().RESTMapping(routeKind.GroupKind(), routeKind.Version)
-		switch {
-		case meta.IsNoMatchError(err):
-			r.gatewayProblem = "MinecraftRoute is missing. Install QuMine Gateway and restart the operator"
-			ctrl.Log.Info("MinecraftRoute not installed, running without gateway integration")
-		case err != nil:
-			return fmt.Errorf("discovering MinecraftRoute: %w", err)
-		default:
-			controller.Owns(&gatewayv1alpha1.MinecraftRoute{})
-			kind := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
-			if _, err := mgr.GetRESTMapper().RESTMapping(kind.GroupKind(), kind.Version); err == nil {
-				controller.Watches(&gwapiv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.serversOfGateway), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
-			} else if !meta.IsNoMatchError(err) {
-				return fmt.Errorf("discovering Gateway: %w", err)
-			}
-		}
-	}
-	return controller.
-		For(&v1alpha1.MinecraftServer{}).
-		Owns(&appsv1.StatefulSet{}).
-		Owns(&batchv1.Job{}).
-		Owns(&corev1.ConfigMap{}).
-		Owns(&corev1.Service{}).
-		Owns(&networkingv1.NetworkPolicy{}).
-		Watches(&corev1.Pod{}, byServerLabel, builder.WithPredicates(predicate.Funcs{UpdateFunc: podChanged})).
-		Watches(&corev1.PersistentVolumeClaim{}, byServerLabel).
-		Watches(&v1alpha1.MinecraftBackup{}, byServerName).
-		Watches(&v1alpha1.MinecraftRestore{}, byServerName).
-		Watches(&v1alpha1.MinecraftServerClass{}, handler.EnqueueRequestsFromMapFunc(r.serversOfClass),
-			builder.WithPredicates(predicate.Funcs{UpdateFunc: classChanged})).
-		Watches(&v1alpha1.MinecraftRuntimeCatalog{}, handler.EnqueueRequestsFromMapFunc(r.serversOfCatalog)).
-		WatchesRawSource(source.Channel(r.poller.changed, &handler.EnqueueRequestForObject{})).
-		Named("minecraftserver").
-		Complete(r)
-}
-
-// A files Pod's idle timer is armed on creation. Extending its deadline
-// needs no reconcile: the reaper reads the latest timestamp when it fires.
-func podChanged(e event.UpdateEvent) bool {
-	old, next := e.ObjectOld, e.ObjectNew
-	if next.GetLabels()[kube.LabelComponent] != "files" || old.GetUID() != next.GetUID() ||
-		old.GetResourceVersion() == next.GetResourceVersion() || !old.GetDeletionTimestamp().Equal(next.GetDeletionTimestamp()) ||
-		!maps.Equal(old.GetLabels(), next.GetLabels()) {
-		return true
-	}
-	before, err := time.Parse(time.RFC3339, old.GetAnnotations()[workload.AnnotationLastUsed])
-	if err != nil {
-		before = old.GetCreationTimestamp().Time
-	}
-	after, err := time.Parse(time.RFC3339, next.GetAnnotations()[workload.AnnotationLastUsed])
-	return err != nil || !after.After(before)
-}
-
-// Class readiness is informational. Only the spec and the default-class
-// annotation affect servers. Keep resyncs and replacements.
-func classChanged(e event.UpdateEvent) bool {
-	prev, next := e.ObjectOld, e.ObjectNew
-	return prev.GetResourceVersion() == next.GetResourceVersion() ||
-		prev.GetUID() != next.GetUID() || prev.GetGeneration() != next.GetGeneration() ||
-		prev.GetAnnotations()[v1alpha1.AnnotationDefaultClass] != next.GetAnnotations()[v1alpha1.AnnotationDefaultClass]
-}
-
-// The mapper receives both old and new classes. Removing the default
-// annotation must wake servers that depended on the old default.
-func (r *Reconciler) serversOfClass(ctx context.Context, o client.Object) []reconcile.Request {
-	class := o.(*v1alpha1.MinecraftServerClass)
-	return r.serversByClass(ctx, []v1alpha1.MinecraftServerClass{*class})
-}
-
-func (r *Reconciler) serversOfGateway(ctx context.Context, o client.Object) []reconcile.Request {
-	var classes v1alpha1.MinecraftServerClassList
-	if err := r.List(ctx, &classes); err != nil {
-		logf.FromContext(ctx).Error(err, "listing classes for Gateway")
-		return nil
-	}
-	key := client.ObjectKeyFromObject(o)
-	matches := slices.DeleteFunc(classes.Items, func(c v1alpha1.MinecraftServerClass) bool {
-		gw := resolve.Gateway(&c)
-		return gw == nil || gatewayKey(&gw.ParentRef) != key && gatewayKey(gw.BedrockParentRef) != key
-	})
-	return r.serversByClass(ctx, matches)
-}
-
-func (r *Reconciler) serversOfCatalog(ctx context.Context, o client.Object) []reconcile.Request {
-	var classes v1alpha1.MinecraftServerClassList
-	if err := r.List(ctx, &classes, client.MatchingFields{serverclass.CatalogIndex: o.GetName()}, client.UnsafeDisableDeepCopy); err != nil {
-		logf.FromContext(ctx).Error(err, "listing classes of catalog", "catalog", o.GetName())
-		return nil
-	}
-	return r.serversByClass(ctx, classes.Items)
-}
-
-func (r *Reconciler) serversByClass(ctx context.Context, classes []v1alpha1.MinecraftServerClass) []reconcile.Request {
-	var reqs []reconcile.Request
-	enqueue := func(name string) {
-		var list v1alpha1.MinecraftServerList
-		// Both watch mappings read names only. Never mutate informer objects.
-		if err := r.List(ctx, &list, client.MatchingFields{classNameIndex: name}, client.UnsafeDisableDeepCopy); err != nil {
-			logf.FromContext(ctx).Error(err, "listing servers of class", "class", name)
-			return
-		}
-		for i := range list.Items {
-			s := &list.Items[i]
-			reqs = append(reqs, reconcile.Request{Namespace: s.Namespace, Name: s.Name})
-		}
-	}
-	includeDefault := false
-	for i := range classes {
-		enqueue(classes[i].Name)
-		includeDefault = includeDefault || serverclass.IsDefault(&classes[i])
-	}
-	if includeDefault {
-		enqueue("")
-	}
-	return reqs
-}
-
-func annotation(sts *appsv1.StatefulSet, key string) string {
-	if sts == nil {
-		return ""
-	}
-	return sts.Annotations[key]
-}
-
-const classNameIndex = "spec.className"
-
-var Indexes = []kube.Index{
-	workload.ComponentIndex(&corev1.PersistentVolumeClaim{}, "data"),
-	workload.ComponentIndex(&corev1.ConfigMap{}, "config"),
-	{Object: &batchv1.Job{}, Field: workload.ServerUIDIndex, Extract: checkServerUID},
-	{Object: &v1alpha1.MinecraftServer{}, Field: classNameIndex, Extract: func(o client.Object) []string {
-		return []string{string(o.(*v1alpha1.MinecraftServer).Spec.ClassName)}
-	}},
 }

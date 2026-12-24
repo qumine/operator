@@ -7,7 +7,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
 var validClass = `
@@ -50,13 +50,13 @@ spec:
 func TestMinecraftServerClassValid(t *testing.T) {
 	u := mustCreate(t, object(t, validClass))
 
-	var c quminev1alpha1.MinecraftServerClass
+	var c v1alpha1.MinecraftServerClass
 	get(t, u, &c)
 	lc := c.Spec.Lifecycle
 	if lc.StopGracePeriod == nil || lc.StopGracePeriod.Duration.String() != "2m0s" {
 		t.Errorf("stopGracePeriod default = %v, want 2m", lc.StopGracePeriod)
 	}
-	if lc.UpdatePolicy != quminev1alpha1.UpdateOnNextStart {
+	if lc.UpdatePolicy != v1alpha1.UpdateOnNextStart {
 		t.Errorf("updatePolicy default = %q, want OnNextStart", lc.UpdatePolicy)
 	}
 	if lc.StartupTimeout == nil || lc.StartupTimeout.Duration.String() != "10m0s" {
@@ -68,7 +68,7 @@ func TestMinecraftServerClassValid(t *testing.T) {
 	if c.Spec.Backups.AutomaticBackupRetention == nil || c.Spec.Backups.AutomaticBackupRetention.Duration.String() != "168h0m0s" {
 		t.Errorf("automaticBackupRetention default = %v, want 168h", c.Spec.Backups.AutomaticBackupRetention)
 	}
-	if c.Spec.Network == nil || c.Spec.Network.Egress != quminev1alpha1.EgressInternet {
+	if c.Spec.Network == nil || c.Spec.Network.Egress != v1alpha1.EgressInternet {
 		t.Errorf("network.egress default = %+v, want Internet", c.Spec.Network)
 	}
 }
@@ -100,7 +100,7 @@ spec:
   backups:
     locationName: default
 `))
-	var c quminev1alpha1.MinecraftServerClass
+	var c v1alpha1.MinecraftServerClass
 	get(t, u, &c)
 	if c.Spec.Exposure.Service.Type != "LoadBalancer" {
 		t.Errorf("service.type default = %q, want LoadBalancer", c.Spec.Exposure.Service.Type)
@@ -163,7 +163,7 @@ spec:
 
 func TestMinecraftBackupLocation(t *testing.T) {
 	u := mustCreate(t, object(t, validLocation))
-	var l quminev1alpha1.MinecraftBackupLocation
+	var l v1alpha1.MinecraftBackupLocation
 	get(t, u, &l)
 	if l.Spec.OrphanRetention == nil || l.Spec.OrphanRetention.Duration.String() != "720h0m0s" {
 		t.Errorf("orphanRetention default = %v, want 720h", l.Spec.OrphanRetention)
@@ -290,7 +290,7 @@ func TestMinecraftRuntimeCatalog(t *testing.T) {
 	expectRejected(t, variant(t, validCatalog, "nonzero-on-native", image("type", "Bedrock")), "dataVersion must be zero for native worlds")
 	expectRejected(t, variant(t, validCatalog, "tagged", image("image", "ghcr.io/qumine/runtime:paper-1.21.4")), "spec.images[0].image")
 
-	var catalog quminev1alpha1.MinecraftRuntimeCatalog
+	var catalog v1alpha1.MinecraftRuntimeCatalog
 	get(t, u, &catalog)
 	if got := catalog.Spec.Images[3].LoaderVersion; got != "0.16.10" {
 		t.Errorf("loaderVersion = %q, want 0.16.10", got)

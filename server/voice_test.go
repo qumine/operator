@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	agent "github.com/qumine/operator/api/agent/v1"
-	v1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	agentv1 "github.com/qumine/operator/api/agent/v1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	"github.com/qumine/operator/workload"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	api "github.com/qumine/operator/api/gateway/v1alpha1"
+	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/sandbox"
 	corev1 "k8s.io/api/core/v1"
@@ -24,7 +24,7 @@ func TestVoiceNetwork(t *testing.T) {
 	srv, c := optest.Server(), optest.Class()
 	srv.Spec.VoiceChat = true
 	c.Spec.Exposure.Gateway.ParentRef.SectionName = new(gw.SectionName("java"))
-	route := Route(srv, c, []string{"a.example"}, api.ProxyProtocolNone, RouteOptions{})
+	route := Route(srv, c, []string{"a.example"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{})
 	if route.Spec.VoiceChatPort != 24455 || len(route.Spec.ParentRefs) != 2 || *route.Spec.ParentRefs[1].SectionName != "voice" {
 		t.Fatalf("route %+v", route.Spec)
 	}
@@ -61,10 +61,10 @@ func TestVoiceChatReady(t *testing.T) {
 	srv.Spec.VoiceChat = true
 	c.Spec.Exposure.Gateway.VoiceSectionName = "chat"
 	hosts := []string{"a.example.com"}
-	route := Route(srv, c, hosts, api.ProxyProtocolNone, RouteOptions{})
+	route := Route(srv, c, hosts, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{})
 	p := parentStatus("chat", true)
-	p.Conditions = append(p.Conditions, metav1.Condition{Type: api.RouteConditionVoiceBackendAvailable, Status: metav1.ConditionTrue, Reason: "Ready"})
-	route.Status.Parents = []api.RouteParentStatus{parentStatus("java", true), p}
+	p.Conditions = append(p.Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionVoiceBackendAvailable, Status: metav1.ConditionTrue, Reason: "Ready"})
+	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("java", true), p}
 	pod := &corev1.Pod{Status: corev1.PodStatus{
 		Phase:      corev1.PodRunning,
 		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
@@ -74,7 +74,7 @@ func TestVoiceChatReady(t *testing.T) {
 	}}
 	obs := &observed{class: c, route: route, pod: pod}
 	now := time.Now()
-	reading := agentReading{session: workload.Session(pod), readAt: now, voice: voiceReport(&agent.VoiceStatus{Probe: true, Gateways: 1})}
+	reading := agentReading{session: workload.Session(pod), readAt: now, voice: voiceReport(&agentv1.VoiceStatus{Probe: true, Gateways: 1})}
 	check := func(status metav1.ConditionStatus, reason string) {
 		t.Helper()
 		b := newStatusBuilder(srv, obs, now)
@@ -84,8 +84,8 @@ func TestVoiceChatReady(t *testing.T) {
 			b.voice = reading.voice
 		}
 		srv.Status = b.build()
-		got := meta.FindStatusCondition(srv.Status.Conditions, v1.ServerConditionVoiceChatReady)
-		if got == nil || got.Status != status || got.Reason != reason || !meta.IsStatusConditionTrue(srv.Status.Conditions, v1.ServerConditionReady) || len(srv.Status.Addresses) != 1 {
+		got := meta.FindStatusCondition(srv.Status.Conditions, v1alpha1.ServerConditionVoiceChatReady)
+		if got == nil || got.Status != status || got.Reason != reason || !meta.IsStatusConditionTrue(srv.Status.Conditions, v1alpha1.ServerConditionReady) || len(srv.Status.Addresses) != 1 {
 			t.Fatalf("want %s/%s with Java ready, got %+v", status, reason, srv.Status)
 		}
 	}
@@ -104,7 +104,7 @@ func TestVoiceChatReady(t *testing.T) {
 	p.Conditions[1].Message = "voiceChatPort: missing UDP port"
 	p.Conditions[3].Reason = "Unresolved"
 	check(metav1.ConditionFalse, "VoiceBackendUnavailable")
-	if got := meta.FindStatusCondition(srv.Status.Conditions, v1.ServerConditionVoiceChatReady); got.Message != p.Conditions[1].Message {
+	if got := meta.FindStatusCondition(srv.Status.Conditions, v1alpha1.ServerConditionVoiceChatReady); got.Message != p.Conditions[1].Message {
 		t.Fatalf("missing port diagnostic: %s", got.Message)
 	}
 	p.Conditions[0].Status = metav1.ConditionFalse
@@ -121,20 +121,20 @@ func TestVoiceChatReady(t *testing.T) {
 	reading.readAt = now
 	reading.voice = voiceReport(nil)
 	check(metav1.ConditionUnknown, "VoiceTelemetryMissing")
-	reading.voice = voiceReport(&agent.VoiceStatus{})
+	reading.voice = voiceReport(&agentv1.VoiceStatus{})
 	check(metav1.ConditionFalse, "VoiceProbeDisconnected")
-	reading.voice = voiceReport(&agent.VoiceStatus{Probe: true})
+	reading.voice = voiceReport(&agentv1.VoiceStatus{Probe: true})
 	check(metav1.ConditionFalse, "VoiceGatewayDisconnected")
 	obs.pod = nil
 	b := newStatusBuilder(srv, obs, now)
 	b.sleeping = true
 	srv.Status = b.build()
-	if got := meta.FindStatusCondition(srv.Status.Conditions, v1.ServerConditionVoiceChatReady); got == nil || got.Reason != "Sleeping" || got.Status != metav1.ConditionFalse {
+	if got := meta.FindStatusCondition(srv.Status.Conditions, v1alpha1.ServerConditionVoiceChatReady); got == nil || got.Reason != "Sleeping" || got.Status != metav1.ConditionFalse {
 		t.Fatal(got)
 	}
 	srv.Spec.VoiceChat = false
 	obs.class = nil
-	if got := meta.FindStatusCondition(newStatusBuilder(srv, obs, now).build().Conditions, v1.ServerConditionVoiceChatReady); got != nil {
+	if got := meta.FindStatusCondition(newStatusBuilder(srv, obs, now).build().Conditions, v1alpha1.ServerConditionVoiceChatReady); got != nil {
 		t.Fatal(got)
 	}
 }

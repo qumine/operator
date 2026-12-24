@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
 const namespace = "qumine-test"
@@ -72,7 +72,7 @@ func run(m *testing.M) int {
 
 func setup(ctx context.Context, cfg *rest.Config) error {
 	for _, add := range []func(*runtime.Scheme) error{
-		clientgoscheme.AddToScheme, apiextensionsv1.AddToScheme, quminev1alpha1.AddToScheme,
+		clientgoscheme.AddToScheme, apiextensionsv1.AddToScheme, v1alpha1.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {
 			return fmt.Errorf("building the scheme: %w", err)
@@ -157,9 +157,9 @@ func installManifest(ctx context.Context, file string) error {
 // the only way to know; dry-run creates still run admission.
 func waitForTriggerPolicy(ctx context.Context) error {
 	err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
-		probe := &quminev1alpha1.MinecraftBackup{
+		probe := &v1alpha1.MinecraftBackup{
 			Name: "policy-probe", Namespace: namespace,
-			Spec: quminev1alpha1.MinecraftBackupSpec{ServerName: "srv-valid", Trigger: quminev1alpha1.BackupScheduled},
+			Spec: v1alpha1.MinecraftBackupSpec{ServerName: "srv-valid", Trigger: v1alpha1.BackupScheduled},
 		}
 		switch err := k8s.Create(ctx, probe, client.DryRunAll); {
 		case err == nil:

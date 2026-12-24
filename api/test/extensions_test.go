@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 )
 
@@ -71,16 +71,16 @@ func TestMinecraftServerExtensionsValid(t *testing.T) {
 		// validServer's "20m" would come back as "20m0s" (see the round trip).
 		set(o, "20m0s", "spec", "idleTimeout")
 	}))
-	var s quminev1alpha1.MinecraftServer
+	var s v1alpha1.MinecraftServer
 	get(t, u, &s)
 	if s.Spec.Bedrock == nil {
 		t.Error("spec.bedrock {} was not kept")
 	}
-	if len(s.Spec.Ports) != 4 || s.Spec.Ports[1].AppProtocol != quminev1alpha1.AppProtocolHTTP ||
-		s.Spec.Ports[0].Protocol != quminev1alpha1.PortProtocolUDP {
+	if len(s.Spec.Ports) != 4 || s.Spec.Ports[1].AppProtocol != v1alpha1.AppProtocolHTTP ||
+		s.Spec.Ports[0].Protocol != v1alpha1.PortProtocolUDP {
 		t.Errorf("spec.ports = %+v", s.Spec.Ports)
 	}
-	if len(s.Spec.Configs) != 5 || s.Spec.Configs[1].Format != quminev1alpha1.ConfigFormatYAML || s.Spec.Configs[0].Set[2].Value != "acme.play.example.com:30001" {
+	if len(s.Spec.Configs) != 5 || s.Spec.Configs[1].Format != v1alpha1.ConfigFormatYAML || s.Spec.Configs[0].Set[2].Value != "acme.play.example.com:30001" {
 		t.Errorf("spec.configs = %+v", s.Spec.Configs)
 	}
 	expectStableRoundTrip(t, &s)
@@ -260,7 +260,7 @@ func TestMinecraftServerClassExtensions(t *testing.T) {
 		set(o, map[string]any{"annotations": map[string]any{"metallb.io/allow-shared-ip": "qumine"}}, "spec", "exposure", "ports")
 		set(o, "bedrock", "spec", "exposure", "gateway", "bedrockSectionName")
 	}))
-	var c quminev1alpha1.MinecraftServerClass
+	var c v1alpha1.MinecraftServerClass
 	get(t, u, &c)
 	if p := c.Spec.Exposure.Ports; p == nil || p.Type != corev1.ServiceTypeLoadBalancer || p.Annotations["metallb.io/allow-shared-ip"] != "qumine" {
 		t.Errorf("exposure.ports = %+v, want type LoadBalancer by default", p)
@@ -328,7 +328,7 @@ func TestVoiceChatReservation(t *testing.T) {
 		set(o, true, "spec", "voiceChat")
 		set(o, "Paper", "spec", "software", "type")
 	}))
-	var server quminev1alpha1.MinecraftServer
+	var server v1alpha1.MinecraftServer
 	get(t, u, &server)
 	if !server.Spec.VoiceChat {
 		t.Fatal("voice opt-in was pruned")

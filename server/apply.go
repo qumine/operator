@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -28,7 +26,6 @@ import (
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
@@ -379,44 +376,6 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	return r.ensure(ctx, srv, fallback)
 }
 
-// accessConfigMap returns nil and the previous stamp when both the desired
-// server generation and the confirmed ConfigMap are unchanged. A lagging
-// informer must never resurrect an access generation that was replaced.
-func (r *Reconciler) accessConfigMap(ctx context.Context, srv *v1alpha1.MinecraftServer) (*corev1.ConfigMap, accessRevision, error) {
-	key := types.NamespacedName{Namespace: srv.Namespace, Name: accessName(srv)}
-	live := &corev1.ConfigMap{}
-	found, err := kube.GetReadOnly(ctx, r.Client, key, live)
-	if err != nil {
-		return nil, accessRevision{}, err
-	}
-	var prev accessRevision
-	var applied string
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		prev = m.access
-		applied = m.applied["ConfigMap/"+key.Name].resourceVersion
-	})
-	if !found || applied == "" || live.ResourceVersion != applied {
-		// Do not decode an API response into informer-owned maps.
-		live = &corev1.ConfigMap{}
-		found, err = kube.Get(ctx, r.APIReader, key, live)
-		if err != nil {
-			return nil, accessRevision{}, err
-		}
-	} else if srv.Generation > 0 && srv.Generation == prev.serverGeneration && prev.resourceVersion == applied &&
-		live.UID != "" && live.UID == prev.uid && live.DeletionTimestamp.IsZero() {
-		return nil, prev, nil
-	}
-	rev := accessRevision{serverGeneration: srv.Generation}
-	if found {
-		rev.uid = live.UID
-	} else {
-		live = nil
-	}
-	cm, stamp, err := AccessConfigMap(srv, live)
-	rev.stamp = stamp
-	return cm, rev, err
-}
-
 // Network inputs are the two specs and the active edition. The controller's
 // network options are fixed at startup. Remember versions, not policy objects.
 type networkInputs struct {
@@ -718,82 +677,4 @@ func (r *Reconciler) reapFilesPod(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return filesPodIdle - idle + time.Second, false, nil
 	}
 	return 0, false, client.IgnoreNotFound(r.Delete(ctx, pod, client.GracePeriodSeconds(5)))
-}
-
-// beforeUpdateKey names the backup that gates one update of srv. An update
-// leaves the template applied at appliedGeneration for desiredHash, so a
-// recreated server, and a later update to the same configuration (after a
-// restore brought back an older world, say), each take their own backup.
-func beforeUpdateKey(srv *v1alpha1.MinecraftServer, appliedGeneration int64, desiredHash string) types.NamespacedName {
-	attempt := sha256.Sum256([]byte(string(srv.UID) + "/" + strconv.FormatInt(appliedGeneration, 10) + "/" + desiredHash))
-	return types.NamespacedName{Namespace: srv.Namespace, Name: srv.Name + "-update-" + hex.EncodeToString(attempt[:5])}
-}
-
-// beforeUpdatePhase returns the phase of the backup at key that gates an
-// update of srv, creating it. A create the API server refuses counts as a
-// failed backup, and refused says why.
-func (r *Reconciler) beforeUpdatePhase(ctx context.Context, srv *v1alpha1.MinecraftServer, key types.NamespacedName) (
-	phase v1alpha1.OperationPhase, refused string, err error) {
-	b := &v1alpha1.MinecraftBackup{}
-	found, err := kube.Get(ctx, r.Client, key, b)
-	if err != nil {
-		return "", "", err
-	}
-	if !found {
-		b = &v1alpha1.MinecraftBackup{
-			Name: key.Name, Namespace: key.Namespace,
-			Labels: workload.Selector(srv),
-			Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID),
-				Trigger: v1alpha1.BackupBeforeUpdate},
-		}
-		if err := r.Create(ctx, b); kube.Refused(err) {
-			return v1alpha1.OperationFailed, err.Error(), nil
-		} else if err != nil {
-			return "", "", err
-		}
-		return "", "", nil
-	}
-	if string(b.Spec.ServerUID) != string(srv.UID) || b.Spec.Trigger != v1alpha1.BackupBeforeUpdate {
-		// Another backup took the name: this update cannot be gated.
-		return v1alpha1.OperationFailed, "", nil
-	}
-	return b.Status.Phase, "", nil
-}
-
-// cancelSupersededUpdateBackups deletes the server's BeforeUpdate backups
-// other than gate that have not started: their update was reverted or
-// replaced, and they would wait at the head of the queue for a stop that may
-// never come. A running one finishes, its capture holding the server stopped.
-func (r *Reconciler) cancelSupersededUpdateBackups(ctx context.Context, srv *v1alpha1.MinecraftServer,
-	backups []v1alpha1.MinecraftBackup, gate string) error {
-	for i := range backups {
-		b := &backups[i]
-		if b.Name == gate || b.Spec.Trigger != v1alpha1.BackupBeforeUpdate || !strings.HasPrefix(b.Name, srv.Name+"-update-") ||
-			!b.DeletionTimestamp.IsZero() || (b.Status.Phase != "" && b.Status.Phase != v1alpha1.OperationPending) {
-			continue
-		}
-		// The resourceVersion keeps a backup that started meanwhile.
-		if err := r.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("cancelling the superseded update backup %s: %w", b.Name, err)
-		}
-	}
-	return nil
-}
-
-func (r *Reconciler) bootstrapRestore(ctx context.Context, srv *v1alpha1.MinecraftServer) (*v1alpha1.MinecraftRestore, error) {
-	rs := &v1alpha1.MinecraftRestore{}
-	key := types.NamespacedName{Namespace: srv.Namespace, Name: srv.Name + "-bootstrap"}
-	err := r.Get(ctx, key, rs)
-	if apierrors.IsNotFound(err) {
-		src := srv.Spec.Bootstrap.Backup
-		rs = &v1alpha1.MinecraftRestore{
-			Name: key.Name, Namespace: key.Namespace,
-			Labels:          workload.Selector(srv),
-			OwnerReferences: workload.OwnerReferences(srv),
-			Spec: v1alpha1.MinecraftRestoreSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID),
-				Source: v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: src.Name, UID: src.UID}}, SafetyBackup: new(false)},
-		}
-		return rs, r.Create(ctx, rs)
-	}
-	return rs, err
 }

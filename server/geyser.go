@@ -1,11 +1,21 @@
 package server
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
@@ -48,4 +58,79 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 	}
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "geyser-tmp", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("1Gi"))}})
 	pod.Containers = append(pod.Containers, c)
+}
+
+// sidecarHealth is the last check of a sidecar that game readiness ignores.
+type sidecarHealth struct{ checked, ready bool }
+
+// sidecarAddress is where the named container of the running Pod listens,
+// empty when the Pod has none.
+func sidecarAddress(pod *corev1.Pod, container string, port int) string {
+	if pod.Status.PodIP == "" || !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == container }) {
+		return ""
+	}
+	return net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(port))
+}
+
+func geyserAddress(pod *corev1.Pod) string {
+	return sidecarAddress(pod, "geyser", runtimev1.BedrockPort)
+}
+
+var sidecarClient = &http.Client{
+	Timeout:       5 * time.Second,
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// checkGeyser asks for the server card, like a Bedrock client's list does.
+func checkGeyser(ctx context.Context, address string) error {
+	return checkHTTP(ctx, "http://"+address+"/v1/join")
+}
+
+func checkHTTP(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := sidecarClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected response %s", resp.Status)
+	}
+	return nil
+}
+
+// sidecarHealth runs check at address, which is empty without the sidecar.
+func (p *poller) sidecarHealth(ctx context.Context, t pollTarget, address string, check func(context.Context, string) error) sidecarHealth {
+	if address == "" {
+		return sidecarHealth{}
+	}
+	err := check(ctx, address)
+	if err != nil {
+		logf.FromContext(ctx).V(1).Info("checking a sidecar", "server", t.server, "address", address, "err", err.Error())
+	}
+	return sidecarHealth{checked: true, ready: err == nil}
+}
+
+func (b *statusBuilder) bedrockReady() {
+	const typ = v1alpha1.ServerConditionBedrockReady
+	if b.srv.Spec.Bedrock == nil || nativeBedrock(b.srv) {
+		meta.RemoveStatusCondition(&b.next.Conditions, typ)
+		return
+	}
+	ready := meta.FindStatusCondition(b.next.Conditions, v1alpha1.ServerConditionReady)
+	switch {
+	case ready.Status != metav1.ConditionTrue:
+		b.setCondition(typ, metav1.ConditionFalse, ready.Reason, ready.Message)
+	case !b.geyser.checked:
+		b.setCondition(typ, metav1.ConditionUnknown, "GeyserCheckPending", "waiting for the first check of Geyser")
+	case !b.geyser.ready:
+		b.setCondition(typ, metav1.ConditionFalse, "GeyserUnavailable", "Geyser does not answer, so Bedrock players cannot join; Java players are not affected. Check the geyser container's log")
+	default:
+		b.setCondition(typ, metav1.ConditionTrue, reasonReady, "Geyser answers Bedrock clients")
+	}
 }

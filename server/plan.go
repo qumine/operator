@@ -3,13 +3,11 @@ package server
 import (
 	"crypto/sha256"
 	"fmt"
-	"slices"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -101,16 +99,6 @@ func holdFirstBoot(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolv
 		return desired
 	}
 	return &held
-}
-
-func (p *updatePlan) waitForBackup(phase v1alpha1.OperationPhase) {
-	switch phase {
-	case v1alpha1.OperationCompleted:
-	case v1alpha1.OperationFailed:
-		p.backupGate, p.full = gateFailed, false
-	default:
-		p.backupGate, p.full = gateRunning, false
-	}
 }
 
 // appliedTemplate is what the Pod template runs after a pass.
@@ -207,39 +195,12 @@ func cannotOpen(rt v1alpha1.RuntimeStatus, world *v1alpha1.WorldStatus) string {
 	return ""
 }
 
-// beforeUpdateNeeded protects game, loader, addon and pack changes, which can
-// change the world format or remove modded blocks from the world.
-// A server without a StatefulSet starts for the first time, which is no
-// update.
-func beforeUpdateNeeded(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied) bool {
-	if obs.sts == nil || obs.dataInitialized == nil {
-		return false
+func (p *updatePlan) waitForBackup(phase v1alpha1.OperationPhase) {
+	switch phase {
+	case v1alpha1.OperationCompleted:
+	case v1alpha1.OperationFailed:
+		p.backupGate, p.full = gateFailed, false
+	default:
+		p.backupGate, p.full = gateRunning, false
 	}
-	b := srv.Spec.Backups
-	required := b != nil && b.RequireBeforeUpdate
-	if !required && (obs.class.Spec.Backups == nil || b != nil && b.BeforeUpdate != nil && !*b.BeforeUpdate) {
-		return false
-	}
-	// A successful restore already supplied this exact selection and took its
-	// own safety backup. Do not back up the restored world as an upgrade.
-	if saved := workload.RecordedSelection(obs.pvc); saved != nil && saved.Runtime == resolve.RuntimeStatus(desired.Runtime) && saved.ContentSHA256 == resolve.ContentSHA256(desired.Server) {
-		return false
-	}
-	if obs.applied == nil {
-		// The template's configuration is missing or was edited, so only
-		// the world recorded on the volume tells what the update changes.
-		w := obs.world
-		return w == nil || v1alpha1.SoftwareType(desired.Runtime.Type) != w.SoftwareType || desired.Runtime.DataVersion > w.DataVersion
-	}
-	worldVersion := obs.applied.Runtime.DataVersion
-	if obs.world != nil && obs.world.DataVersion > worldVersion {
-		worldVersion = obs.world.DataVersion
-	}
-	return desired.Runtime.Type != obs.applied.Runtime.Type || desired.Runtime.DataVersion > worldVersion ||
-		desired.Runtime.LoaderVersion != obs.applied.Runtime.LoaderVersion ||
-		desired.Runtime.Version != obs.applied.Runtime.Version ||
-		desired.Runtime.Build != obs.applied.Runtime.Build ||
-		!slices.Equal(desired.Server.Addons, obs.applied.Server.Addons) ||
-		!slices.Equal(desired.Server.BedrockPacks, obs.applied.Server.BedrockPacks) ||
-		!resolve.SameModpack(desired.Server.Modpack, obs.applied.Server.Modpack)
 }

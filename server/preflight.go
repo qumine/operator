@@ -19,7 +19,6 @@ import (
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
-
 	"github.com/qumine/operator/job"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"

@@ -7,7 +7,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
 const (
@@ -71,9 +71,9 @@ spec:
   serverName: srv-valid
   serverUID: `+serverUID+`
 `))
-	var b quminev1alpha1.MinecraftBackup
+	var b v1alpha1.MinecraftBackup
 	get(t, u, &b)
-	if b.Spec.Trigger != quminev1alpha1.BackupManual {
+	if b.Spec.Trigger != v1alpha1.BackupManual {
 		t.Errorf("trigger default = %q, want Manual", b.Spec.Trigger)
 	}
 
@@ -114,7 +114,7 @@ spec:
 		}
 		// Every accepted value must decode in typed clients (metav1.Time).
 		get(t, u, &b)
-		var list quminev1alpha1.MinecraftBackupList
+		var list v1alpha1.MinecraftBackupList
 		if err := k8s.List(t.Context(), &list, client.InNamespace(namespace)); err != nil {
 			t.Fatalf("typed list after retainUntil %q: %v", ts, err)
 		}
@@ -225,7 +225,7 @@ spec:
       name: srv-valid-manual-1
       uid: `+backupUID+`
 `))
-	var r quminev1alpha1.MinecraftRestore
+	var r v1alpha1.MinecraftRestore
 	get(t, u, &r)
 	if r.Spec.ResetDimension != "nether" {
 		t.Fatal("terrain reset request was pruned")

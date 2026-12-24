@@ -11,7 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	quminev1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
 var (
@@ -124,7 +124,7 @@ func TestMinecraftServerModpack(t *testing.T) {
 				remove(o, "spec", "addons")
 				set(o, validModpack, "spec", "modpack")
 			}))
-			var s quminev1alpha1.MinecraftServer
+			var s v1alpha1.MinecraftServer
 			get(t, u, &s)
 			if m := s.Spec.Modpack; m == nil || string(m.URL) != validModpack["url"] || len(m.Exclude) != 3 {
 				t.Errorf("modpack = %+v", m)
@@ -161,7 +161,7 @@ func TestMinecraftServerModpack(t *testing.T) {
 	}
 	for i, file := range []string{"", "Pack 1.zip"} {
 		u := mustCreate(t, variant(t, validServer, fmt.Sprintf("zip-%d", i), zipPack("47.4.28", file, file == "")))
-		var s quminev1alpha1.MinecraftServer
+		var s v1alpha1.MinecraftServer
 		get(t, u, &s)
 		if m := s.Spec.Modpack; m == nil || m.Format != "ServerZip" || m.File != file || (m.URL == "") != (file != "") {
 			t.Fatalf("ZIP source did not round-trip: %+v", m)
@@ -216,11 +216,11 @@ spec:
     type: Vanilla
     version: "1.21.4"
 `))
-	var s quminev1alpha1.MinecraftServer
+	var s v1alpha1.MinecraftServer
 	get(t, u, &s)
 	// A server needs nothing but software: sizes have defaults, the class
 	// is the default class.
-	if s.Spec.ClassName != "" || s.Spec.RunStrategy != quminev1alpha1.RunAlways {
+	if s.Spec.ClassName != "" || s.Spec.RunStrategy != v1alpha1.RunAlways {
 		t.Errorf("className %q, runStrategy %q", s.Spec.ClassName, s.Spec.RunStrategy)
 	}
 	r := s.Spec.Resources
@@ -230,7 +230,7 @@ spec:
 	if s.Spec.Storage == nil || s.Spec.Storage.Size == nil || s.Spec.Storage.Size.String() != "10Gi" {
 		t.Errorf("storage default = %+v", s.Spec.Storage)
 	}
-	if s.Spec.JVM == nil || s.Spec.JVM.HeapPercentage != 0 || s.Spec.JVM.GarbageCollector != quminev1alpha1.GarbageCollectorG1 {
+	if s.Spec.JVM == nil || s.Spec.JVM.HeapPercentage != 0 || s.Spec.JVM.GarbageCollector != v1alpha1.GarbageCollectorG1 {
 		t.Errorf("jvm defaults = %+v", s.Spec.JVM)
 	}
 	if s.Spec.IdleTimeout == nil || s.Spec.IdleTimeout.Duration.String() != "15m0s" {
@@ -253,11 +253,11 @@ spec:
 
 	// A Go client that sets only some quantities must get the defaults for
 	// the others, not send zero values the CEL rules reject.
-	typed := &quminev1alpha1.MinecraftServer{
+	typed := &v1alpha1.MinecraftServer{
 		Name: "srv-minimal-typed", Namespace: namespace,
-		Spec: quminev1alpha1.MinecraftServerSpec{
-			Software:  quminev1alpha1.Software{Type: quminev1alpha1.SoftwareVanilla, Version: "1.21.4"},
-			Resources: &quminev1alpha1.ServerResources{Memory: resource.MustParse("4Gi")},
+		Spec: v1alpha1.MinecraftServerSpec{
+			Software:  v1alpha1.Software{Type: v1alpha1.SoftwareVanilla, Version: "1.21.4"},
+			Resources: &v1alpha1.ServerResources{Memory: resource.MustParse("4Gi")},
 		},
 	}
 	if err := k8s.Create(t.Context(), typed); err != nil {
@@ -480,7 +480,7 @@ func TestMinecraftServerUpdates(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("updating server: %v", err)
 		}
-		var s quminev1alpha1.MinecraftServer
+		var s v1alpha1.MinecraftServer
 		get(t, u, &s)
 		if s.Spec.SleepRequest != "2026-12-15T10:00:00Z" {
 			t.Errorf("spec.sleepRequest = %q after the round trip", s.Spec.SleepRequest)
@@ -542,7 +542,7 @@ func TestMinecraftServerUpdates(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("writing status: %v", err)
 		}
-		var s quminev1alpha1.MinecraftServer
+		var s v1alpha1.MinecraftServer
 		get(t, u, &s)
 		if got := s.Spec.Access.Operators[0].Level; got != 4 {
 			t.Errorf("operator level default = %d, want 4", got)

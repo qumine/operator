@@ -1,20 +1,16 @@
 package server
 
 import (
-	"crypto/sha256"
 	"reflect"
-	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -37,94 +33,6 @@ const (
 	minActivityPeriod  = 30 * time.Second
 	maxActivityPeriod  = time.Hour
 )
-
-// serverMemory is per-server state the operator keeps between passes. It is
-// a cache: everything that matters for decisions is persisted at most
-// persistInterval later, and losing it only delays a sleep or repeats an
-// apply.
-type serverMemory struct {
-	routeUID          types.UID
-	activeSeq         int64
-	activeChange      time.Time
-	parents           []gwapiv1.ParentReference
-	reports           map[types.NamespacedName]gatewayHeartbeat
-	activityPersisted time.Time
-
-	session        string
-	tick           time.Time
-	runningSeconds int64
-	starts         int64
-	usageLoaded    bool
-	usagePersisted time.Time
-
-	access    accessRevision
-	selection configSelection
-	policies  policyRevision
-
-	// applied is the operator's last apply of each of the server's objects.
-	applied map[string]appliedObject
-}
-
-// appliedObject is the digest of what an apply sent and the resourceVersion
-// the API server answered it with.
-type appliedObject struct {
-	digest          [sha256.Size]byte
-	resourceVersion string
-	// Only routes have frequent status writes by another controller.
-	route   *routeRevision
-	render  *renderStamp
-	stopped *stoppedTemplate
-}
-
-// Remember only version identifiers, never the player lists.
-type accessRevision struct {
-	uid              types.UID
-	resourceVersion  string
-	serverGeneration int64
-	stamp            int64
-}
-
-// Only the last verified ConfigMap can supply a reusable world stamp.
-// The short template hash alone does not identify a ConfigMap revision.
-type configRevision struct {
-	uid             types.UID
-	resourceVersion string
-}
-
-type configSelection struct {
-	revision configRevision
-	stamp    string
-}
-
-type routeRevision struct {
-	uid        types.UID
-	generation int64
-}
-
-type memory struct {
-	mu sync.Mutex
-	m  map[types.UID]*serverMemory
-}
-
-func (m *memory) with(uid types.UID, f func(*serverMemory)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.m == nil {
-		m.m = map[types.UID]*serverMemory{}
-	}
-	s, ok := m.m[uid]
-	if !ok {
-		s = &serverMemory{}
-		m.m[uid] = s
-	}
-	f(s)
-}
-
-func (m *memory) forget(uid types.UID) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.m, uid)
-}
 
 type runDecision struct {
 	replicas int32
@@ -509,80 +417,4 @@ func cleanExit(srv *v1alpha1.MinecraftServer, pod *corev1.Pod) bool {
 	}
 	prev := srv.Status.LastTermination
 	return prev == nil || prev.FinishedAt == nil || t.FinishedAt.After(prev.FinishedAt.Time)
-}
-
-// tickUsage counts the running time of uid's session up to now, as a pass
-// does, while it is the open one, so a stop loses at most the time since the
-// last tick. A pass that ticked past now meanwhile wins: time never runs back.
-func (r *Reconciler) tickUsage(uid types.UID, session string) {
-	now := time.Now()
-	r.mem.mu.Lock()
-	defer r.mem.mu.Unlock()
-	if m := r.mem.m[uid]; m != nil && session != "" && m.session == session && !m.tick.IsZero() && now.After(m.tick) {
-		m.count(now)
-	}
-}
-
-// count adds the whole seconds from the last tick to now, and keeps the
-// fraction left over for the next.
-func (m *serverMemory) count(now time.Time) {
-	d := now.Sub(m.tick).Truncate(time.Second)
-	m.runningSeconds += int64(d / time.Second)
-	m.tick = m.tick.Add(d)
-}
-
-// accountUsage records starts on the StatefulSet per container session;
-// running time is ticked in memory and persisted at most every
-// persistInterval, which persistAfter says when it is next due.
-func (r *Reconciler) accountUsage(srv *v1alpha1.MinecraftServer, pod *corev1.Pod, lastSession string) (
-	usage *v1alpha1.UsageStatus, session string, persistAfter time.Duration) {
-	now := time.Now()
-	session = lastSession
-	running := workload.Started(pod)
-	var key string
-	if running {
-		key = workload.Session(pod)
-	}
-	persist := false
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		if !m.usageLoaded {
-			if u := srv.Status.Usage; u != nil {
-				m.starts, m.runningSeconds = u.Starts, u.RunningSeconds
-			}
-			m.usageLoaded, m.usagePersisted = true, now
-		}
-		if running {
-			// The session marker on the StatefulSet may lag a failed write;
-			// memory knows the session was already counted.
-			if key != lastSession {
-				if key != m.session {
-					m.starts++
-				}
-				session, persist = key, true
-			}
-			// A tick that read a later clock meanwhile wins: time never
-			// runs back.
-			switch {
-			case m.session != key || m.tick.IsZero():
-				m.session, m.tick = key, now
-			case now.After(m.tick):
-				m.count(now)
-			}
-		} else if m.session != "" {
-			m.session, m.tick = "", time.Time{}
-			persist = true
-		}
-		// A start is persisted at once, also when the status write that
-		// should have carried it failed after the session marker was written.
-		cur := srv.Status.Usage
-		changed := cur == nil || cur.Starts != m.starts || cur.RunningSeconds != m.runningSeconds
-		if changed && (persist || cur == nil || cur.Starts != m.starts || now.Sub(m.usagePersisted) >= persistInterval) {
-			m.usagePersisted = now
-			usage = &v1alpha1.UsageStatus{Starts: m.starts, RunningSeconds: m.runningSeconds}
-		}
-		if running {
-			persistAfter = max(persistInterval-now.Sub(m.usagePersisted), time.Second)
-		}
-	})
-	return usage, session, persistAfter
 }

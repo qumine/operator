@@ -19,10 +19,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/qumine/operator/agent"
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-
-	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/job"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/objectstore"

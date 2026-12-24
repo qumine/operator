@@ -10,8 +10,8 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
-	gateway "github.com/qumine/operator/api/gateway/v1alpha1"
-	api "github.com/qumine/operator/api/qumine/v1alpha1"
+	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	"github.com/qumine/operator/resolve"
 )
 
@@ -27,17 +27,17 @@ func voiceReport(v *agentv1.VoiceStatus) voiceHealth {
 }
 
 func (b *statusBuilder) voiceChat() {
-	const typ = api.ServerConditionVoiceChatReady
+	const typ = v1alpha1.ServerConditionVoiceChatReady
 	if !b.srv.Spec.VoiceChat {
 		meta.RemoveStatusCondition(&b.next.Conditions, typ)
 		return
 	}
 	set := func(status metav1.ConditionStatus, reason, msg string) { b.setCondition(typ, status, reason, msg) }
 	gw := resolve.Gateway(b.obs.class)
-	ready := meta.FindStatusCondition(b.next.Conditions, api.ServerConditionReady)
+	ready := meta.FindStatusCondition(b.next.Conditions, v1alpha1.ServerConditionReady)
 	switch {
 	case gw == nil || nativeBedrock(b.srv):
-		set(metav1.ConditionFalse, api.ServerReasonUnsupportedExposure, "shared voice requires a Java world with Gateway exposure")
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonUnsupportedExposure, "shared voice requires a Java world with Gateway exposure")
 		return
 	case ready.Status != metav1.ConditionTrue:
 		set(metav1.ConditionFalse, ready.Reason, ready.Message)
@@ -51,10 +51,10 @@ func (b *statusBuilder) voiceChat() {
 		return
 	}
 	for _, p := range route.Status.Parents {
-		if string(p.ControllerName) != gateway.ControllerName || !matchesListener(p.ParentRef, ref) {
+		if string(p.ControllerName) != gatewayv1alpha1.ControllerName || !matchesListener(p.ParentRef, ref) {
 			continue
 		}
-		const backend = gateway.RouteConditionVoiceBackendAvailable
+		const backend = gatewayv1alpha1.RouteConditionVoiceBackendAvailable
 		c := meta.FindStatusCondition(p.Conditions, backend)
 		if failure := listenerFailure(p.Conditions, route.Generation, backend); failure != nil {
 			if failure.Status != metav1.ConditionFalse {
