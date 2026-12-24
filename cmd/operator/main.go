@@ -8,11 +8,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"runtime/debug"
 	"strings"
 
+	"github.com/go-logr/logr"
+	"k8s.io/klog/v2"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	"github.com/qumine/operator/backup"
@@ -126,7 +130,15 @@ func run(args []string, getenv func(string) string) int {
 		fmt.Println(buildVersion())
 		return 0
 	}
-	return serve(o)
+	h := o.logs.handler(os.Stderr)
+	ctrl.SetLogger(logr.FromSlogHandler(h))
+	klog.SetSlogLogger(slog.New(h))
+	log := slog.New(h).With("logger", "setup")
+	if err := serve(o, log); err != nil {
+		log.Error("running the operator", "err", err)
+		return 1
+	}
+	return 0
 }
 
 type options struct {

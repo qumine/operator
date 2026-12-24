@@ -8,12 +8,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -24,7 +22,6 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,9 +31,10 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/qumine/operator/agent"
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/backup"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/location"
@@ -50,35 +48,117 @@ import (
 )
 
 // serve runs the operator until a signal stops it.
-func serve(o options) int {
-	h := o.logs.handler(os.Stderr)
-	ctrl.SetLogger(logr.FromSlogHandler(h))
-	klog.SetSlogLogger(slog.New(h))
-	log := slog.New(h).With("logger", "setup")
+func serve(o options, log *slog.Logger) error {
+	network, err := networkOptions(o)
+	if err != nil {
+		return err
+	}
+	mgr, err := newManager(o)
+	if err != nil {
+		return err
+	}
 
+	ctx := ctrl.SetupSignalHandler()
+	direct, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		return fmt.Errorf("creating client: %w", err)
+	}
+	if o.operatorImage == "" {
+		if o.operatorImage, err = ownImage(ctx, direct, o.podNamespace, o.podName); err != nil {
+			return fmt.Errorf("finding the operator's image; set --operator-image: %w", err)
+		}
+	}
+	key, err := agent.LoadOrCreateKey(ctx, direct, o.operatorNamespace)
+	if err != nil {
+		return fmt.Errorf("loading the agent token key from Secret %s: %w", agent.KeySecretName, err)
+	}
+
+	for _, i := range slices.Concat(serverclass.Indexes, server.Indexes, queue.Indexes, backup.Indexes, restore.Indexes, location.Indexes) {
+		if err := mgr.GetFieldIndexer().IndexField(ctx, i.Object, i.Field, i.Extract); err != nil {
+			return fmt.Errorf("setting up indexes: %w", err)
+		}
+	}
+	keyring := agent.NewKeyring(key)
+	agents := agent.NewClient()
+	open := objectstore.NewOpener(objectstore.SecretOpener(mgr.GetAPIReader(), o.operatorNamespace, o.caBundle)).Open
+	for _, controller := range []interface{ SetupWithManager(ctrl.Manager) error }{
+		&server.Reconciler{
+			DisableGateway:    !o.gatewayIntegration,
+			DownloadProxy:     o.downloadProxy,
+			DownloadMirrors:   o.downloadMirrors,
+			Client:            mgr.GetClient(),
+			APIReader:         mgr.GetAPIReader(),
+			OperatorNamespace: o.operatorNamespace,
+			CABundle:          o.caBundle,
+			Agents:            keyring,
+			AgentClient:       agents,
+			Events:            mgr.GetEventRecorder("qumine-operator"),
+			Network:           network,
+		},
+		&backup.Reconciler{
+			Client:            mgr.GetClient(),
+			APIReader:         mgr.GetAPIReader(),
+			Agents:            keyring,
+			AgentClient:       agents,
+			Stores:            openAs(open, func(s *objectstore.S3) backup.Bucket { return s }),
+			OperatorNamespace: o.operatorNamespace,
+			OperatorImage:     o.operatorImage,
+			CABundle:          o.caBundle,
+		},
+		&restore.Reconciler{
+			Client:    mgr.GetClient(),
+			APIReader: mgr.GetAPIReader(),
+			Stores:    openAs(open, func(s *objectstore.S3) restore.Presigner { return s }),
+			CABundle:  o.caBundle,
+		},
+		&location.Reconciler{Client: mgr.GetClient(), Stores: openAs(open, func(s *objectstore.S3) location.Bucket { return s })},
+		&serverclass.Reconciler{Client: mgr.GetClient()},
+	} {
+		if err := controller.SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("setting up %T: %w", controller, err)
+		}
+	}
+
+	if o.proxyAddr != "0" {
+		handler := (&proxy.Server{
+			Client:      mgr.GetClient(),
+			APIReader:   mgr.GetAPIReader(),
+			Agents:      keyring,
+			AgentClient: agents,
+			Stores:      openAs(open, func(s *objectstore.S3) proxy.Presigner { return s }),
+		}).Handler()
+		if err := addProxy(ctx, mgr, direct, o, handler); err != nil {
+			return err
+		}
+	}
+	utilruntime.Must(mgr.AddHealthzCheck("healthz", healthz.Ping))
+	utilruntime.Must(mgr.AddReadyzCheck("readyz", healthz.Ping))
+
+	log.Info("starting operator", "version", buildVersion(), "namespace", o.operatorNamespace, "image", o.operatorImage)
+	return mgr.Start(ctx)
+}
+
+// networkOptions parses the network flags.
+func networkOptions(o options) (sandbox.NetworkOptions, error) {
 	network, err := sandbox.ParseNetwork(o.operatorNamespace, o.operatorLabels, o.dnsNamespace, o.dnsLabels, o.egressDeny, o.egressAllow)
 	if err != nil {
-		log.Error("invalid network flags", "err", err)
-		return 1
+		return network, fmt.Errorf("invalid network flags: %w", err)
 	}
-
 	if len(validation.IsValidPortNum(o.dnsPort)) != 0 {
-		log.Error("invalid --dns-port", "port", o.dnsPort)
-		return 1
+		return network, fmt.Errorf("invalid --dns-port %d", o.dnsPort)
 	}
 	network.DNSPort = o.dnsPort
-
-	if ns := o.serverMetricsNamespace; ns != "" {
-		if len(validation.IsDNS1123Label(ns)) != 0 {
-			log.Error("invalid --server-metrics-namespace")
-			return 1
-		}
-		network.ServerMetricsNamespace = ns
+	if ns := o.serverMetricsNamespace; ns != "" && len(validation.IsDNS1123Label(ns)) != 0 {
+		return network, errors.New("invalid --server-metrics-namespace")
 	}
+	network.ServerMetricsNamespace = o.serverMetricsNamespace
 	if err := network.SetMirror(o.mirrorService); err != nil {
-		log.Error("invalid --catalog-mirror-service", "err", err)
-		return 1
+		return network, fmt.Errorf("invalid --catalog-mirror-service: %w", err)
 	}
+	return network, nil
+}
+
+func newManager(o options) (ctrl.Manager, error) {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
@@ -86,16 +166,14 @@ func serve(o options) int {
 		utilruntime.Must(gatewayv1alpha1.AddToScheme(scheme))
 		utilruntime.Must(gwapiv1.Install(scheme))
 	}
-
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return nil, fmt.Errorf("getting kubeconfig: %w", err)
+	}
 	// Cache only the core objects the operator created, not every Pod and
 	// ConfigMap of the cluster. Secrets are never cached: the operator only
 	// reads the few in its own namespace.
 	managed := cache.ByObject{Label: labels.SelectorFromSet(labels.Set{kube.LabelManagedBy: kube.ManagedBy})}
-	cfg, err := config.GetConfig()
-	if err != nil {
-		log.Error("unable to get kubeconfig", "err", err)
-		return 1
-	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: o.metricsAddr},
@@ -114,137 +192,61 @@ func serve(o options) int {
 		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 	})
 	if err != nil {
-		log.Error("creating manager", "err", err)
-		return 1
+		return nil, fmt.Errorf("creating manager: %w", err)
 	}
+	return mgr, nil
+}
 
-	ctx := ctrl.SetupSignalHandler()
-	direct, err := client.New(mgr.GetConfig(), client.Options{Scheme: scheme})
+// openAs adapts open to the interface a consumer has of a bucket: a function
+// type has no covariant results. A failed open returns a nil interface, not
+// a nil *S3 in one.
+func openAs[B any](open func(context.Context, *v1alpha1.MinecraftBackupLocation) (*objectstore.S3, error),
+	as func(*objectstore.S3) B) func(context.Context, *v1alpha1.MinecraftBackupLocation) (B, error) {
+	return func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (B, error) {
+		s, err := open(ctx, loc)
+		if err != nil {
+			var none B
+			return none, err
+		}
+		return as(s), nil
+	}
+}
+
+// addProxy serves the proxy's handler over TLS on every replica.
+func addProxy(ctx context.Context, mgr ctrl.Manager, direct client.Client, o options, handler http.Handler) error {
+	var cert interface {
+		manager.Runnable
+		GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	}
+	var err error
+	if o.proxyCertDir != "" {
+		cert, err = proxy.CertificateDir(o.proxyCertDir)
+	} else {
+		cert, err = proxy.LoadOrCreateCertificate(ctx, direct, o.operatorNamespace, o.proxyService)
+	}
 	if err != nil {
-		log.Error("creating client", "err", err)
-		return 1
+		return fmt.Errorf("loading the proxy's certificate: %w", err)
 	}
-	if o.operatorImage == "" {
-		if o.operatorImage, err = ownImage(ctx, direct, o.podNamespace, o.podName); err != nil {
-			log.Error("finding the operator's image; set --operator-image", "err", err)
-			return 1
-		}
-	}
-	key, err := agent.LoadOrCreateKey(ctx, direct, o.operatorNamespace)
+	utilruntime.Must(mgr.Add(cert))
+	ln, err := net.Listen("tcp", o.proxyAddr)
 	if err != nil {
-		log.Error("loading the agent token key", "err", err, "secret", agent.KeySecretName)
-		return 1
+		return fmt.Errorf("listening for the proxy: %w", err)
 	}
-
-	for _, i := range slices.Concat(serverclass.Indexes, server.Indexes, queue.Indexes, backup.Indexes, restore.Indexes, location.Indexes) {
-		if err := mgr.GetFieldIndexer().IndexField(ctx, i.Object, i.Field, i.Extract); err != nil {
-			log.Error("setting up indexes", "err", err)
-			return 1
-		}
-	}
-	keyring := agent.NewKeyring(key)
-	agents := agent.NewClient()
-	buckets := objectstore.NewOpener(objectstore.SecretOpener(mgr.GetAPIReader(), o.operatorNamespace, o.caBundle)).Open
-	// One adapter per consumer of a bucket: a function type has no covariant
-	// results, and a failed open returns a nil interface, not a nil *S3 in one.
-	locationBuckets := func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (location.Bucket, error) {
-		s, err := buckets(ctx, loc)
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
-	backupBuckets := func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (backup.Bucket, error) {
-		s, err := buckets(ctx, loc)
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
-	restorePresigners := func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (restore.Presigner, error) {
-		s, err := buckets(ctx, loc)
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
-	for _, setup := range []interface{ SetupWithManager(ctrl.Manager) error }{
-		&server.Reconciler{
-			DisableGateway:    !o.gatewayIntegration,
-			DownloadProxy:     o.downloadProxy,
-			DownloadMirrors:   o.downloadMirrors,
-			Client:            mgr.GetClient(),
-			APIReader:         mgr.GetAPIReader(),
-			OperatorNamespace: o.operatorNamespace,
-			CABundle:          o.caBundle,
-			Agents:            keyring,
-			AgentClient:       agents,
-			Events:            mgr.GetEventRecorder("qumine-operator"),
-			Network:           network,
+	// Log streams and uploads have no write timeout, and authorized uploads
+	// no read deadline (the handler gives other request bodies one); they
+	// end with the manager, so they do not hold a shutdown up.
+	utilruntime.Must(mgr.Add(&manager.Server{
+		Name:            "proxy",
+		ShutdownTimeout: new(10 * time.Second),
+		Listener:        tls.NewListener(ln, &tls.Config{GetCertificate: cert.GetCertificate}),
+		Server: &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
 		},
-		&backup.Reconciler{
-			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Agents: keyring, AgentClient: agents,
-			Stores: backupBuckets, OperatorNamespace: o.operatorNamespace, OperatorImage: o.operatorImage, CABundle: o.caBundle,
-		},
-		&restore.Reconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Stores: restorePresigners, CABundle: o.caBundle},
-		&location.Reconciler{Client: mgr.GetClient(), Stores: locationBuckets},
-		&serverclass.Reconciler{Client: mgr.GetClient()},
-	} {
-		if err := setup.SetupWithManager(mgr); err != nil {
-			log.Error("setting up a controller", "err", err, "controller", fmt.Sprintf("%T", setup))
-			return 1
-		}
-	}
-
-	if o.proxyAddr != "0" {
-		var cert interface {
-			manager.Runnable
-			GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
-		}
-		if o.proxyCertDir != "" {
-			cert, err = proxy.CertificateDir(o.proxyCertDir)
-		} else {
-			cert, err = proxy.LoadOrCreateCertificate(ctx, direct, o.operatorNamespace, o.proxyService)
-		}
-		if err != nil {
-			log.Error("loading the proxy's certificate", "err", err)
-			return 1
-		}
-		utilruntime.Must(mgr.Add(cert))
-		ln, err := net.Listen("tcp", o.proxyAddr)
-		if err != nil {
-			log.Error("listening for the proxy", "err", err)
-			return 1
-		}
-		// Every replica serves it. Log streams and uploads have no write
-		// timeout, and authorized uploads no read deadline (the handler gives
-		// other request bodies one); they end with the manager, so they do
-		// not hold a shutdown up.
-		presigners := func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (proxy.Presigner, error) {
-			s, err := buckets(ctx, loc)
-			if err != nil {
-				return nil, err
-			}
-			return s, nil
-		}
-		handler := (&proxy.Server{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Agents: keyring, AgentClient: agents,
-			Stores: presigners}).Handler()
-		utilruntime.Must(mgr.Add(&manager.Server{Name: "proxy", ShutdownTimeout: new(10 * time.Second),
-			Listener: tls.NewListener(ln, &tls.Config{GetCertificate: cert.GetCertificate}), Server: &http.Server{
-				Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-				BaseContext: func(net.Listener) context.Context { return ctx },
-			}}))
-	}
-
-	utilruntime.Must(mgr.AddHealthzCheck("healthz", healthz.Ping))
-	utilruntime.Must(mgr.AddReadyzCheck("readyz", healthz.Ping))
-
-	log.Info("starting operator", "version", buildVersion(), "namespace", o.operatorNamespace, "image", o.operatorImage)
-	if err := mgr.Start(ctx); err != nil {
-		log.Error("running manager", "err", err)
-		return 1
-	}
-	return 0
+	}))
+	return nil
 }
 
 // ownImage is the image of the operator's container in its Pod: the one
