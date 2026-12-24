@@ -463,25 +463,6 @@ func TestAccessStampInvalidation(t *testing.T) {
 	check(srv, false)
 }
 
-func TestSelectionStampTracksVerifiedConfigRevision(t *testing.T) {
-	r := &Reconciler{}
-	srv := optest.Server()
-	obs := &observed{applied: optest.Applied(), configRevision: configRevision{uid: "config", resourceVersion: "1"}}
-	original := r.selectionStamp(srv.UID, obs, obs.applied)
-	replacement := optest.Applied()
-	replacement.Runtime.Image = optest.OlderPaper
-	// A new template can be applied before its ConfigMap is observed.
-	want := r.selectionStamp(srv.UID, obs, replacement)
-	if want == original {
-		t.Fatal("a new template reused the observed template's selection")
-	}
-	obs.applied = replacement
-	obs.configRevision.resourceVersion = "2"
-	if r.selectionStamp(srv.UID, obs, obs.applied) != want {
-		t.Fatal("a ConfigMap update kept the previous selection")
-	}
-}
-
 func TestPoliciesAreRepairedAndReleaseTheRestoreHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

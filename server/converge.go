@@ -178,7 +178,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.collectConfigMaps(ctx, srv, tmpl.hash, plan.desiredHash, obs.pod); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.trackWorld(ctx, srv.UID, obs, tmpl.applied, tmpl.hash); err != nil {
+	if err := r.trackWorld(ctx, obs, tmpl.applied, tmpl.hash); err != nil {
 		return ctrl.Result{}, err
 	}
 	return r.report(ctx, p, tmpl, sched)

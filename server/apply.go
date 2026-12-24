@@ -400,28 +400,9 @@ func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.Minecr
 	return nil
 }
 
-func (r *Reconciler) selectionStamp(uid types.UID, obs *observed, target *resolve.Applied) string {
-	rev := obs.configRevision
-	// A replacement template may differ from the one just observed. Only
-	// reuse a stamp for the configuration actually read and verified.
-	reusable := target == obs.applied && rev.uid != "" && rev.resourceVersion != ""
-	if reusable {
-		var prev configSelection
-		r.mem.with(uid, func(m *serverMemory) { prev = m.selection })
-		if prev.revision == rev {
-			return prev.stamp
-		}
-	}
-	stamp := (workload.Selection{Runtime: resolve.RuntimeStatus(target.Runtime), ContentSHA256: resolve.ContentSHA256(target.Server)}).Encode()
-	if reusable {
-		r.mem.with(uid, func(m *serverMemory) { m.selection = configSelection{revision: rev, stamp: stamp} })
-	}
-	return stamp
-}
-
 // trackWorld records on the PVC, once the server accepted players, which
 // runtime saved the world. The PVC is the authority; status mirrors it.
-func (r *Reconciler) trackWorld(ctx context.Context, uid types.UID, obs *observed, target *resolve.Applied, targetHash string) error {
+func (r *Reconciler) trackWorld(ctx context.Context, obs *observed, target *resolve.Applied, targetHash string) error {
 	if target == nil || obs.pvc == nil || !workload.Ready(obs.pod) || obs.pod.Annotations[AnnotationConfigHash] != targetHash {
 		return nil
 	}
@@ -433,7 +414,7 @@ func (r *Reconciler) trackWorld(ctx context.Context, uid types.UID, obs *observe
 	if initialized == nil {
 		initialized = &metav1.Time{Time: time.Now().UTC().Truncate(time.Second)}
 	}
-	stamp := r.selectionStamp(uid, obs, target)
+	stamp := workload.Selection{Runtime: resolve.RuntimeStatus(target.Runtime), ContentSHA256: resolve.ContentSHA256(target.Server)}.Encode()
 	if obs.world != nil && *obs.world == world && obs.dataInitialized != nil && obs.pvc.Annotations[workload.AnnotationSelection] == stamp && obs.pvc.Annotations[workload.AnnotationPreparedSelection] == "" {
 		return nil
 	}

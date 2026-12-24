@@ -39,7 +39,6 @@ type observed struct {
 	// What the StatefulSet's Pod template references.
 	applied           *resolve.Applied
 	appliedHash       string
-	configRevision    configRevision
 	appliedGeneration int64
 	appliedClass      *v1alpha1.AppliedClassStatus
 	// staleTemplate means the live StatefulSet is gone or names another
@@ -127,7 +126,7 @@ func (r *Reconciler) observeTemplate(ctx context.Context, srv *v1alpha1.Minecraf
 	obs.appliedGeneration, _ = strconv.ParseInt(a[AnnotationAppliedGeneration], 10, 64)
 	obs.appliedClass = decodeAnnotation[v1alpha1.AppliedClassStatus](a[AnnotationAppliedClass])
 	var err error
-	if obs.applied, obs.appliedHash, err = readAppliedConfig(ctx, r.Client, srv, obs.sts, &obs.configRevision); err != nil || obs.applied != nil {
+	if obs.applied, obs.appliedHash, err = AppliedConfig(ctx, r.Client, srv, obs.sts); err != nil || obs.applied != nil {
 		return err
 	}
 	// The cache can lag behind the ConfigMap just applied, and an
@@ -176,10 +175,6 @@ const configurationUnknown = "the configuration it last applied is missing or wa
 // Namespace editors can edit the ConfigMap; the hash is an integrity check
 // against that, not a security boundary.
 func AppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet) (*resolve.Applied, string, error) {
-	return readAppliedConfig(ctx, c, srv, sts, nil)
-}
-
-func readAppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet, revision *configRevision) (*resolve.Applied, string, error) {
 	hash := sts.Spec.Template.Annotations[AnnotationConfigHash]
 	if hash == "" {
 		return nil, "", nil
@@ -208,9 +203,6 @@ func readAppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.Minec
 	// omitted field leaves the empty preallocated slice untouched.
 	if len(applied.Server.Addons) == 0 && cap(applied.Server.Addons) > 0 {
 		applied.Server.Addons = nil
-	}
-	if revision != nil {
-		*revision = configRevision{uid: cm.UID, resourceVersion: cm.ResourceVersion}
 	}
 	return &applied, hash, nil
 }

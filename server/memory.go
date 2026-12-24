@@ -28,8 +28,7 @@ type serverMemory struct {
 	usageLoaded    bool
 	usagePersisted time.Time
 
-	access    accessRevision
-	selection configSelection
+	access accessRevision
 
 	// applied is the operator's last apply of each of the server's objects.
 	applied map[string]appliedObject
@@ -50,18 +49,6 @@ type accessRevision struct {
 	resourceVersion  string
 	serverGeneration int64
 	stamp            int64
-}
-
-// Only the last verified ConfigMap can supply a reusable world stamp.
-// The short template hash alone does not identify a ConfigMap revision.
-type configRevision struct {
-	uid             types.UID
-	resourceVersion string
-}
-
-type configSelection struct {
-	revision configRevision
-	stamp    string
 }
 
 type routeRevision struct {
