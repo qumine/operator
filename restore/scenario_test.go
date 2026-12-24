@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
@@ -66,6 +67,34 @@ func TestBlockedServerIsHeldForARestore(t *testing.T) {
 	}
 	if !c.Exists(optest.Key(JobName(rs)), &batchv1.Job{}) {
 		t.Fatal("the restore Job does not run under the hold")
+	}
+}
+
+// The restore Job of a server that never started provisions its volume, which
+// can bind the world to a node, so it runs where the server will: Bedrock
+// needs amd64, on the nodes the class selects.
+func TestFirstRestoreRunsWhereBedrockCan(t *testing.T) {
+	t.Parallel()
+	c := scenario(t)
+	c.Fixtures("bedrock", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "bedrock"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Placement = &v1alpha1.Placement{NodeSelector: map[string]string{"pool": "games"}}
+	})
+	srv := optest.NewServer("bedrock", "bedrock")
+	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.51.1"}
+	srv.Spec.EULA.Accepted = false
+	c.MustCreate(srv)
+	rs := archive("bedrock-seed", "bedrock")
+	c.MustCreate(rs)
+	c.Settle()
+	c.Read(rs)
+	job := &batchv1.Job{}
+	if !c.Exists(optest.Key(JobName(rs)), job) {
+		t.Fatal("the restore Job does not exist")
+	}
+	want := map[string]string{"pool": "games", corev1.LabelArchStable: "amd64"}
+	if got := job.Spec.Template.Spec.NodeSelector; !maps.Equal(got, want) {
+		t.Errorf("the restore Job runs on nodes %v, want %v", got, want)
 	}
 }
 
