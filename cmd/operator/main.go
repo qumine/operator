@@ -19,6 +19,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/backup"
 	"github.com/qumine/operator/proxy"
 	"github.com/qumine/operator/sandbox"
@@ -184,8 +186,10 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		if !ok {
 			return errors.New("expected SOFTWARE=URL")
 		}
-		switch kind {
-		case "Vanilla", "Paper", "Purpur", "Folia", "Leaf", "Fabric", "Quilt", "Forge", "NeoForge", "Pumpkin", "Bedrock":
+		switch v1alpha1.SoftwareType(kind) {
+		case v1alpha1.SoftwareVanilla, v1alpha1.SoftwarePaper, v1alpha1.SoftwarePurpur, v1alpha1.SoftwareFolia, v1alpha1.SoftwareLeaf,
+			v1alpha1.SoftwareFabric, v1alpha1.SoftwareQuilt, v1alpha1.SoftwareForge, v1alpha1.SoftwareNeoForge,
+			v1alpha1.SoftwarePumpkin, v1alpha1.SoftwareBedrock:
 		default:
 			return errors.New("unknown download mirror software")
 		}
