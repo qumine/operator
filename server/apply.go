@@ -19,8 +19,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	coreapply "k8s.io/client-go/applyconfigurations/core/v1"
-	metaapply "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -246,19 +244,9 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensure(ctx, srv, access); err != nil {
 		return fmt.Errorf("applying access ConfigMap: %w", err)
 	}
-	// The manager never caches Secrets. Apply the token every pass using
-	// the typed request to avoid converting it through reflection.
-	token := AgentTokenSecret(srv, r.Agents.Token(srv))
-	owner := token.OwnerReferences[0]
-	secret := coreapply.Secret(token.Name, token.Namespace).
-		WithType(token.Type).
-		WithOwnerReferences(&metaapply.OwnerReferenceApplyConfiguration{
-			APIVersion: &owner.APIVersion, Kind: &owner.Kind, Name: &owner.Name, UID: &owner.UID,
-			Controller: owner.Controller, BlockOwnerDeletion: owner.BlockOwnerDeletion,
-		})
-	secret.Data, secret.Labels = token.Data, token.Labels
-	if err := r.Apply(ctx, secret, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
-		return fmt.Errorf("applying %T: %w", token, err)
+	// The manager never caches Secrets, so apply the token every pass.
+	if err := r.apply(ctx, AgentTokenSecret(srv, r.Agents.Token(srv))); err != nil {
+		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
