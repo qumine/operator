@@ -117,12 +117,6 @@ Follow the [voice setup](voice.md). Upgrade both projects’ CRDs. Enable the Ga
 
 Helm selects the newest stable chart when you omit `--version`. The chart names the image built for that release, so a Pod restart keeps the same version. To repeat an installation, pass the recorded chart version with `--version`. Review the changelog before upgrading an existing installation.
 
-For a direct pull of the newest stable image, run the following command.
-
-```sh
-docker pull ghcr.io/qumine/operator:latest
-```
-
 For a disposable test, you can set `--set image.tag=latest --set image.pullPolicy=Always`. Kubernetes checks this tag at container startup. A change in the registry alone does not restart existing Pods.
 
 ## Registry access

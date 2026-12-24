@@ -35,14 +35,6 @@ verify_operator "oci://ghcr.io/qumine/charts/qumine-operator:$version"
 
 For deployments pinned by digest, verify the same `@sha256:…` reference you intend to deploy. The image attestation covers the multi-platform index. The Helm archive and the registry manifest have distinct digests. Use GitHub CLI for this chart's provenance. Helm's `--verify` requires a separate PGP `.prov` file.
 
-## Direct image pulls
-
-```sh
-docker pull ghcr.io/qumine/operator:latest
-```
-
-`latest` follows stable releases. Use `imagePullPolicy: Always` to resolve the tag each time a container starts. Existing Pods do not restart when the tag moves. For coordinated rollouts use the version or verified digest above. The [versionless Helm install](helm.md#install-on-its-own) selects the newest stable chart, which defaults to its own `appVersion` and `IfNotPresent`.
-
 ## Development images
 
 Use the matching chart and versioned image for a reproducible deployment. The [development image](maintainers/publishing.md#development-images) is opt-in.
