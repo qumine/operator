@@ -34,7 +34,7 @@ Back up Bedrock offline. Include the activation files in the world and the agent
 
 ## Connecting through Gateway
 
-For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead. Update the MinecraftServerClass CRD and Operator before using the new field. Both listeners must allow routes from the world’s namespace.
+For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead, which needs Operator v0.3.0 or later with its CRDs. Both listeners must allow routes from the world’s namespace.
 
 ```yaml
 # MinecraftServerClass.spec

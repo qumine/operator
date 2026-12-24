@@ -28,7 +28,7 @@ spec:
   software: {type: Paper, version: "26.3"}
 ```
 
-A server needs a resolvable class. Omit `className` only with exactly one [cluster default](../docs/classes.md) annotated `qumine.io/is-default-class: "true"`. Defaults include Always, 15m idle timeout, 10Gi storage, 2Gi memory, 1 CPU and 2Gi ephemeral storage. With the updated CRD and a compatible runtime, [adaptive Java heap sizing](../docs/software.md#java-heap-sizing) uses the container memory limit.
+A server needs a resolvable class. Omit `className` only with exactly one [cluster default](../docs/classes.md) annotated `qumine.io/is-default-class: "true"`. Defaults include Always, 15m idle timeout, 10Gi storage, 2Gi memory, 1 CPU and 2Gi ephemeral storage. The Java heap [adapts to the container memory limit](../docs/software.md#java-heap-sizing) unless you set a percentage. Older runtime images use 75%.
 
 **Stopping preserves data. Deleting this server can delete its PVC without a final backup.** The original `local` class has no storage for backups. For an initialized world with class storage and final capture enabled, deletion normally waits for success. Namespace deletion can bypass capture. [Retire worlds before uninstalling](../docs/uninstall.md).
 
