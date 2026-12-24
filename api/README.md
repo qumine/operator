@@ -55,7 +55,7 @@ The gateway does not import `qumine.io`; the operator is the only component that
 A class exposes its servers in one of two ways:
 
 - **`exposure.gateway`:** every server's hostnames go on a QuMine gateway, so all servers share one address. This is required for `OnDemand` sleep and wake and for the PROXY protocol.
-  - The Gateway uses GatewayClass `controllerName: gateway.qumine.io/minecraft` and listeners of `protocol: gateway.qumine.io/Minecraft`, plus one of `gateway.qumine.io/Bedrock` for Bedrock players (`bedrockSectionName`, see [Bedrock routing](../docs/bedrock.md)).
+  - The Gateway uses GatewayClass `controllerName: gateway.qumine.io/minecraft` and listeners of `protocol: gateway.qumine.io/Minecraft`, plus one of `gateway.qumine.io/Bedrock` for Bedrock players. Select that listener with `bedrockSectionName`, or with `bedrockParentRef` when it is on a separate Gateway. See [Bedrock routing](../docs/bedrock.md#connecting-through-gateway).
   - Gateway data-plane Pods carry `gateway.networking.k8s.io/gateway-name: <Gateway name>`, which the operator's NetworkPolicy relies on.
   - To limit which namespaces may attach routes, use the listener's `allowedRoutes`.
 - **`exposure.service`** gives each world its own Service. Load balancers sharing a game port need separate addresses. NodePort allocates a public Java port. Without exposure use the namespace network or a port forward. Expect `Routable=False` with `NotExposed`.
@@ -92,5 +92,5 @@ Kubernetes 1.35+ enforces CRD OpenAPI and CEL checks. A ValidatingAdmissionPolic
 - A server can have up to 128 individual addons. A modpack uses the separate `modpack` field.
 - Use a Modrinth `.mrpack` or a self-contained server ZIP. Client-only exports and installer-based packs are unsupported.
 - The API does not accept free-form JVM arguments, per-server container images or offline-mode servers.
-- A class can select one primary Gateway listener and one Bedrock listener (`bedrockSectionName`).
+- A class can select one primary Gateway listener, one Bedrock listener (`bedrockSectionName`, or `bedrockParentRef` on a separate Gateway) and one voice listener (`voiceSectionName`, default `voice`).
 - Backup schedules use UTC.
