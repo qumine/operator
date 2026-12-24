@@ -262,7 +262,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 // fileVerbs are the verbs a files request needs on minecraftservers/files.
 func fileVerbs(r *http.Request) ([]string, error) {
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		return []string{"get"}, nil
 	case http.MethodPut:
 		return []string{"update"}, nil
