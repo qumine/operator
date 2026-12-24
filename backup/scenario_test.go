@@ -478,11 +478,11 @@ func TestAddonUpdateCapturesLastReadySelection(t *testing.T) {
 	if saved.Status.ContentSHA256 != original || saved.Status.Runtime == nil || saved.Status.Runtime.Version != "1.21.4" {
 		t.Fatalf("wrong version saved: %+v", saved.Status)
 	}
-	if point := w.Server(srv.Name).Status.Upgrade; point == nil || string(point.Backup.UID) != string(saved.UID) || point.TargetHash != resolve.SelectionSHA256(resolve.RequestedContentSHA256(&w.Server(srv.Name).Spec), *w.Server(srv.Name).Status.Runtime) {
+	point := w.Server(srv.Name).Status.Upgrade
+	if point == nil || string(point.Backup.UID) != string(saved.UID) || point.TargetHash != resolve.SelectionSHA256(resolve.RequestedContentSHA256(&w.Server(srv.Name).Spec), *w.Server(srv.Name).Status.Runtime) {
 		t.Fatalf("the replacement has no matching rollback: %+v", point)
 	}
 	pod := w.StartPod(srv.Name)
-	good := pod.Status.DeepCopy()
 	pod.Status.Conditions[0].Status = corev1.ConditionFalse
 	cs := &pod.Status.ContainerStatuses[0]
 	cs.Ready = false
@@ -496,10 +496,24 @@ func TestAddonUpdateCapturesLastReadySelection(t *testing.T) {
 	if failed := w.Server(srv.Name); failed.Status.Phase != v1alpha1.ServerFailed || failed.Status.Upgrade == nil || w.StatefulSet(srv.Name).Annotations[server.AnnotationSleeping] == "true" {
 		t.Fatalf("zero exit before readiness hid the rollback: %+v", failed.Status)
 	}
-	pod.Status = *good
-	if err := w.Status().Update(t.Context(), pod); err != nil {
-		t.Fatal(err)
+	// Correcting the update captures the world the broken plugin already
+	// touched. The rollback point stays with the version that worked.
+	optest.Edit(w.Cluster, srv, func(s *v1alpha1.MinecraftServer) {
+		s.Spec.Addons[0].Checksum = v1alpha1.Checksum("sha256:" + strings.Repeat("b", 64))
+		s.Spec.RestartRequest = "corrected"
+	})
+	w.PassCheck(srv)
+	attempted := w.gate(t, srv, v1alpha1.OperationPending)
+	w.StopPodWhenScaledDown(srv.Name)
+	w.completeObjectStoreBackup(t, client.ObjectKeyFromObject(attempted), []byte("touched"))
+	w.Settle()
+	if b := w.Backup(client.ObjectKeyFromObject(attempted)); b.UID == saved.UID || !b.Status.Unready {
+		t.Fatalf("the capture of a broken update is not marked: %+v", b.Status)
 	}
+	if next := w.Server(srv.Name).Status.Upgrade; next == nil || next.Backup.UID != point.Backup.UID || next.TargetHash == point.TargetHash {
+		t.Fatalf("the corrected update lost the last working version: %+v, want backup %s", next, point.Backup.Name)
+	}
+	w.StartPod(srv.Name)
 	w.Settle()
 	if w.Server(srv.Name).Status.Upgrade != nil {
 		t.Fatal("an established server must not suggest an old rollback after a later crash")

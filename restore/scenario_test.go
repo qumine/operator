@@ -342,6 +342,52 @@ func TestRecoverVersionedWorld(t *testing.T) {
 	}
 }
 
+// Recovering to a new world deletes the volume players know. The safety
+// backup is then the only copy, and status.upgrade the only pointer to it.
+func TestRecoverToANewWorld(t *testing.T) {
+	t.Parallel()
+	c := scenario(t)
+	c.Fixtures("fresh", true)
+	srv := c.RunningServer("fresh", "fresh", nil)
+	original := workload.TemplateClaim(c.StatefulSet(srv.Name))
+	optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) {
+		s.Spec.Recovery = &v1alpha1.RecoveryRequest{Name: "start-over", NewWorld: true}
+	})
+	c.PassCheck(srv)
+	rs := &v1alpha1.MinecraftRestore{}
+	if !c.Exists(optest.Key("start-over"), rs) || rs.Spec.Source.NewWorld == nil || !ptr.Deref(rs.Spec.SafetyBackup, false) {
+		t.Fatalf("no guarded restore: %+v", c.Server(srv.Name).Status.Recovery)
+	}
+	c.StopPodWhenScaledDown(srv.Name)
+	c.Settle()
+	newClaim := "fresh-data-" + string(rs.UID)[:8]
+	if workload.TemplateClaim(c.StatefulSet(srv.Name)) != original || c.Exists(optest.Key(newClaim), &corev1.PersistentVolumeClaim{}) {
+		t.Fatal("the world was replaced before its safety backup")
+	}
+	sb := c.Backup(optest.Key(queue.SafetyBackupName(rs)))
+	sb.Status.Phase = v1alpha1.OperationCompleted
+	sb.Status.CompletionTime = new(metav1.Now())
+	if err := c.Status().Update(t.Context(), sb); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	// Storage binds the new volume for the restore's provisioning Job.
+	pvc := &corev1.PersistentVolumeClaim{Namespace: srv.Namespace, Name: newClaim}
+	c.Read(pvc)
+	pvc.Status.Phase = corev1.ClaimBound
+	if err := c.Status().Update(t.Context(), pvc); err != nil {
+		t.Fatal(err)
+	}
+	c.Settle()
+	st := c.Server(srv.Name).Status
+	if st.Recovery.Phase != v1alpha1.OperationCompleted || workload.TemplateClaim(c.StatefulSet(srv.Name)) != newClaim {
+		t.Fatalf("the new world did not replace the old one: %+v", st.Recovery)
+	}
+	if st.Upgrade == nil || string(st.Upgrade.Backup.UID) != string(sb.UID) {
+		t.Fatalf("nothing points to the old world: upgrade = %+v, want backup %s", st.Upgrade, sb.Name)
+	}
+}
+
 // A previous agent may successfully extract a backup but ignore the reset.
 func TestTerrainResetRequiresAgentConfirmation(t *testing.T) {
 	t.Parallel()
