@@ -100,6 +100,7 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 	}
 	b.Status.Phase = v1alpha1.OperationCompleted
 	b.Status.CompletionTime = new(metav1.Now())
+	b.Status.ObservedGeneration = b.Generation
 	b.Status.SizeBytes = res.SizeBytes
 	b.Status.ObjectStore.Checksum = v1alpha1.Checksum(checksum)
 	if b.Status.ExpirationTime, err = r.expiration(ctx, b); err != nil {

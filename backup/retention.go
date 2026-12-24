@@ -57,8 +57,9 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !exp.Equal(b.Status.ExpirationTime) {
+	if !exp.Equal(b.Status.ExpirationTime) || b.Status.ObservedGeneration != b.Generation {
 		b.Status.ExpirationTime = exp
+		b.Status.ObservedGeneration = b.Generation
 		if err := r.Status().Update(ctx, b); err != nil {
 			return ctrl.Result{}, err
 		}

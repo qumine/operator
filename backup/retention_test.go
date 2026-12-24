@@ -77,6 +77,32 @@ func TestExpiration(t *testing.T) {
 	}
 }
 
+// status.observedGeneration of a finished backup follows spec.retainUntil,
+// also when the expiry stays the same.
+func TestFinishedBackupObservesItsGeneration(t *testing.T) {
+	retainUntil := metav1.NewTime(time.Now().Add(time.Hour).UTC().Truncate(time.Second))
+	for name, expiration := range map[string]*metav1.Time{"a changed expiry": nil, "an expiry already recorded": &retainUntil} {
+		t.Run(name, func(t *testing.T) {
+			b, objs := backupObjects()
+			b.Generation, b.Spec.RetainUntil = 3, &retainUntil
+			b.Status = v1alpha1.MinecraftBackupStatus{ObservedGeneration: 1, Phase: v1alpha1.OperationCompleted, LocationName: "publishing",
+				Method: v1alpha1.BackupObjectStore, CapturedBy: v1alpha1.BackupCapturedByAgent, ExpirationTime: expiration,
+				ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+			c := fakeClient(append(objs, b)...)
+			r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
+			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+				t.Fatal(err)
+			}
+			if b.Status.ObservedGeneration != 3 || !b.Status.ExpirationTime.Equal(&retainUntil) {
+				t.Errorf("observedGeneration %d, expirationTime %v; want 3, %v", b.Status.ObservedGeneration, b.Status.ExpirationTime, retainUntil)
+			}
+		})
+	}
+}
+
 // Deleting a backup that paused a running server's saves owes that server
 // a resume: the finalizer stays until the Pod that was paused received it
 // or is gone (read uncached), unless the namespace terminates.
