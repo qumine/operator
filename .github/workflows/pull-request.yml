@@ -1,0 +1,229 @@
+name: Pull Request
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  # Dev Release and Release repeat these checks.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Require immutable pins for actions and base images
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          digest = r".+@sha256:[a-f0-9]{64}"
+          for path in pathlib.Path(".github/workflows").iterdir():
+              if path.suffix not in {".yml", ".yaml"}:
+                  continue
+              for number, line in enumerate(path.read_text().splitlines(), 1):
+                  action = re.match(r"^\s*(?:-\s*)?uses:\s*([^ #]+)", line)
+                  if action and not action[1].startswith("./") and not re.fullmatch(r"[^@]+@[a-f0-9]{40}", action[1]):
+                      raise SystemExit(f"{path}:{number}: pin external actions to a commit")
+                  image = re.match(r"^\s*(?:image:\s+|driver-opts:\s+image=)(\S+)", line)
+                  if image and not re.fullmatch(digest, image[1]):
+                      raise SystemExit(f"{path}:{number}: pin the builder image by digest")
+          for number, line in enumerate(pathlib.Path("Dockerfile").read_text().splitlines(), 1):
+              parts = line.split()
+              if parts and parts[0].upper() == "FROM" and not re.fullmatch(digest, parts[1]):
+                  raise SystemExit(f"Dockerfile:{number}: pin the base image by digest")
+          PY
+      # Reuse the fresh modules for quality, independently of the build cache.
+      - name: Verify dependency checksums from a clean cache
+        run: |
+          export GOMODCACHE="$RUNNER_TEMP/verified-modules"
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          echo "GOMODCACHE=$GOMODCACHE" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: &lint-paths |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml', 'Makefile', '.github/workflows/pull-request.yml') }}
+          restore-keys: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      - name: Check workflow syntax and shell steps
+        run: |
+          cd "$RUNNER_TEMP"
+          file=actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSLO --retry 3 "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$file"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $file" | sha256sum --check
+          tar xzf "$file" actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint"
+      - name: Lint Go and check module metadata
+        run: |
+          version=2.16.0
+          archive="golangci-lint-$version-linux-amd64"
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSLO --retry 3 "https://github.com/golangci/golangci-lint/releases/download/v$version/$archive.tar.gz"
+            echo "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  $archive.tar.gz" | sha256sum --check
+            tar xzf "$archive.tar.gz" "$archive/golangci-lint"
+          )
+          PATH="$RUNNER_TEMP/$archive:$PATH" make lint
+          go mod tidy -diff
+      - name: Check generated files and vet
+        run: make verify vet
+      - name: Save the default-branch cache
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *lint-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Ask setup-envtest for the latest patch even after a cache restore.
+      ENVTEST_VERSION_SUFFIX: '!'
+      # Each race-enabled test binary otherwise sleeps for a second on exit.
+      GORACE: atexit_sleep_ms=0
+    steps:
+      - *checkout
+      - *go
+      # Only the Go build cache prunes old entries. Keep old modules and
+      # envtest binaries out of new caches when the inputs change.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dependencies
+        with:
+          path: &dependency-paths |
+            ~/go/pkg/mod
+            ~/.local/share/kubebuilder-envtest
+          key: test-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.github/workflows/pull-request.yml') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: race
+        with:
+          path: ~/.cache/go-build
+          key: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.github/workflows/pull-request.yml') }}
+          restore-keys: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      # On a miss, compile the common Kubernetes dependencies only once.
+      - name: Prime cold race builds with the full Kubernetes 1.36 suite
+        id: prime
+        if: steps.race.outputs.cache-hit != 'true' || steps.dependencies.outputs.cache-hit != 'true'
+        run: make test
+      - name: Run the remaining Kubernetes suites in parallel
+        if: ${{ !cancelled() && steps.race.outcome == 'success' }}
+        env:
+          WARM: ${{ steps.prime.outcome == 'skipped' }}
+        run: |
+          targets=(test-1.35 test-1.37)
+          if [[ "$WARM" == true ]]; then targets+=(test); fi
+          make -j3 --keep-going --output-sync=target "${targets[@]}"
+      - name: Save test dependencies on main
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *dependency-paths
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+      - name: Save the race build cache on main
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          steps.race.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.race.outputs.cache-primary-key }}
+
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *go
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: &build-paths |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.github/workflows/pull-request.yml') }}
+          restore-keys: build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Build and test Helm packaging
+        run: make operator-build chart bundle
+      - name: Check the release configuration
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: check
+      - name: Test signed release tags with temporary SSH keys
+        run: bash hack/check-release-test.sh
+      - name: Test release recovery and registry conflicts
+        run: |
+          bash hack/release-registry-test.sh
+          python3 hack/release-draft-test.py
+      - name: Save the default-branch cache
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *build-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Dev Release publishes the site this job uploads on main.
+  docs:
+    name: Docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build documentation and check local links
+        working-directory: site
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: >-
+          github.repository == 'qumine/operator' && github.ref == 'refs/heads/main' &&
+          github.event.repository.has_pages && github.event.repository.private == false
+        with:
+          path: site/dist

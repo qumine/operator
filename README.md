@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qumine/operator/actions/workflows/ci.yml"><img src="https://github.com/qumine/operator/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/qumine/operator/actions/workflows/dev-release.yml"><img src="https://github.com/qumine/operator/actions/workflows/dev-release.yml/badge.svg?branch=main&amp;event=push" alt="Dev Release on main"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27.5%2B-007d9c" alt="Go 1.27.5 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-22863a" alt="Apache 2.0 license"></a>
 </p>

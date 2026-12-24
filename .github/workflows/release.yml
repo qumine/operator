@@ -9,6 +9,10 @@ on:
         description: 'Leave empty to rehearse. To publish, run on the version tag and enter the reviewed full commit SHA.'
         type: string
         required: false
+      test_announcement:
+        description: Only send a silent test message to Discord. Works on main.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,8 +23,13 @@ concurrency:
 
 jobs:
   checks:
-    uses: ./.github/workflows/ci.yml
+    name: Checks
+    if: ${{ !inputs.test_announcement }}
+    uses: ./.github/workflows/pull-request.yml
+
   rehearse:
+    name: Rehearse
+    if: ${{ !inputs.test_announcement }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -53,9 +62,11 @@ jobs:
           for arch in amd64 arm64; do
             "$RUNNER_TEMP/govulncheck" -mode=binary dist/operator_linux_"$arch"*/operator
           done
+
   publish:
+    name: Publish
     # All stable versions update the same latest image and GitHub release.
-    concurrency: operator-publish
+    concurrency: publish-release
     needs: [checks, rehearse]
     if: >-
       github.repository == 'qumine/operator' &&
@@ -176,11 +187,78 @@ jobs:
           python3 hack/release-draft.py publish "$latest"
 
   announce:
+    name: Announce
     needs: publish
-    permissions:
-      contents: read
-    uses: ./.github/workflows/discord.yml
-    with:
-      published: true
-    secrets:
-      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+    if: >-
+      !cancelled() && github.repository == 'qumine/operator' &&
+      (needs.publish.result == 'success' ||
+       (inputs.test_announcement && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    # A Discord outage must not turn an already published release into a failure.
+    continue-on-error: ${{ needs.publish.result == 'success' }}
+    steps:
+      - name: Prepare release card
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ needs.publish.result == 'success' }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          ROLE_ID: ${{ vars.DISCORD_RELEASES_ROLE_ID }}
+        shell: bash
+        run: |
+          if [[ "$PUBLISHED" == true ]]; then
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --json tagName,isDraft,isPrerelease,url,body > release.json
+            jq -e --arg tag "$RELEASE_TAG" '
+              .tagName == $tag and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+              and .isDraft == false and .isPrerelease == false
+            ' release.json >/dev/null
+          else
+            echo '{}' > release.json
+            ROLE_ID=""
+          fi
+
+          jq --arg role "$ROLE_ID" '
+            def highlights:
+              [.body | split("\n")[] | select(startswith("* ") or startswith("- "))
+               | "• " + .[2:242]][:3] | join("\n");
+            {
+              allowed_mentions: {parse: []},
+              flags: (if .tagName then 0 else 4096 end),
+              embeds: [{
+                title: (if .tagName then "QuMine Operator " + .tagName else "QuMine Operator · Test notification" end),
+                url: (.url // "https://github.com/qumine/operator/releases"),
+                color: 3900150,
+                description: (
+                  if .tagName then
+                    highlights as $summary |
+                    (if (.body | contains("### Breaking changes")) then "**Breaking changes** · Review the upgrade notes before updating.\n\n" else "" end)
+                    + (if $summary == "" then "Open the release notes for details." else $summary end)
+                  else "Discord release notifications are connected. This is a test. No new version was published." end
+                ),
+                fields: [{
+                  name: "Resources",
+                  value: "[Install with Helm](https://operator.qumine.io/docs/helm/) · [Documentation](https://operator.qumine.io/docs/)"
+                }]
+              }]
+            }
+            | if ($role | test("^[0-9]{17,20}$")) then
+                .content = ("<@&" + $role + ">") | .allowed_mentions.roles = [$role]
+              else . end
+          ' release.json > card.json
+      - name: Deliver to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+        shell: bash
+        run: |
+          if [[ -z "$WEBHOOK" && "${{ needs.publish.result == 'success' }}" == true ]]; then
+            echo "::notice::Discord announcements are not configured"
+            exit 0
+          fi
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "::error::Missing Discord release webhook"
+            exit 1
+          fi
+          # Request the message receipt but keep the channel and message IDs private.
+          curl --silent --show-error --fail --max-time 15 --json @card.json \
+            "${WEBHOOK}?wait=true" | jq -e '.id != null' >/dev/null

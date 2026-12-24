@@ -12,7 +12,7 @@ hack/e2e.sh teardown   # delete the cluster and its files
 hack/e2e.sh            # setup, run and teardown
 ```
 
-`run` starts real Minecraft servers. Read the [Minecraft EULA](https://aka.ms/MinecraftEULA) and set `ACCEPT_MINECRAFT_EULA=true` only if you accept it. A failed run leaves the cluster in place for inspection. In GitHub Actions, dispatch **End-to-end test** and accept the EULA there.
+`run` starts real Minecraft servers. Read the [Minecraft EULA](https://aka.ms/MinecraftEULA) and set `ACCEPT_MINECRAFT_EULA=true` only if you accept it. A failed run leaves the cluster in place for inspection. In GitHub Actions, dispatch **Dev Release** on `main` and accept the EULA there.
 
 ## Scenarios
 

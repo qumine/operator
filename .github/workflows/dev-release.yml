@@ -1,0 +1,144 @@
+name: Dev Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      accept_eula:
+        description: Run only the end-to-end test. I accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for its disposable servers
+        type: boolean
+        default: false
+      accept_bluemap_download:
+        description: I also accept it for BlueMap's Minecraft client download and own Java Edition (runs the map scenario)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Pushes take turns, so the main image and the site only move forwards.
+concurrency:
+  group: dev-release-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Checks
+    if: ${{ !inputs.accept_eula }}
+    uses: ./.github/workflows/pull-request.yml
+
+  publish:
+    name: Publish
+    concurrency: publish-main
+    needs: checks
+    if: >-
+      github.repository == 'qumine/operator' && github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false && vars.OPERATOR_MAIN_IMAGE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Keep both cross-builds warm across dependency updates. The release
+      # workflow always builds from clean caches.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: main-image-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.github/workflows/dev-release.yml') }}
+          restore-keys: main-image-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      - name: Cross-compile Operator
+        run: |
+          go mod verify
+          for arch in amd64 arm64; do
+            make operator-binary IMAGE_ARCH="$arch" VERSION="main-$GITHUB_SHA"
+          done
+          git diff --exit-code -- go.mod go.sum
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the current main image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A rerun of an older push must never roll the development tag back.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer push superseded this build."
+            exit 0
+          fi
+          docker buildx build --platform linux/amd64,linux/arm64 --push --sbom=true \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag ghcr.io/qumine/operator:main -f Dockerfile bin
+
+  publish-docs:
+    name: Publish Docs
+    concurrency: publish-docs
+    needs: checks
+    if: >-
+      github.repository == 'qumine/operator' && github.ref == 'refs/heads/main' &&
+      github.event.repository.has_pages && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  test-end-to-end:
+    name: Test End-to-End
+    if: inputs.accept_eula
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: Create the cluster
+        run: |
+          GOBIN="$RUNNER_TEMP" go install sigs.k8s.io/kind@v0.33.0
+          echo "KIND=$RUNNER_TEMP/kind" >> "$GITHUB_ENV"
+          KIND="$RUNNER_TEMP/kind" hack/e2e.sh setup
+      - name: Check the installation
+        run: hack/e2e.sh check
+      - name: Run the scenarios
+        env:
+          ACCEPT_MINECRAFT_EULA: ${{ inputs.accept_eula }}
+          ACCEPT_BLUEMAP_DOWNLOAD: ${{ inputs.accept_bluemap_download }}
+        run: hack/e2e.sh run
+      - name: Show the cluster state
+        if: failure()
+        run: |
+          export KUBECONFIG="$PWD/bin/e2e/kubeconfig"
+          kubectl get pods -A
+          kubectl -n games get minecraftservers,minecraftbackups,minecraftrestores,minecraftroutes -o yaml
+          kubectl -n qumine-system logs -l app.kubernetes.io/name=qumine-operator --tail=200

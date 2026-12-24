@@ -1,13 +1,27 @@
 # Operator CI and merge queue
 
-Pull requests and merge groups run two checks in parallel. Neither has a path filter. GitHub creates a [merge group](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) against the current base and earlier queued changes, so its commit needs its own results. A newer push to the same PR cancels the older PR run.
+Three workflows cover every change:
 
-| GitHub Actions check | What runs |
+| Workflow | Runs for | Jobs |
+| --- | --- | --- |
+| [Pull Request](../.github/workflows/pull-request.yml) | Pull requests and merge groups | `Lint`, `Test`, `Build`, `Docs` |
+| [Dev Release](../.github/workflows/dev-release.yml) | Pushes to `main` and manual runs | `Checks`, `Publish`, `Publish Docs`, `Test End-to-End` |
+| [Release](../.github/workflows/release.yml) | Version tags and their manual approval | `Checks`, `Rehearse`, `Publish`, `Announce` |
+
+`Checks` repeats the four pull request jobs before anything is published. `Test End-to-End` is the [end-to-end test](e2e-test.md), which runs only on request.
+
+## Required checks
+
+Pull requests and merge groups run four checks in parallel. None has a path filter. GitHub creates a [merge group](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) against the current base and earlier queued changes, so its commit needs its own results. A newer push to the same PR cancels the older PR run.
+
+| Check | What runs |
 | --- | --- |
-| `quality / Quality and integrity` | Action pins, clean module checksums, workflow and Go lint, module tidy, generated files, vet, build, Helm, install bundle, GoReleaser and signed tag checks |
-| `Kubernetes race tests` | Full suite on 1.36 and the API, integration and standalone suites on 1.35 and 1.37 |
+| `Lint` | Action pins, clean module checksums, workflow and Go lint, module tidy, generated files and vet |
+| `Test` | Full suite on 1.36 and the API, integration and standalone suites on 1.35 and 1.37 |
+| `Build` | Operator build, Helm, install bundle, GoReleaser and signed tag checks |
+| `Docs` | Documentation site and its links |
 
-The [documentation workflow](../.github/workflows/pages.yml) also checks the site and its links when documentation changes. Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles).
+Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles).
 
 ## Reproduce a failure
 
@@ -19,4 +33,4 @@ CI checks the envtest index for the latest available patch in each minor, even o
 
 ## How the merge queue works
 
-GitHub tests the queued commit against the current base. Both checks must pass and review conversations must be resolved. Squash merging uses the PR title as the commit subject. See [CI administration](maintainers/ci.md) for cache settings.
+GitHub tests the queued commit against the current base. All four checks must pass and review conversations must be resolved. Squash merging uses the PR title as the commit subject. See [CI administration](maintainers/ci.md) for cache settings.
