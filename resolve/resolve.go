@@ -64,17 +64,9 @@ func (a *Applied) Hash() string {
 // HashOf is the Hash of an Applied stored as JSON, HTML-escaped or not, by
 // any operator version, whatever fields that version had.
 func HashOf(stored []byte) string {
-	// HTMLEscape also escapes U+2028 and U+2029, both starting with 0xe2.
-	if bytes.IndexByte(stored, '<') < 0 && bytes.IndexByte(stored, '>') < 0 &&
-		bytes.IndexByte(stored, '&') < 0 && bytes.IndexByte(stored, 0xe2) < 0 {
-		return shortHash(sha256.Sum256(stored))
-	}
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, stored)
-	return shortHash(sha256.Sum256(escaped.Bytes()))
-}
-
-func shortHash(sum [sha256.Size]byte) string {
+	sum := sha256.Sum256(escaped.Bytes())
 	return hex.EncodeToString(sum[:5])
 }
 
