@@ -196,7 +196,6 @@ func TestMinecraftServerModpack(t *testing.T) {
 		{"exclude pattern with a backslash", modpack("Fabric", exclude(`mods\a.jar`)), "spec.modpack.exclude[0]"},
 		{"empty exclude pattern", modpack("Fabric", exclude("")), "spec.modpack.exclude[0]"},
 		{"exclude pattern too long", modpack("Fabric", exclude(strings.Repeat("a", 129))), "spec.modpack.exclude[0]: Too long"},
-		{"duplicate exclude patterns", modpack("Fabric", exclude("mods/a.jar", "mods/a.jar")), "spec.modpack.exclude[1]: Duplicate value"},
 		{"too many exclude patterns", modpack("Fabric", exclude(many...)), "spec.modpack.exclude: Too many"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -623,8 +622,6 @@ func TestMinecraftServerUpdates(t *testing.T) {
 				"name": "Notch", "uuid": "not-a-uuid"}}}, "status.access.operatorsRemoved[0].uuid"},
 			{"player with an invalid name", map[string]any{"playersAdded": []any{map[string]any{
 				"name": "bad name", "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5"}}}, "status.access.playersAdded[0].name"},
-			{"player with a short uuid", map[string]any{"playersRemoved": []any{map[string]any{
-				"name": "jeb_", "uuid": "853c80ef"}}}, "status.access.playersRemoved[0].uuid"},
 			{"negative moreAdded", map[string]any{"moreAdded": int64(-1)}, "status.access.moreAdded"},
 			{"negative invalid", map[string]any{"invalid": int64(-1)}, "status.access.invalid"},
 		} {

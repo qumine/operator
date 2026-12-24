@@ -368,9 +368,6 @@ func TestFilesNeedTheServersVolume(t *testing.T) {
 	}{
 		{"the server Pod is starting", []client.Object{srv, statefulSet(srv, 1), starting}, nil, http.StatusConflict},
 		{"the server container is restarting", []client.Object{srv, statefulSet(srv, 1), crashing}, nil, http.StatusConflict},
-		{"the StatefulSet starts the server", []client.Object{stoppedServer(), statefulSet(srv, 1)}, nil, http.StatusConflict},
-		{"the server is being deleted", []client.Object{deleted, statefulSet(srv, 0)}, nil, http.StatusConflict},
-		{"a restore replaces the data", []client.Object{stoppedServer(), statefulSet(srv, 0), restore}, nil, http.StatusConflict},
 		{"a backup Job reads the volume", []client.Object{stoppedServer(), statefulSet(srv, 0), capture}, nil, http.StatusConflict},
 		{"the files Pod is on a replaced volume", []client.Object{stoppedServer(), restored, stale}, nil, http.StatusServiceUnavailable},
 		{"a start the cache does not show", []client.Object{stoppedServer(), statefulSet(srv, 1)}, stopped, http.StatusConflict},

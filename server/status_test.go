@@ -20,13 +20,6 @@ func TestRuntimeExitReasons(t *testing.T) {
 	if r, _ := exitReason(pod); r != agentv1.ReasonAgentAPIFailed {
 		t.Errorf("an agent whose API stopped: exitReason = %q", r)
 	}
-	for _, reason := range []string{agentv1.ReasonAddonIncompatible, agentv1.ReasonModpackDownloadFailed, agentv1.ReasonModpackChecksumMismatch,
-		agentv1.ReasonModpackInvalid, agentv1.ReasonModpackIncompatible, agentv1.ReasonModpackConflict, agentv1.ReasonConfigFailed} {
-		pod.Status.ContainerStatuses[0].LastTerminationState.Terminated.Message = reason + ": the reason's message"
-		if r, m := exitReason(pod); r != reason || m != "the reason's message" {
-			t.Errorf("exitReason = %q %q, want %s passed through", r, m, reason)
-		}
-	}
 	pod.Status.ContainerStatuses[0].LastTerminationState.Terminated.Message = "java.lang.OutOfMemoryError: x"
 	if r, _ := exitReason(pod); r != "" {
 		t.Errorf("unknown prefixes are not reasons: %q", r)

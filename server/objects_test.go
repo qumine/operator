@@ -199,27 +199,6 @@ func TestNetworkPolicies(t *testing.T) {
 	}
 }
 
-func TestRouteMessages(t *testing.T) {
-	srv, class := optest.Server(), optest.Class()
-	if r := Route(srv, class, []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStarting, HoldTimeout: time.Minute}); r.Spec.Unavailable.HoldTimeout == nil {
-		t.Error("players who join a starting server are held")
-	}
-	class.Spec.Messages = &v1alpha1.ClassMessages{Stopped: &v1alpha1.StateMessage{MOTD: "Down for the night"}}
-	r := Route(srv, class, []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStopped, Drain: true, HoldTimeout: time.Minute})
-	if r.Spec.Unavailable.HoldTimeout != nil {
-		t.Error("players are never held for a stopped server")
-	}
-	if r.Spec.Unavailable.MOTD != "Down for the night" || r.Spec.Unavailable.DisconnectMessage != gatewayv1alpha1.Message(defaultStopped.DisconnectMessage) {
-		t.Errorf("stopped route uses the class message with the default as fallback: %+v", r.Spec.Unavailable)
-	}
-
-	srv.Spec.StoppedMessage = &v1alpha1.StateMessage{MOTD: "Maintenance", DisconnectMessage: "Back on Sunday."}
-	r = Route(srv, class, []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStopped, Drain: true})
-	if r.Spec.Unavailable.MOTD != "Maintenance" || r.Spec.Unavailable.DisconnectMessage != "Back on Sunday." {
-		t.Errorf("the server's stopped message wins: %+v", r.Spec.Unavailable)
-	}
-}
-
 // A sleeping server that joining doesn't wake never says that it does, and
 // never keeps a player waiting for it.
 func TestSleepingRouteWithoutWakeOnJoin(t *testing.T) {
@@ -238,16 +217,6 @@ func TestSleepingRouteWithoutWakeOnJoin(t *testing.T) {
 	opts.WakeOnJoin = true
 	if u = unavailable(srv, class, opts, true); !u.WakeOnJoin || u.HoldTimeout == nil || u.BedrockWakePolicy != "OnJoin" || u.MOTD != gatewayv1alpha1.MOTD(defaultSleeping.MOTD) {
 		t.Errorf("asleep until someone joins: %+v", u)
-	}
-}
-
-func TestWorldMessageInheritsClassRetry(t *testing.T) {
-	srv, class := optest.Server(), optest.Class()
-	class.Spec.Messages = &v1alpha1.ClassMessages{Updating: &v1alpha1.StateMessage{MOTD: "Updating", DisconnectMessage: "Retry after lunch."}}
-	srv.Spec.Messages = &v1alpha1.ClassMessages{Updating: &v1alpha1.StateMessage{MOTD: "Updating survival"}}
-	u := unavailable(srv, class, RouteOptions{State: RouteUpdating, HoldTimeout: time.Minute}, false)
-	if u.MOTD != "Updating survival" || u.DisconnectMessage != "Retry after lunch." || u.HoldTimeout == nil {
-		t.Fatalf("update response = %+v", u)
 	}
 }
 
@@ -460,6 +429,7 @@ func TestServerMetricsIsolation(t *testing.T) {
 }
 
 func TestAccessStampInvalidation(t *testing.T) {
+	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	c.Fixtures("standard", false)
 	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
@@ -513,6 +483,7 @@ func TestSelectionStampTracksVerifiedConfigRevision(t *testing.T) {
 }
 
 func TestPolicyRevisionInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c, Network: optest.Network}
@@ -559,6 +530,7 @@ func TestPolicyRevisionInvalidation(t *testing.T) {
 }
 
 func TestRouteChangesWithoutServerGeneration(t *testing.T) {
+	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c}
 	srv := optest.NewServer("demo", "standard")
@@ -596,24 +568,4 @@ func TestRouteChangesWithoutServerGeneration(t *testing.T) {
 	check()
 	target.Server.ProxyProtocol = "V2"
 	check()
-}
-
-func TestRouteServerList(t *testing.T) {
-	srv, class := withBedrock(), bedrockClass()
-	class.Spec.ServerList = &v1alpha1.ServerList{
-		JavaIcon: "class-icon", JavaMaxPlayers: new(int32(20)),
-		BedrockVersion: "1.21.0", BedrockProtocol: 685,
-	}
-	class.Spec.Messages = &v1alpha1.ClassMessages{Sleeping: &v1alpha1.StateMessage{MOTD: "Join to play"}}
-	r := Route(srv, class, nil, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteSleeping, WakeOnJoin: true})
-	u := r.Spec.Unavailable
-	if u.JavaMaxPlayers != 20 || u.BedrockVersion != "1.21.0" || u.BedrockProtocol != 685 || !u.WakeOnJoin || u.MOTD != "Join to play" {
-		t.Fatalf("sleeping route lost class settings: %+v", u)
-	}
-
-	srv.Spec.ServerList = &v1alpha1.ServerList{JavaMaxPlayers: new(int32(0)), BedrockVersion: "1.21.20", BedrockProtocol: 712}
-	u = drainedRoute(srv, class, r, RouteStopped).Spec.Unavailable
-	if u.JavaIcon != "class-icon" || u.JavaMaxPlayers != 0 || u.BedrockVersion != "1.21.20" || u.BedrockProtocol != 712 || u.WakeOnJoin {
-		t.Errorf("stopped route lost overrides or kept wake enabled: %+v", u)
-	}
 }

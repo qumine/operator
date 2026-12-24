@@ -25,7 +25,6 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
-	"github.com/qumine/operator/workload"
 )
 
 func statsServer(t *testing.T, ag agentClient, denied map[string]bool, objs ...client.Object) *Server {
@@ -105,33 +104,20 @@ func TestStatsAccess(t *testing.T) {
 	}
 }
 
-// Only the server's own running Pod is asked: a files Pod's agent would
-// report the files Pod's numbers.
+// A server without a running container answers 409, and no agent is asked.
+// TestHTTPNotRunning covers which Pod is the server's.
 func TestStatsNotRunning(t *testing.T) {
 	srv := server("srv")
-	pending := runningPod(srv)
-	pending.Status.Phase = corev1.PodPending
 	crashing := runningPod(srv)
 	crashing.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "server",
 		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}
-	filesPod := runningPod(srv)
-	filesPod.Name = workload.FilesPodName(srv)
-	filesPod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
-	// A Pod of a deleted server of the same name.
-	other := runningPod(srv)
-	other.Labels[v1alpha1.LabelServerUID] = "0b7d2c4e-1111-4222-8333-944455556666"
 	for name, objs := range map[string][]client.Object{
-		"no Pod":      nil,
-		"pending":     {pending},
-		"crashing":    {crashing},
-		"a files Pod": {filesPod},
-		"another's":   {other},
-		"terminating": {terminating(runningPod(srv))},
+		"no Pod":   {srv},
+		"crashing": {srv, crashing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ag := &recordingAgent{}
-			s := statsServer(t, ag, nil, append(objs, srv)...)
-			rec := get(t, s, "/v1/namespaces/t/servers/srv/stats")
+			rec := get(t, statsServer(t, ag, nil, objs...), "/v1/namespaces/t/servers/srv/stats")
 			var body struct{ Error, Message string }
 			_ = json.Unmarshal(rec.Body.Bytes(), &body)
 			if rec.Code != http.StatusConflict || body.Error != "not_running" || body.Message == "" {

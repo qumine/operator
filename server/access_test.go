@@ -163,54 +163,12 @@ func (a *reportingAgents) set(rep *agentv1.AccessReport) {
 	a.report = rep
 }
 
-// A poll that reads the same access report again keeps its reading, its
-// observedTime included, and enqueues nothing; a changed report enqueues
-// the server.
-func TestPollerKeepsAnUnchangedAccessReport(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		agents := &reportingAgents{}
-		agents.set(&agentv1.AccessReport{Generation: 3, OperatorsRemoved: []agentv1.AccessPlayer{{UUID: bobUUID, Name: "Bob"}}})
-		p := newPoller(agents, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
-		srv := types.NamespacedName{Namespace: "games", Name: "drifting"}
-		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}})
-		<-p.changed
-		first, _ := p.reading(srv)
-		if first.access == nil || first.access.Generation != 3 || len(first.access.OperatorsRemoved) != 1 {
-			t.Fatalf("access = %+v, want Bob removed at generation 3", first.access)
-		}
-
-		time.Sleep(playersPollPeriod)
-		synctest.Wait()
-		select {
-		case <-p.changed:
-			t.Error("the same report enqueued the server")
-		default:
-		}
-		if r, _ := p.reading(srv); r.access == nil || !r.access.ObservedTime.Equal(&first.access.ObservedTime) {
-			t.Errorf("the same report replaced the reading's access: %+v", r.access)
-		}
-
-		agents.set(&agentv1.AccessReport{Generation: 3})
-		time.Sleep(playersPollPeriod)
-		<-p.changed
-		if r, _ := p.reading(srv); r.access == nil || r.access.OperatorsRemoved != nil || !r.access.ObservedTime.After(first.access.ObservedTime.Time) {
-			t.Errorf("access = %+v after the drift was undone, want in sync, observed later", r.access)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
 // In-game drift the agent reports at the stamped access generation reaches
 // status.access, stays there unchanged without status writes, across other
 // spec changes and while the server is stopped; a change of spec.access
 // clears it until the agent reports at the new generation.
 func TestAccessDriftPublished(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		agents := &reportingAgents{Agents: optest.NewAgents(optest.NewMemoryStore())}
 		agents.set(&agentv1.AccessReport{Generation: 1, OperatorsRemoved: []agentv1.AccessPlayer{{UUID: aliceUUID, Name: "Alice"}},

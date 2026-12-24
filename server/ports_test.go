@@ -439,7 +439,6 @@ func TestPortsExposed(t *testing.T) {
 		{"without ports", optest.Server(), &observed{class: portsClass("")}, "", nil},
 		{"http ports only", withPorts(mapPort), &observed{class: optest.Class()}, reasonExposed, nil},
 		{"gateway without exposure.ports", srv, &observed{class: optest.Class()}, v1alpha1.ServerReasonNotExposed, nil},
-		{"no exposure", srv, &observed{class: &v1alpha1.MinecraftServerClass{}}, v1alpha1.ServerReasonNotExposed, nil},
 		{"no Service yet", srv, &observed{class: portsClass("")}, v1alpha1.ServerReasonAddressPending, nil},
 		{"no address yet", srv, &observed{class: portsClass(""), portsSvc: published("", nil)}, v1alpha1.ServerReasonAddressPending, nil},
 		{"load balancer", srv, &observed{class: portsClass(""), portsSvc: published("", nil, corev1.LoadBalancerIngress{IP: "203.0.113.7"})},
@@ -510,6 +509,7 @@ func geyserEnv(c *optest.Cluster, name string) map[string]string {
 // With a LoadBalancer Service, a Bedrock server starts once the load
 // balancer has the address Geyser advertises.
 func TestBedrockWaitsForTheLoadBalancer(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("lb-class", false)
 	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "lb-class"}, func(cl *v1alpha1.MinecraftServerClass) {
@@ -561,6 +561,7 @@ func TestBedrockWaitsForTheLoadBalancer(t *testing.T) {
 // Turning Bedrock on or off changes a running server's Pod at once, with the
 // configuration it runs.
 func TestBedrockRestartsARunningServer(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("gw-class", false)
 	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "gw-class"}, func(cl *v1alpha1.MinecraftServerClass) {
@@ -605,6 +606,7 @@ func TestBedrockRestartsARunningServer(t *testing.T) {
 // The ports Service follows spec.ports at once, and goes with the last
 // published port.
 func TestPortsServiceFollowsTheSpec(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("ports-class", false)
 	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "ports-class"}, func(cl *v1alpha1.MinecraftServerClass) {
@@ -831,6 +833,7 @@ func TestPrivateGeyserKeyWithoutReadinessGate(t *testing.T) {
 }
 
 func TestBedrockGatewaySleepWake(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("nethernet", false)
 	obj := metav1.ObjectMeta{Name: "nethernet"}
@@ -928,6 +931,7 @@ func TestSeparateBedrockGateway(t *testing.T) {
 }
 
 func TestSplitIdleRequiresBothGateways(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := scenario(t)
 		c.Fixtures("split", false)

@@ -46,6 +46,7 @@ func scenarioReconciler(c *optest.Cluster, rec events.EventRecorder) *Reconciler
 }
 
 func TestScheduledBackups(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := scenario(t)
 		c.Fixtures("sched-class", true)
@@ -72,6 +73,7 @@ func TestScheduledBackups(t *testing.T) {
 
 // Withdrawing the EULA stops a server that runs.
 func TestServerStopsWhenTheEULAIsWithdrawn(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("eula-class", false)
 	srv := optest.NewServer("eula", "eula-class")
@@ -91,6 +93,7 @@ func TestServerStopsWhenTheEULAIsWithdrawn(t *testing.T) {
 // TestDefaultClassWithServiceExposure runs a server without a class name on
 // the default class, which gives each server its own LoadBalancer Service.
 func TestDefaultClassWithServiceExposure(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	cls := "default-service-class"
 	c.MustCreate(&v1alpha1.MinecraftRuntimeCatalog{
@@ -153,6 +156,7 @@ func TestDefaultClassWithServiceExposure(t *testing.T) {
 // An in-game /stop (exit code 0) puts an OnDemand server to sleep. The
 // container restarts at once, so its Pod is not ready when the exit shows.
 func TestCleanExitSleeps(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("exited-class", false)
 	c.RunningServer("exited", "exited-class", func(s *v1alpha1.MinecraftServer) {
@@ -192,6 +196,7 @@ func TestCleanExitSleeps(t *testing.T) {
 // once: it drains like an idle sleep, sleeps once the gateway applied the
 // drain, and a join wakes it as usual.
 func TestSleepRequestSleeps(t *testing.T) {
+	t.Parallel()
 	rec := events.NewFakeRecorder(16)
 	c := scenarioWith(t, rec)
 	c.Fixtures("asked-class", false)
@@ -320,6 +325,7 @@ func TestSleepRequestSleeps(t *testing.T) {
 // the server's first start, which is when its other objects are applied:
 // it must still run under the Jobs' NetworkPolicy.
 func TestBootstrapRestoreRunsUnderTheJobPolicy(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("seeded", false)
 	srv := optest.NewServer("seeded", "seeded")
@@ -335,6 +341,7 @@ func TestBootstrapRestoreRunsUnderTheJobPolicy(t *testing.T) {
 }
 
 func TestVolumeHeldWithoutStarting(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("files-class", false)
 	srv := optest.NewServer("offline", "files-class")
@@ -366,6 +373,7 @@ func TestVolumeHeldWithoutStarting(t *testing.T) {
 // A failed preflight must leave a running server, including its restart
 // token, alone. A different pack can still be checked and rolled out.
 func TestCheckContentBeforeRestart(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("packs", false)
 	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "packs"}, func(class *v1alpha1.MinecraftServerClass) { class.Spec.PackImportClaim = "packs-ro" })
@@ -461,6 +469,7 @@ func TestCheckContentBeforeRestart(t *testing.T) {
 // The same Java image can serve two exact loaders. Resolve a new selection
 // without mounting the world. A bad receipt must not become the Pod template.
 func TestResolvePackBeforeFirstStart(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("flex", false)
 	optest.Edit(c, &v1alpha1.MinecraftRuntimeCatalog{Name: "flex"}, func(cat *v1alpha1.MinecraftRuntimeCatalog) {
@@ -533,6 +542,7 @@ func TestResolvePackBeforeFirstStart(t *testing.T) {
 // Saving the first world turns the check on without an edit. A class that
 // applies platform changes immediately must not restart the server for it.
 func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("guarded-class", false)
 	class := &v1alpha1.MinecraftServerClass{Name: "guarded-class"}
@@ -568,6 +578,7 @@ func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
 }
 
 func TestRequiredBackupHoldsTheRunningVersion(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("no-storage", false)
 	srv := c.RunningServer("protected", "no-storage", func(s *v1alpha1.MinecraftServer) {
@@ -589,8 +600,10 @@ func TestRequiredBackupHoldsTheRunningVersion(t *testing.T) {
 }
 
 func TestPackImportWithdrawal(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"remove", "replace", "withdraw EULA with invalid import"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			c := scenario(t)
 			c.Fixtures("zip", false)
 			class := &v1alpha1.MinecraftServerClass{Name: "zip"}
@@ -836,6 +849,7 @@ func TestLastBackupStatusOwnsItsTimestamp(t *testing.T) {
 }
 
 func TestStoppedTemplateRepairsDrift(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("standard", false)
 	srv := c.RunningServer("idle", "standard", func(*v1alpha1.MinecraftServer) {})
@@ -878,6 +892,7 @@ func TestStoppedTemplateRepairsDrift(t *testing.T) {
 // A join can arrive in the same report that confirms the drain, before
 // activeSequence reflects any players. Keep the world up for a full timeout.
 func TestJoinCancelsIdleDrain(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := scenario(t)
 		c.Fixtures("idle-class", false)

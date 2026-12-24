@@ -51,6 +51,7 @@ func archive(name, serverName string) *v1alpha1.MinecraftRestore {
 // A server that cannot be rendered yet (its EULA is not accepted) is held
 // for a restore like any other: the restore works only under the hold.
 func TestBlockedServerIsHeldForARestore(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("seeding-class", false)
 	srv := optest.NewServer("seeding", "seeding-class")
@@ -74,6 +75,7 @@ func TestBlockedServerIsHeldForARestore(t *testing.T) {
 // for then fails, the server starts the template it keeps, which must
 // mount the restored volume, not the replaced one.
 func TestKeptTemplateMountsTheRestoredVolume(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("kept", true)
 	srv := c.RunningServer("kept", "kept", func(s *v1alpha1.MinecraftServer) { s.Spec.Software.Version = "1.21.1" })
@@ -122,6 +124,7 @@ func TestKeptTemplateMountsTheRestoredVolume(t *testing.T) {
 // created) is never taken for this server's: the bootstrap waits while it
 // terminates and fails with a clear message while it lives.
 func TestBootstrapRestoreOfAnotherServer(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("reborn", false)
 	foreign := &v1alpha1.MinecraftRestore{
@@ -164,6 +167,7 @@ func TestBootstrapRestoreOfAnotherServer(t *testing.T) {
 // again: an archive there (whose URL may have expired) would be extracted
 // instead of the new world.
 func TestNewWorldRestoreUsesItsSettings(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.Fixtures("reset-class", false)
 	srv := c.RunningServer("reset", "reset-class", func(s *v1alpha1.MinecraftServer) {
@@ -207,6 +211,7 @@ func TestNewWorldRestoreUsesItsSettings(t *testing.T) {
 // The loaders cannot open each other's worlds: a world Fabric saved fails
 // to restore onto a NeoForge server before its data is replaced.
 func TestRestoreRejectsFabricWorldOnNeoForge(t *testing.T) {
+	t.Parallel()
 	c := scenario(t)
 	c.MustCreate(&v1alpha1.MinecraftRuntimeCatalog{Name: "neoforge",
 		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwareNeoForge, Version: "1.21.4",
@@ -243,8 +248,10 @@ func TestRestoreRejectsFabricWorldOnNeoForge(t *testing.T) {
 // Recovering an older game is legitimate with its original world. A catalog
 // change during the download must still leave the active volume intact.
 func TestRecoverVersionedWorld(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"matching selection", "image changed during download", "matching ZIP", "ZIP claim changed during download", "ZIP missing check receipt"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			zip := strings.Contains(change, "ZIP")
 			drift := strings.Contains(change, "changed") || change == "ZIP missing check receipt"
 			c := scenario(t)
@@ -337,8 +344,10 @@ func TestRecoverVersionedWorld(t *testing.T) {
 
 // A previous agent may successfully extract a backup but ignore the reset.
 func TestTerrainResetRequiresAgentConfirmation(t *testing.T) {
+	t.Parallel()
 	for _, ack := range []string{"", "nether"} {
 		t.Run("agent-reports-"+ack, func(t *testing.T) {
+			t.Parallel()
 			c := scenario(t)
 			c.Fixtures("terrain", true)
 			srv := c.RunningServer("island", "terrain", func(*v1alpha1.MinecraftServer) {})

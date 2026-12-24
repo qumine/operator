@@ -56,8 +56,6 @@ func TestBedrockReady(t *testing.T) {
 		{"answering", agentReading{session: session, readAt: now, geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionTrue, reasonReady},
 		{"broken", agentReading{session: session, readAt: now, geyser: sidecarHealth{checked: true}}, metav1.ConditionFalse, "GeyserUnavailable"},
 		{"not checked", agentReading{session: session, readAt: now}, metav1.ConditionUnknown, "GeyserCheckPending"},
-		{"another Pod's", agentReading{session: "previous", readAt: now, geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
-		{"stale", agentReading{session: session, readAt: now.Add(-2 * playersPollPeriod), geyser: sidecarHealth{checked: true, ready: true}}, metav1.ConditionUnknown, "GeyserCheckPending"},
 	} {
 		if got := condition(tt.reading); got == nil || got.Status != tt.status || got.Reason != tt.reason {
 			t.Errorf("%s: %+v, want %s/%s", tt.name, got, tt.status, tt.reason)

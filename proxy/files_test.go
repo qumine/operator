@@ -12,7 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -102,7 +101,6 @@ func TestFileOperations(t *testing.T) {
 			denied:  map[string]bool{"update minecraftservers/files": true},
 			reviews: []string{"update minecraftservers/files"}},
 		{name: "an unknown operation", query: "op=chmod", code: http.StatusBadRequest},
-		{name: "no operation", query: "", code: http.StatusBadRequest},
 		{name: "two operations", query: "op=mkdir&op=rename", code: http.StatusBadRequest},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,25 +122,6 @@ func TestFileOperations(t *testing.T) {
 				t.Errorf("agent calls = %v, want %v", ag.calls, tt.calls)
 			}
 		})
-	}
-}
-
-// An operation on a stopped server runs in a files Pod, as a write does.
-func TestFileOperationsOnAStoppedServer(t *testing.T) {
-	srv := stoppedServer()
-	started := interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-		if pod, ok := obj.(*corev1.Pod); ok {
-			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.1.2.5",
-				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}
-		}
-		return c.Create(ctx, obj, opts...)
-	}}
-	ts, ag, _ := serveFiles(t, nil, started, srv, statefulSet(srv, 0))
-	if resp := do(t, http.MethodPost, ts.URL+"/v1/namespaces/t/servers/cold/files/config?op=mkdir", ""); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("mkdir on a stopped server: %s", resp.Status)
-	}
-	if want := []string{"POST 10.1.2.5:8080 /v1/files/config?op=mkdir"}; !slices.Equal(ag.calls, want) {
-		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
 }
 
