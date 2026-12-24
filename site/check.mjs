@@ -6,7 +6,8 @@ import { site, docSlug } from './url.mjs';
 import { schemas } from './crds.mjs';
 
 // Compare table entries (not incidental mentions) to every flag registration.
-const flags = new Set();
+// controller-runtime registers --kubeconfig.
+const flags = new Set(['kubeconfig']);
 for (const file of readdirSync('../cmd/operator')) {
   if (!file.endsWith('.go') || file.endsWith('_test.go')) continue;
   const source = readFileSync('../cmd/operator/' + file, 'utf8');
