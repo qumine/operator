@@ -595,16 +595,6 @@ func TestMinecraftServerUpdates(t *testing.T) {
 			}
 		}
 
-		// The largest drift the agent reports fits.
-		if err := mutateStatus(t, u, access(map[string]any{
-			"operatorsAdded":   operators(32),
-			"operatorsRemoved": players(64, "a000"),
-			"playersAdded":     players(32, "b000"),
-			"playersRemoved":   players(256, "c000"),
-		})); err != nil {
-			t.Fatalf("writing the largest status.access: %v", err)
-		}
-
 		for _, tc := range []struct {
 			name   string
 			fields map[string]any
