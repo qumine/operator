@@ -186,8 +186,8 @@ type StatefulSetInput struct {
 	// ResourceVersion, when set, makes the apply fail if the StatefulSet
 	// changed since it was read.
 	ResourceVersion string
-	// BedrockEnv holds BDS or Geyser address overrides. When set it also
-	// opens the Bedrock ports.
+	// BedrockEnv holds address overrides for BDS, Pumpkin or Geyser. On
+	// other Java servers it also adds the Geyser sidecar.
 	BedrockEnv []corev1.EnvVar
 }
 
@@ -211,7 +211,7 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 	const probePeriod = 10
 	startupFailures := max(int32((pod.StartupTimeoutSeconds+probePeriod-1)/probePeriod), 1)
 
-	native := a.Runtime.Type == runtimev1.SoftwareBedrock
+	native, pumpkin := a.Runtime.Type == runtimev1.SoftwareBedrock, a.Runtime.Type == runtimev1.SoftwarePumpkin
 	serverEnv := []corev1.EnvVar{
 		{Name: runtimev1.EnvConfig, Value: runtimev1.ConfigPath},
 		{Name: runtimev1.EnvAccess, Value: runtimev1.AccessPath},
@@ -219,7 +219,7 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 		{Name: runtimev1.EnvAgentTokenFile, Value: runtimev1.AgentTokenPath},
 		{Name: "TZ", Value: a.Server.TimeZone},
 	}
-	if native {
+	if native || pumpkin {
 		serverEnv = append(serverEnv, in.BedrockEnv...)
 	}
 	podLabels := workload.ObjectLabels(srv, "server")
@@ -233,7 +233,7 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 		Containers: []corev1.Container{{
 			Name:      "server",
 			Image:     a.Runtime.Image,
-			Ports:     containerPorts(a.Server.Ports, native),
+			Ports:     containerPorts(a.Server, native),
 			Env:       serverEnv,
 			Resources: resources,
 			StartupProbe: &corev1.Probe{
@@ -267,7 +267,7 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 			{Name: "tmp", EmptyDir: &corev1.EmptyDirVolumeSource{}},
 		},
 	}
-	if !native && len(in.BedrockEnv) > 0 {
+	if !native && !pumpkin && len(in.BedrockEnv) > 0 {
 		addGeyser(&spec, a, in.BedrockEnv)
 	}
 	if pod.VoiceChat && !native {
@@ -342,19 +342,19 @@ func addPackImport(spec *corev1.PodSpec, claim string) {
 }
 
 // containerPorts are the game and agent ports, the applied configuration's
-// extra ports, and the Bedrock ports.
-func containerPorts(extra []runtimev1.Port, native bool) []corev1.ContainerPort {
+// extra ports, and the Bedrock ports of BDS or Pumpkin.
+func containerPorts(cfg runtimev1.ServerConfig, native bool) []corev1.ContainerPort {
 	ports := []corev1.ContainerPort{
-		{Name: "minecraft", ContainerPort: runtimev1.GamePort, Protocol: corev1.ProtocolTCP},
+		{Name: javaPortName, ContainerPort: runtimev1.GamePort, Protocol: corev1.ProtocolTCP},
 		{Name: "agent", ContainerPort: runtimev1.AgentPort, Protocol: corev1.ProtocolTCP},
 	}
 	if native {
 		ports = ports[1:]
 	}
-	for _, p := range extra {
+	for _, p := range cfg.Ports {
 		ports = append(ports, corev1.ContainerPort{Name: p.Name, ContainerPort: p.Port, Protocol: corev1.Protocol(p.Protocol)})
 	}
-	if native {
+	if native || cfg.Bedrock {
 		ports = append(ports, bedrockContainerPorts()...)
 	}
 	return ports

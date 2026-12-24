@@ -255,6 +255,8 @@ func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1
 	if !sw.Type.Native() {
 		cfg.JVM = jvm(in)
 	}
+	// Other Java servers have Geyser beside them, which their config omits.
+	cfg.Bedrock = sw.Type == runtimev1.SoftwarePumpkin && spec.Bedrock != nil
 	// A first start has no world to require yet.
 	if in.Initialized && spec.WorldPolicy == v1alpha1.WorldPolicyRequireExisting {
 		cfg.WorldPolicy = runtimev1.WorldPolicyRequireExisting

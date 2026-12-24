@@ -2,7 +2,7 @@
 
 ## Set operators and allowlist
 
-For a Java world, verify account identities before granting access. Native Bedrock and Pumpkin do not use these lists. Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
+For a Java or Pumpkin world, verify account identities before granting access. Bedrock Dedicated Server does not use these lists. Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
 
 Save this patch as `access.yaml`.
 

@@ -4,6 +4,12 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Upgrade to manage players, settings and Bedrock on Pumpkin. **If you run Pumpkin, apply the catalog from the next Server release first.** With `proxyProtocol: V2` on the class, Pumpkin servers from 26.4 get a PROXY header from their next start, and older native images refuse to start with it. Remove the flags named below from `extraArgs`, and update the CRDs before the controller. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- Pumpkin servers accept [`spec.access`](docs/access.md). `status.access` reports operators and players changed in game, and those from before, once `spec.access` lists something.
+- `spec.properties` on Pumpkin sets [`pumpkin.toml` by dotted key](docs/software.md#pumpkin), such as `networking.java.view_distance`.
+- `spec.bedrock: {}` on Pumpkin opens [its own Bedrock listener](docs/bedrock.md#pumpkin), without a Geyser sidecar.
+- Behind a gateway that sends PROXY v2, Pumpkin from 26.4 sees Java players' real addresses.
 - **Breaking:** the flags `--zap-devel`, `--zap-time-encoding` and `--zap-stacktrace-level` are gone, and the operator does not start with them. Remove them from the chart's `extraArgs` before upgrading. `--zap-log-level` and `--zap-encoder` stay. Times are RFC 3339 and errors keep their stack trace, as before.
 - The operator's role no longer has `update` on whole objects or the other write permissions the operator never used. If you maintain your own copy of the role, you can remove the same verbs.
 - Changing `resetDimension` or `expectedPackImportClaim` of a MinecraftRestore is still refused, now with the same `spec is immutable` message as its other fields.

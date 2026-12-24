@@ -23,6 +23,7 @@ import (
 const (
 	bedrockPortName    = "bedrock"
 	bedrockRTCPortName = "bedrock-rtc"
+	javaPortName       = "minecraft"
 )
 
 // The cluster's default node port range. A NodePort Service uses a port's
@@ -135,7 +136,7 @@ const (
 	envGeyserHAProxy  = "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"
 )
 
-// bedrockPod is the networking configuration for BDS or Geyser.
+// bedrockPod is the networking configuration for BDS, Pumpkin or Geyser.
 type bedrockPod struct {
 	// env is nil when the game does not need address overrides.
 	env []corev1.EnvVar
@@ -161,6 +162,23 @@ func nativeBedrockPod(cfg runtimev1.ServerConfig, class *v1alpha1.MinecraftServe
 	return bedrockPod{env: []corev1.EnvVar{{Name: runtimev1.EnvBedrockPublicIP, Value: ips[0]}}}
 }
 
+// pumpkinBedrockPod gives Pumpkin's own listener the load balancer's address.
+// Behind a gateway it needs none: the gateway puts its own into the answer.
+func pumpkinBedrockPod(bedrock bool, class *v1alpha1.MinecraftServerClass, svc *corev1.Service) bedrockPod {
+	e := resolve.ServiceExposure(class)
+	if !bedrock || e == nil || serviceType(e.Type) != corev1.ServiceTypeLoadBalancer {
+		return bedrockPod{}
+	}
+	ips, found := loadBalancerIPs(svc)
+	if !found {
+		return bedrockPod{wait: "waiting for the load balancer's address, which Pumpkin advertises to Bedrock players"}
+	}
+	if len(ips) == 0 {
+		return bedrockPod{} // Java players can join; BedrockPublished says why Bedrock can't
+	}
+	return bedrockPod{env: []corev1.EnvVar{{Name: runtimev1.EnvBedrockPublicIP, Value: ips[0]}}}
+}
+
 // bedrockPodFor is Geyser's environment for srv: its port, built-in
 // signaling (never Mojang's NXS service, which registers with an outside
 // service) and no STUN discovery. Behind a gateway Geyser trusts the
@@ -169,6 +187,9 @@ func nativeBedrockPod(cfg runtimev1.ServerConfig, class *v1alpha1.MinecraftServe
 // candidates to the gateway, which rewrites them. Behind a LoadBalancer
 // Service it advertises the load balancer's IP address.
 func bedrockPodFor(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, svc *corev1.Service) bedrockPod {
+	if srv.Spec.Software.Type == v1alpha1.SoftwarePumpkin {
+		return pumpkinBedrockPod(srv.Spec.Bedrock != nil, class, svc)
+	}
 	if srv.Spec.Bedrock == nil {
 		return bedrockPod{}
 	}
@@ -209,6 +230,9 @@ func templateBedrockPod(srv *v1alpha1.MinecraftServer, obs *observed, plan *upda
 	}
 	if tmpl.applied.Runtime.Type == runtimev1.SoftwareBedrock {
 		return nativeBedrockPod(tmpl.applied.Server, obs.class, obs.svc)
+	}
+	if tmpl.applied.Runtime.Type == runtimev1.SoftwarePumpkin {
+		return pumpkinBedrockPod(tmpl.applied.Server.Bedrock, obs.class, obs.svc)
 	}
 	if srv.Spec.Bedrock != nil && (slices.ContainsFunc(tmpl.applied.Server.Addons, resolve.IsLegacyGeyser) || !plan.full && !plan.same) {
 		// The translator, its backend and its authentication settings must

@@ -120,10 +120,10 @@ func (b *statusBuilder) serviceBedrock(e *v1alpha1.ExposureService, set func(met
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "waiting for the load balancer's address")
 		return
 	case !found:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "waiting for the load balancer's address for Geyser to advertise before startup")
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "waiting for the load balancer's address to advertise to Bedrock players before startup")
 		return
 	case len(ips) == 0 && !native:
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the load balancer has no IP address for Geyser to advertise, only a hostname")
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the load balancer has no IP address to advertise to Bedrock players, only a hostname")
 		return
 	case len(ips) == 0:
 		var cfg runtimev1.ServerConfig

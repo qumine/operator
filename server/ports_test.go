@@ -338,6 +338,44 @@ func TestRoutableCountsTheJavaListenerOnly(t *testing.T) {
 	}
 }
 
+// Pumpkin listens for Bedrock players itself, on the ports its Service,
+// NetworkPolicy and route have for Geyser. A Pod started before spec.bedrock
+// was set doesn't listen yet.
+func TestPumpkinBedrock(t *testing.T) {
+	srv := withBedrock()
+	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwarePumpkin, Version: "26.4"}
+	a := optest.Applied()
+	a.Runtime.Type, a.Server.Software.Type = runtimev1.SoftwarePumpkin, runtimev1.SoftwarePumpkin
+	class := serviceClass("")
+	svc := Service(srv, class, nil, false)
+	if !slices.ContainsFunc(svc.Spec.Ports, func(p corev1.ServicePort) bool {
+		return p.Name == bedrockRTCPortName && p.Protocol == corev1.ProtocolUDP
+	}) {
+		t.Errorf("the Service has no Bedrock ports: %+v", svc.Spec.Ports)
+	}
+	if got := templateBedrockPod(srv, &observed{class: class, svc: svc}, &updatePlan{}, appliedTemplate{applied: a}); got.wait != "" || got.env != nil {
+		t.Errorf("a Pod without Bedrock waits for its address: %+v", got)
+	}
+	a.Server.Bedrock = true
+	if got := templateBedrockPod(srv, &observed{class: class, svc: svc}, &updatePlan{}, appliedTemplate{applied: a}); got.wait == "" {
+		t.Error("starts without the address to advertise")
+	}
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "203.0.113.7"}}
+	env := templateBedrockPod(srv, &observed{class: class, svc: svc}, &updatePlan{}, appliedTemplate{applied: a}).env
+	sts := StatefulSet(srv, StatefulSetInput{Applied: a, Hash: "h", Replicas: 1, BedrockEnv: env})
+	pod := &corev1.Pod{Spec: sts.Spec.Template.Spec, Status: corev1.PodStatus{PodIP: "10.0.0.1"}}
+	if len(pod.Spec.Containers) != 1 || envOf(pod.Spec.Containers[0].Env)[runtimev1.EnvBedrockPublicIP] != "203.0.113.7" || !sameEnv(templateBedrockEnv(sts), env) {
+		t.Errorf("containers = %+v", pod.Spec.Containers)
+	}
+	if got := geyserURL(pod); got != "http://10.0.0.1:19132/v1/join" {
+		t.Errorf("BedrockReady checks %q", got)
+	}
+	route := Route(srv, bedrockClass(), []string{"a.example.com"}, gatewayv1alpha1.ProxyProtocolV2, RouteOptions{})
+	if len(route.Spec.ParentRefs) != 2 || route.Spec.BedrockPort == nil || route.Spec.BackendRef.Port != runtimev1.GamePort || route.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 {
+		t.Errorf("route = %+v", route.Spec)
+	}
+}
+
 // The addresses published to Bedrock players and the environment Geyser
 // starts with must agree, including while a load balancer has no IP.
 func TestBedrockPublished(t *testing.T) {

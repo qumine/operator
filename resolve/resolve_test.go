@@ -527,6 +527,25 @@ func TestGatewayUnavailable(t *testing.T) {
 	}
 }
 
+// The gateway may send a PROXY header only to a Pumpkin that reads one, and
+// only Pumpkin's configuration names the Bedrock listener: the hash of other
+// servers with spec.bedrock stays as it was.
+func TestPumpkinNetworking(t *testing.T) {
+	in := input()
+	in.Server.Spec.Bedrock = &v1alpha1.Bedrock{}
+	for version, want := range map[string]runtimev1.ProxyProtocol{"26.3": runtimev1.ProxyProtocolNone, "26.4": runtimev1.ProxyProtocolV2, "26.10": runtimev1.ProxyProtocolV2} {
+		if got := proxyProtocol(in.Class, runtimev1.Software{Type: runtimev1.SoftwarePumpkin, Version: version}); got != want {
+			t.Errorf("Pumpkin %s gets %s, want %s", version, got, want)
+		}
+	}
+	for sw, want := range map[runtimev1.SoftwareType]bool{runtimev1.SoftwarePumpkin: true, runtimev1.SoftwarePaper: false} {
+		cfg := serverConfig(in, runtimev1.ServerConfig{Software: runtimev1.Software{Type: sw, Version: "26.4"}}, &Result{})
+		if cfg.Bedrock != want {
+			t.Errorf("%s: bedrock = %v", sw, cfg.Bedrock)
+		}
+	}
+}
+
 func TestNativeRuntime(t *testing.T) {
 	in := input()
 	in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1"}
