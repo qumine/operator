@@ -641,7 +641,7 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.closed) }); return nil }
 func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 
-// serveOnPipe serves s as main.go does and returns the client's connection.
+// serveOnPipe serves s as cmd/operator does and returns the client's connection.
 func serveOnPipe(t *testing.T, s *Server) net.Conn {
 	srvConn, cliConn := net.Pipe()
 	l := &pipeListener{conns: make(chan net.Conn, 1), closed: make(chan struct{})}
