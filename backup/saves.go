@@ -87,10 +87,7 @@ func (r *Reconciler) pauseSaves(ctx context.Context, b *v1alpha1.MinecraftBackup
 	session, p := workload.Session(pod), queue.PauseOf(lease, b)
 	var err error
 	if p.Session != session || p.Deadline.IsZero() {
-		if p.Session != session {
-			p = queue.SavePause{Deadline: p.Deadline}
-		}
-		p.Session = session
+		p = queue.SavePause{Session: session, Deadline: p.Deadline}
 		if p.Deadline.IsZero() {
 			p.Deadline = time.Now().Add(maxSavePause)
 		}
