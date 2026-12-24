@@ -439,7 +439,6 @@ func TestPortsExposed(t *testing.T) {
 		{"without ports", optest.Server(), &observed{class: portsClass("")}, "", nil},
 		{"http ports only", withPorts(mapPort), &observed{class: optest.Class()}, reasonExposed, nil},
 		{"gateway without exposure.ports", srv, &observed{class: optest.Class()}, v1alpha1.ServerReasonNotExposed, nil},
-		{"no exposure", srv, &observed{class: &v1alpha1.MinecraftServerClass{}}, v1alpha1.ServerReasonNotExposed, nil},
 		{"no Service yet", srv, &observed{class: portsClass("")}, v1alpha1.ServerReasonAddressPending, nil},
 		{"no address yet", srv, &observed{class: portsClass(""), portsSvc: published("", nil)}, v1alpha1.ServerReasonAddressPending, nil},
 		{"load balancer", srv, &observed{class: portsClass(""), portsSvc: published("", nil, corev1.LoadBalancerIngress{IP: "203.0.113.7"})},

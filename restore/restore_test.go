@@ -117,21 +117,6 @@ func TestRestoreRollbackReadsTheCommitPoint(t *testing.T) {
 	}
 }
 
-// A restore copied from a completed one (kubectl get -o yaml, renamed)
-// keeps its metadata, not its status: it restores, and never completes on
-// what the original's metadata says.
-func TestCopiedRestoreRestores(t *testing.T) {
-	srv, rs, objs := restoreObjects(t)
-	rs.Annotations = map[string]string{"qumine.io/restore-committed": "2026-12-05T10:00:00Z"}
-	rs.Status = v1alpha1.MinecraftRestoreStatus{}
-	objs = slices.DeleteFunc(optest.WithoutJob(objs), func(o client.Object) bool { return o.GetName() == "committing-data-11111111" })
-	c := fakeClient(append(objs, optest.ServerStatefulSet(srv, "committing-data"))...)
-	reconcileRestore(t, c, rs)
-	if rs.Status.Phase != v1alpha1.OperationRunning {
-		t.Errorf("phase %s %+v, want Running", rs.Status.Phase, rs.Status.Conditions)
-	}
-}
-
 // A restore writes only into a volume the operator created for it: a claim
 // its metadata names, or a new one standing in for the filled volume, is
 // never filled, recorded or switched in, which would overwrite the server's

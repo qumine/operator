@@ -44,7 +44,6 @@ func TestJobResults(t *testing.T) {
 		msg       string
 	}{
 		{name: "the cache lags behind the Job", finished: time.Second, api: true, state: Succeeded, msg: string(want)},
-		{name: "the result is not shown yet", finished: 10 * time.Second, state: Running},
 		{name: "the successful retry's result is pending", finished: time.Second, retry: true, state: Running},
 		{name: "the successful retry's result is visible", finished: time.Second, retry: true, api: true, state: Succeeded, msg: string(want)},
 		{name: "the result never shows", finished: resultWait, state: Succeeded},

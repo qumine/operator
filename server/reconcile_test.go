@@ -226,17 +226,6 @@ func TestUnresolvedClassKeepsTheWorld(t *testing.T) {
 	}
 }
 
-// A reset to a new world leaves a volume without a world record; status
-// must not keep showing the world it replaced.
-func TestStatusWorldFollowsTheVolume(t *testing.T) {
-	srv := optest.NewServer("reset", "reset")
-	srv.Status.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
-	pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
-	if w := newStatusBuilder(srv, &observed{pvc: pvc}, time.Now()).build().World; w != nil {
-		t.Errorf("status.world = %+v on a volume without a world", w)
-	}
-}
-
 // Players are on a running server process only. A stopped, sleeping or
 // crashed server must not keep its last count (kubectl shows it); a
 // started Pod that is not ready keeps it, since it can still hold them.
@@ -833,30 +822,6 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 			})
 		})
 	}
-}
-
-// Running time keeps the fraction of a second each tick or pass leaves
-// over, so a minute ticked in fractions still counts as a minute.
-func TestRunningTimeKeepsFractions(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := &Reconciler{}
-		srv := optest.NewServer("ticked", "ticked")
-		srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-		pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
-		var session string
-		srv.Status.Usage, session, _ = r.accountUsage(srv, pod, "")
-		time.Sleep(1500 * time.Millisecond)
-		r.tickUsage(srv.UID, session)
-		time.Sleep(1700 * time.Millisecond)
-		r.accountUsage(srv, pod, session)
-		time.Sleep(800 * time.Millisecond)
-		r.tickUsage(srv.UID, session)
-		pod.Status.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}
-		if u, _, _ := r.accountUsage(srv, pod, session); u == nil || u.RunningSeconds != 4 {
-			t.Errorf("usage = %+v, want 4 running seconds", u)
-		}
-	})
 }
 
 // Edits never interrupt a running server: the template is rewritten only

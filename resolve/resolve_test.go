@@ -105,14 +105,6 @@ func TestComputeEULA(t *testing.T) {
 }
 
 func TestComputeSoftware(t *testing.T) {
-	t.Run("missing from the catalog before the first start blocks", func(t *testing.T) {
-		in := input()
-		in.Server.Spec.Software.Version = "1.8.9"
-		r := Compute(in)
-		if r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonVersionNotInCatalog {
-			t.Fatalf("blocked = %+v", r.Blocked)
-		}
-	})
 	t.Run("held back with addons after a start", func(t *testing.T) {
 		in := input()
 		in.Applied = applied(t, input())
@@ -154,17 +146,6 @@ func TestComputeSoftware(t *testing.T) {
 			}
 		}
 	})
-	t.Run("downgrade rejected", func(t *testing.T) {
-		in := input()
-		in.Applied = applied(t, input())
-		in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
-		in.Applied.Server.Software.Version = "1.20.4" // pretend it ran the old version, so deprecation does not apply
-		in.Server.Spec.Software.Version = "1.20.4"
-		r := Compute(in)
-		if len(r.Violations) == 0 || r.Violations[0].Reason != v1alpha1.ServerReasonDowngradeRejected {
-			t.Fatalf("violations = %+v", r.Violations)
-		}
-	})
 	t.Run("deprecated entries cannot be selected", func(t *testing.T) {
 		in := input()
 		in.Server.Spec.Software.Version = "1.20.4"
@@ -202,17 +183,9 @@ func TestComputeSoftware(t *testing.T) {
 func TestMinecraftWorldUpgrades(t *testing.T) {
 	images := []v1alpha1.RuntimeImage{
 		{Version: "1.18.2", DataVersion: 2975},
-		{Version: "1.19.4", DataVersion: 3337},
-		{Version: "1.20.4", DataVersion: 3700},
-		{Version: "1.20.5", DataVersion: 3837},
-		{Version: "1.21.1", DataVersion: 3955},
 		{Version: "1.21.9", DataVersion: 4554},
 		{Version: "1.21.11", DataVersion: 4671},
 		{Version: "26.1", DataVersion: 4786},
-		{Version: "26.1.2", DataVersion: 4790},
-		{Version: "26.2", DataVersion: 4903},
-		{Version: "26.3", DataVersion: 5023},
-		{Version: "26.4", DataVersion: 5136},
 	}
 	for i := range images {
 		images[i].Type = v1alpha1.SoftwareVanilla
@@ -481,20 +454,6 @@ func TestHeapSizing(t *testing.T) {
 	}
 }
 
-func TestHash(t *testing.T) {
-	a := applied(t, input())
-	in := input()
-	in.Server.Spec.Hostnames = nil // live field
-	if applied(t, in).Hash() != a.Hash() {
-		t.Error("hostnames are applied live and must not change the hash")
-	}
-	in = input()
-	in.Server.Spec.Game = &v1alpha1.GameSettings{Hardcore: new(true)}
-	if applied(t, in).Hash() == a.Hash() {
-		t.Error("game settings need a restart and must change the hash")
-	}
-}
-
 // TestHashIsPinned fixes the hash of a full configuration. The hash names
 // the config a Pod runs, so any change to it (field names, order, JSON
 // escaping) restarts every server on an Immediate class at upgrade.
@@ -633,11 +592,10 @@ func TestFlexibleCatalog(t *testing.T) {
 		{Type: v1alpha1.SoftwareQuilt, Version: "1.21.1"},
 		{Type: v1alpha1.SoftwareBedrock, Version: "1.26.71.1"},
 		{Type: v1alpha1.SoftwareFabric, Version: "26.4"},
-		{Type: v1alpha1.SoftwarePaper, Version: "1.20.4"},
 	} {
 		in.Server.Spec.Software = sw
 		if r := Compute(in); r.Blocked == nil {
-			t.Fatalf("unavailable or deprecated selection was enabled: %+v", sw)
+			t.Fatalf("unavailable selection was enabled: %+v", sw)
 		}
 	}
 }

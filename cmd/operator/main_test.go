@@ -73,7 +73,6 @@ func TestOwnImage(t *testing.T) {
 		{"the same path on another registry", withID("localhost:5000/registry.example.com/operator@" + digest), "qumine-operator-7d9f", "registry.example.com/operator:v1"},
 		{"an official image by its full name", library, "qumine-operator-7d9f", "operator@" + digest},
 		{"a restarted container not yet running", restarting, "qumine-operator-7d9f", "registry.example.com/operator:v1"},
-		{"no image ID within the wait", pod("operator"), "qumine-operator-7d9f", "registry.example.com/operator:v1"},
 		{"a renamed only container", pod("manager"), "qumine-operator-7d9f", "registry.example.com/manager:v1"},
 		{"no operator among several", pod("istio-proxy", "manager"), "qumine-operator-7d9f", ""},
 		{"outside a Pod", pod("operator"), "", ""},

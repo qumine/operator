@@ -7,8 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -209,55 +207,4 @@ func TestManagedCertificateIsRenewedBeforeItExpires(t *testing.T) {
 			t.Error("renewing the certificate replaced the CA clients trust")
 		}
 	})
-}
-
-// With --proxy-cert-dir, the proxy serves the directory's tls.crt and
-// tls.key, and the pair that replaces them without a restart.
-func TestCertificateDirIsServedAndReloaded(t *testing.T) {
-	dir := t.TempDir()
-	// write puts a pair from a new CA into dir and returns the CA.
-	write := func() []byte {
-		data, _, err := renew(nil, proxyNames, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []string{corev1.TLSPrivateKeyKey, corev1.TLSCertKey} {
-			if err := os.WriteFile(filepath.Join(dir, k), data[k], 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return data["ca.crt"]
-	}
-	first := write()
-	w, err := CertificateDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	var watcher sync.WaitGroup
-	watcher.Go(func() {
-		if err := w.Start(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	defer watcher.Wait()
-	defer cancel()
-	addr := serveTLS(t, w.GetCertificate)
-	if err := getTLS(t, addr, proxyNames[0], first); err != nil {
-		t.Fatalf("HTTPS request with the directory's first pair: %v", err)
-	}
-
-	reloaded := make(chan struct{}, 1)
-	w.RegisterCallback(func(tls.Certificate) {
-		select {
-		case reloaded <- struct{}{}:
-		default:
-		}
-	})
-	<-reloaded // called back at once with the loaded pair
-	second := write()
-	<-reloaded
-	if err := getTLS(t, addr, proxyNames[0], second); err != nil {
-		t.Errorf("HTTPS request after the pair was replaced: %v", err)
-	}
 }

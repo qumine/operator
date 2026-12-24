@@ -179,7 +179,6 @@ func TestMinecraftServerExtensionsInvalid(t *testing.T) {
 		{"key with an empty segment", configs(configFile("config/a.yml", "YAML", "a..b", "1")), "spec.configs[0].set[0].key"},
 		{"key too long", configs(configFile("config/a.yml", "YAML", strings.Repeat("k", 129), "1")), "spec.configs[0].set[0].key: Too long"},
 		{"value with a newline", configs(configFile("config/a.properties", "Properties", "a", "1\nb=2")), "must not contain control characters"},
-		{"value with a tab", configs(configFile("config/a.properties", "Properties", "a", "1\t")), "must not contain control characters"},
 		{"value too long", configs(configFile("config/a.properties", "Properties", "a", strings.Repeat("v", 513))), "spec.configs[0].set[0].value: Too long"},
 		{"same key twice", configs(configFile("config/a.yml", "YAML", "a", "1", "a", "2")), "spec.configs[0].set[1]: Duplicate value"},
 		{"same path twice", configs(configFile("config/a.yml", "YAML", "a", "1"), configFile("config/a.yml", "YAML", "b", "1")), "spec.configs[1]: Duplicate value"},

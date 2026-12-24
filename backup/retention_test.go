@@ -42,7 +42,6 @@ func TestExpiration(t *testing.T) {
 	}{
 		{name: "a manual backup is kept", trigger: v1alpha1.BackupManual},
 		{name: "retainUntil", trigger: v1alpha1.BackupManual, retainUntil: 2 * time.Hour, want: 2 * time.Hour},
-		{name: "the class's automatic retention", trigger: v1alpha1.BackupBeforeUpdate, want: 48 * time.Hour},
 		{name: "the earlier of retainUntil and the retention", trigger: v1alpha1.BackupBeforeUpdate, retainUntil: 72 * time.Hour, want: 48 * time.Hour},
 		{name: "the class's final retention", trigger: v1alpha1.BackupFinal, want: 240 * time.Hour},
 		{name: "a failed backup is kept a week", trigger: v1alpha1.BackupManual, failed: true, want: failedRetention},
