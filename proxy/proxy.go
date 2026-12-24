@@ -256,7 +256,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	s.forward(w, r, ep, agentv1.PathLogs, r.URL.Query())
+	s.forward(w, r, ep, agentv1.PathLogs)
 }
 
 // fileVerbs are the verbs a files request needs on minecraftservers/files.
@@ -312,16 +312,16 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	s.forward(w, r, ep, agentv1.PathFiles+r.PathValue("path"), r.URL.Query())
+	s.forward(w, r, ep, agentv1.PathFiles+r.PathValue("path"))
 }
 
-func (s *Server) forward(w http.ResponseWriter, r *http.Request, ep agent.Endpoint, path string, query url.Values) {
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, ep agent.Endpoint, path string) {
 	var body io.Reader
 	if r.Method == http.MethodPut {
 		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 		body = r.Body
 	}
-	resp, err := s.AgentClient.Proxy(r.Context(), ep, r.Method, path, query, body)
+	resp, err := s.AgentClient.Proxy(r.Context(), ep, r.Method, path, r.URL.Query(), body)
 	if err != nil {
 		fail(w, r, fmt.Errorf("reaching the agent: %w", err))
 		return
@@ -339,16 +339,13 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ep agent.Endpoi
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	if resp.Body == http.NoBody || resp.StatusCode == http.StatusNoContent {
-		return
-	}
 	// Only live logs need a flush after each read. Let net/http buffer
 	// file responses and reuse its copy buffer.
 	if path != agentv1.PathLogs {
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
-	flusher, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -356,9 +353,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ep agent.Endpoi
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-			}
+			_ = rc.Flush()
 		}
 		if err != nil {
 			return
