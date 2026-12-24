@@ -235,9 +235,9 @@ func (r *Reconciler) deleteStored(ctx context.Context, b *v1alpha1.MinecraftBack
 }
 
 // Offline snapshots also say CapturedByOperator, but CSI never starts a
-// capture Job. Keep cleanup for older backups without a recorded method.
+// capture Job.
 func usesCaptureJob(b *v1alpha1.MinecraftBackup) bool {
-	return b.Status.CapturedBy == v1alpha1.BackupCapturedByOperator && b.Status.Method != v1alpha1.BackupVolumeSnapshot
+	return b.Status.CapturedBy == v1alpha1.BackupCapturedByOperator && b.Status.Method == v1alpha1.BackupObjectStore
 }
 
 func (r *Reconciler) cleanupCaptureJob(ctx context.Context, b *v1alpha1.MinecraftBackup) error {
