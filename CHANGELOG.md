@@ -125,22 +125,3 @@ Linux amd64 and arm64 controller and verification Jobs use UID 65532 on Chaingua
 ### Upgrade notes
 
 For pre-release deployments, [update CRDs and controller together](docs/upgrades.md). The [original release notes](https://github.com/qumine/operator/blob/v0.1.0/CHANGELOG.md) retain the detailed development history.
-
-<a id="controller-identity"></a>
-<a id="java-server-zips"></a>
-<a id="backup-uploads"></a>
-<a id="game-pod-metrics"></a>
-<a id="restore-jobs"></a>
-<a id="shared-voice"></a>
-<a id="bedrock-and-cross-play"></a>
-<a id="private-runtime-downloads"></a>
-<a id="live-stats"></a>
-<a id="recovery-and-upgrade-protection"></a>
-
-- Keep the ServiceAccount and Deployment together for token mounting. Upgrade Operator before Server 0.1.0 for backup origin checks. Update runtime images before enabling metrics or Geyser. Reserve port 9090 for metrics and remove manually installed Geyser plugins.
-- Review inherited stats and HTTP grants. Update restore images before using terrain reset and retain existing import claims until local ZIP migrations finish.
-- Apply the expanded CRDs before importing a flexible catalog. Use a matching Server image with `check --prepare-runtime`. Omitting `javaRuntimes` keeps the old selection policy.
-- Use a runtime image with `qumine-agent check` for content upgrades. Confirm the exact loader version of existing packs. The backup policy now covers loader, game-version and Bedrock pack changes.
-- Apply the updated server, backup and runtime catalog CRDs and upgrade the operator before importing a catalog with native entries. Existing Java servers continue using their pinned images until updated. New shared images need access to game downloads on first startup.
-- The Helm chart now requires Kubernetes 1.35 or later. Upgrade older clusters before installing or upgrading the chart.
-- Existing installations should update clients to understand Provisioning and apply the expanded MinecraftServer CRD before replacing the controller. [Lifecycle and upgrade order](docs/lifecycle.md#upgrade)
