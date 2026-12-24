@@ -18,6 +18,7 @@ import (
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/job"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
@@ -25,22 +26,24 @@ import (
 	"github.com/qumine/operator/workload"
 )
 
+// fill returns the restore's new volume and the world it holds, nil until it
+// is filled from the restore's source.
 func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer, vol workload.Volume,
-	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup) (*corev1.PersistentVolumeClaim, v1alpha1.WorldStatus, bool, error) {
+	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup) (*corev1.PersistentVolumeClaim, v1alpha1.WorldStatus, error) {
 	var world v1alpha1.WorldStatus
 	claim, err := ownClaim(ctx, r.Client, rs)
 	if err != nil {
-		return nil, world, false, err
+		return nil, world, err
 	}
 	jobName := JobName(rs)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: rs.Namespace, Name: jobName}, &batchv1.Job{})
 	if err != nil {
-		return nil, world, false, err
+		return nil, world, err
 	}
 	// The Job is created only once the cache shows the claim, so a claim
 	// missing after that is the filled volume, deleted.
 	if claim == nil && started || claim != nil && !claim.DeletionTimestamp.IsZero() {
-		return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "the restore's volume was deleted during the restore")
+		return nil, world, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "the restore's volume was deleted during the restore")
 	}
 
 	fromSnapshot := backup != nil && backup.Status.VolumeSnapshot != nil
@@ -49,28 +52,28 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 	// prove the snapshot was the backup's.
 	if fromSnapshot {
 		if reason, msg, err := r.snapshotProblem(ctx, backup); err != nil {
-			return nil, world, false, err
+			return nil, world, err
 		} else if reason != "" {
-			return nil, world, false, r.fail(ctx, rs, reason, msg)
+			return nil, world, r.fail(ctx, rs, reason, msg)
 		}
 	}
 	if claim == nil {
-		return nil, world, false, r.createClaim(ctx, rs, srv, vol, class, backup)
+		return nil, world, r.createClaim(ctx, rs, srv, vol, class, backup)
 	}
 	// A snapshot fills only a claim provisioned from it; a claim's data
 	// source cannot change.
 	if ds := claim.Spec.DataSource; fromSnapshot && (ds == nil || ptr.Deref(ds.APIGroup, "") != kube.VolumeSnapshotGVK.Group ||
 		ds.Kind != kube.VolumeSnapshotGVK.Kind || ds.Name != string(backup.Status.VolumeSnapshot.Name)) {
-		return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
+		return nil, world, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
 	}
 	if !started {
 		// A restore writes only into a volume the server does not run on.
 		active, err := workload.Volumes(ctx, r.APIReader, srv)
 		if err != nil {
-			return nil, world, false, err
+			return nil, world, err
 		}
 		if active.StatefulSet != nil && active.Claim == claim.Name {
-			return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed,
+			return nil, world, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed,
 				fmt.Sprintf("PersistentVolumeClaim %q is the server's active volume", claim.Name))
 		}
 	}
@@ -79,27 +82,39 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 		// A restore Job's success proves its volume was provisioned. These
 		// volumes have none, and the old volume stays until they are bound.
 		if claim.Status.Phase != corev1.ClaimBound {
-			return nil, world, false, r.provision(ctx, rs, srv, class, vol, claim)
+			return nil, world, r.provision(ctx, rs, srv, class, vol, claim)
 		}
 		// A reset's world is empty, which any software may open.
 		if fromSnapshot && backup.Status.Runtime != nil {
 			world = v1alpha1.WorldStatus{SoftwareType: backup.Status.Runtime.Type, DataVersion: backup.Status.Runtime.DataVersion}
 		}
-		return claim, world, true, nil
+		return claim, world, nil
 	}
 
 	if !started {
 		if failed, err := r.createRestoreRequest(ctx, rs, srv, claim, backup, jobName); err != nil || failed {
-			return nil, world, false, err
+			return nil, world, err
 		}
 	}
+	world, finished, err := r.runJob(ctx, rs, srv, vol, class, backup, claim)
+	if err != nil || !finished {
+		return nil, world, err
+	}
+	return claim, world, nil
+}
+
+// runJob extracts the source into claim and returns the world it holds once
+// the Job succeeded.
+func (r *Reconciler) runJob(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer, vol workload.Volume,
+	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup, claim *corev1.PersistentVolumeClaim) (world v1alpha1.WorldStatus, finished bool, err error) {
+	jobName := JobName(rs)
 	image, err := job.Image(ctx, r.Client, srv, class)
 	if err != nil {
-		return nil, world, false, err
+		return world, false, err
 	}
 	settings, err := job.PodSettingsFor(ctx, r.Client, class, vol)
 	if err != nil {
-		return nil, world, false, err
+		return world, false, err
 	}
 	restoreJob := job.Agent(job.Input{
 		Name: jobName, Namespace: rs.Namespace, Owner: rs, OwnerKind: restoreGVK,
@@ -108,41 +123,41 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 		CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
 	})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, restoreJob, time.Now())
-	switch {
-	case err != nil:
-		return nil, world, false, err
-	case state == job.Running:
-		return nil, world, false, r.progress(ctx, rs, "Restoring", "downloading and extracting the data")
-	case state == job.Failed:
-		var res agentv1.JobResult
-		_ = json.Unmarshal([]byte(msg), &res)
+	if err != nil {
+		return world, false, err
+	}
+	if state == job.Running {
+		return world, false, r.progress(ctx, rs, "Restoring", "downloading and extracting the data")
+	}
+	var res agentv1.JobResult
+	parseErr := json.Unmarshal([]byte(msg), &res)
+	if state == job.Failed {
 		reason := v1alpha1.RestoreReasonDownloadFailed
 		if strings.Contains(strings.ToLower(res.Message), "checksum") {
 			reason = v1alpha1.RestoreReasonChecksumMismatch
 		}
-		return nil, world, false, r.fail(ctx, rs, reason, "the restore Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
+		return world, false, r.fail(ctx, rs, reason, "the restore Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
 	}
-	var res agentv1.JobResult
-	if err := json.Unmarshal([]byte(msg), &res); err != nil || res.Phase != agentv1.PhaseSucceeded || res.Restore == nil {
-		return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "the restore Job "+job.Unsucceeded(res))
+	if parseErr != nil || res.Phase != agentv1.PhaseSucceeded || res.Restore == nil {
+		return world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "the restore Job "+job.Unsucceeded(res))
 	}
 	// Older images may ignore the optional field. Never commit an
 	// unacknowledged reset or a reset the customer did not request.
 	if res.Restore.ResetDimension != rs.Spec.ResetDimension {
-		return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "The restore job did not confirm the requested terrain. The original volume was kept.")
+		return world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, "The restore job did not confirm the requested terrain. The original volume was kept.")
 	}
 	// A backup tells Paper's forks apart, which the files cannot; the files
 	// can hold a newer world than the backup recorded.
 	world = v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareType(res.Restore.World.SoftwareType), DataVersion: res.Restore.World.DataVersion}
 	if backup != nil && backup.Status.Runtime != nil {
 		if rs.Spec.ExpectedSelection != "" && world.SoftwareType != "" && !resolve.CompatibleSoftware(world.SoftwareType, backup.Status.Runtime.Type) {
-			return nil, world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonIncompatibleSoftware,
+			return world, false, r.fail(ctx, rs, v1alpha1.RestoreReasonIncompatibleSoftware,
 				fmt.Sprintf("The archive contains a %s world that the saved %s runtime cannot open. The original volume was kept.", world.SoftwareType, backup.Status.Runtime.Type))
 		}
 		world.SoftwareType = cmp.Or(backup.Status.Runtime.Type, world.SoftwareType)
 		world.DataVersion = max(world.DataVersion, backup.Status.Runtime.DataVersion)
 	}
-	return claim, world, true, nil
+	return world, true, nil
 }
 
 // snapshotProblem reports, from an uncached read, why a snapshot backup's

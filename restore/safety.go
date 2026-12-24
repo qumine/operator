@@ -4,17 +4,42 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/workload"
 )
 
 var errNotSafetyBackup = errors.New("not the safety backup of this restore")
+
+// awaitSafetyBackup takes the restore's safety backup and records it. done
+// ends the pass until it completed.
+func (r *Reconciler) awaitSafetyBackup(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer) (res ctrl.Result, done bool, err error) {
+	sb, err := r.safetyBackup(ctx, rs, srv)
+	switch {
+	case errors.Is(err, errNotSafetyBackup):
+		return ctrl.Result{}, true, r.fail(ctx, rs, v1alpha1.RestoreReasonSafetyBackupFailed, err.Error())
+	case kube.Refused(err):
+		return ctrl.Result{}, true, r.fail(ctx, rs, v1alpha1.RestoreReasonSafetyBackupFailed, "the safety backup could not be created: "+err.Error())
+	case err != nil:
+		return ctrl.Result{}, true, err
+	case sb.Status.Phase == v1alpha1.OperationFailed:
+		return ctrl.Result{}, true, r.fail(ctx, rs, v1alpha1.RestoreReasonSafetyBackupFailed, "the safety backup failed")
+	case sb.Status.Phase != v1alpha1.OperationCompleted:
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, true, r.progress(ctx, rs, "SafetyBackup", "taking the safety backup")
+	case rs.Status.SafetyBackup == nil:
+		rs.Status.SafetyBackup = &v1alpha1.BackupReferenceStatus{Name: v1alpha1.ObjectName(sb.Name), UID: v1alpha1.UID(sb.UID), CompletionTime: sb.Status.CompletionTime}
+		return ctrl.Result{RequeueAfter: time.Second}, true, r.Status().Update(ctx, rs)
+	}
+	return ctrl.Result{}, false, nil
+}
 
 // safetyBackup returns the restore's safety backup, creating it. It has no
 // owner reference: it must survive the deletion of its restore, which the

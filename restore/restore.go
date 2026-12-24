@@ -10,6 +10,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/job"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
@@ -122,46 +124,18 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.progress(ctx, &rs, "Pending", "waiting for the server's class: "+problem)
 	}
 
-	var backup *v1alpha1.MinecraftBackup
-	if src := rs.Spec.Source.Backup; src != nil {
-		backup = &v1alpha1.MinecraftBackup{}
-		if err := r.Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: string(src.Name)}, backup); apierrors.IsNotFound(err) {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonBackupNotFound, fmt.Sprintf("MinecraftBackup %q does not exist", src.Name))
-		} else if err != nil {
-			return ctrl.Result{}, err
-		}
-		if string(backup.UID) != string(src.UID) {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonBackupUIDMismatch, "the backup was deleted and recreated")
-		}
-		if backup.Status.Phase != v1alpha1.OperationCompleted {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonBackupNotComplete, "the backup did not complete")
-		}
+	backup, reason, msg, err := r.sourceBackup(ctx, &rs)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
-
-	if dim := rs.Spec.ResetDimension; dim != "" {
-		if (dim != "nether" && dim != "end") || backup == nil || backup.Status.ObjectStore == nil || backup.Status.VolumeSnapshot != nil ||
-			rs.Spec.ExpectedSelection != "" || !queue.WantsSafetyBackup(&rs) || srv.Spec.Software.Type == v1alpha1.SoftwareBedrock || srv.Spec.Software.Type == v1alpha1.SoftwarePumpkin {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonIncompatibleSoftware, "Terrain resets require a Java world archive and a safety backup.")
-		}
+	if reason != "" {
+		return ctrl.Result{}, r.fail(ctx, &rs, reason, msg)
+	}
+	if rs.Spec.ResetDimension != "" && !canResetDimension(&rs, srv, backup) {
+		return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonIncompatibleSoftware, "Terrain resets require a Java world archive and a safety backup.")
 	}
 	if rs.Status.Phase == "" || rs.Status.Phase == v1alpha1.OperationPending {
-		turn, waitingFor, err := queue.Admit(ctx, r.Client, r.APIReader, srv, &rs)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !turn {
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, r.progress(ctx, &rs, "Pending", "waiting for "+waitingFor)
-		}
-		if reason, msg, err := startProblem(ctx, r.Client, &rs, srv, class, backup); err != nil {
-			return ctrl.Result{}, err
-		} else if reason != "" {
-			return ctrl.Result{}, r.fail(ctx, &rs, reason, msg)
-		}
-		rs.Status.Phase = v1alpha1.OperationRunning
-		rs.Status.StartTime = new(metav1.Now())
-		kube.SetCondition(&rs.Status.Conditions, rs.Generation, v1alpha1.RestoreConditionSucceeded, metav1.ConditionUnknown, "Stopping", "stopping the server")
-		rs.Status.ObservedGeneration = rs.Generation
-		return ctrl.Result{RequeueAfter: time.Second}, r.Status().Update(ctx, &rs)
+		return r.start(ctx, &rs, srv, class, backup)
 	}
 
 	// The server controller stops the server while this restore holds it.
@@ -174,117 +148,163 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-
 	if queue.WantsSafetyBackup(&rs) && vol.Initialized() {
-		sb, err := r.safetyBackup(ctx, &rs, srv)
-		if errors.Is(err, errNotSafetyBackup) {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonSafetyBackupFailed, err.Error())
-		}
-		if kube.Refused(err) {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonSafetyBackupFailed, "the safety backup could not be created: "+err.Error())
-		}
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		switch sb.Status.Phase {
-		case v1alpha1.OperationFailed:
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonSafetyBackupFailed, "the safety backup failed")
-		case v1alpha1.OperationCompleted:
-			if rs.Status.SafetyBackup == nil {
-				rs.Status.SafetyBackup = &v1alpha1.BackupReferenceStatus{Name: v1alpha1.ObjectName(sb.Name), UID: v1alpha1.UID(sb.UID), CompletionTime: sb.Status.CompletionTime}
-				return ctrl.Result{RequeueAfter: time.Second}, r.Status().Update(ctx, &rs)
-			}
-		default:
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, r.progress(ctx, &rs, "SafetyBackup", "taking the safety backup")
+		if res, done, err := r.awaitSafetyBackup(ctx, &rs, srv); done || err != nil {
+			return res, err
 		}
 	}
-
 	if rs.Spec.ResetDimension != "" && rs.Status.SafetyBackup == nil {
 		return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonSafetyBackupFailed, "A terrain reset needs a safety backup of the initialized world.")
 	}
 	// The old volume stays untouched until the commit.
-	claim, world, finished, err := r.fill(ctx, &rs, srv, vol, class, backup)
-	if err != nil || !finished {
+	claim, world, err := r.fill(ctx, &rs, srv, vol, class, backup)
+	if err != nil || claim == nil {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, err
 	}
 
-	// Commit, from uncached reads and only while the volume is the filled
-	// claim (by UID): record the world on it, then switch the StatefulSet.
-	// With no StatefulSet the record commits a first volume, one the server
-	// selects while no other holds a world (a cascade may have deleted it).
-	key, filled := client.ObjectKeyFromObject(claim), claim.UID
-	if claim, err = r.filledClaim(ctx, &rs, key, filled); err != nil {
-		return ctrl.Result{}, err
-	} else if claim == nil {
-		return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
+	return r.commit(ctx, &rs, srv, class, backup, claim, world)
+}
+
+// sourceBackup reads the backup rs restores, nil for another source. reason
+// says why it cannot be restored.
+func (r *Reconciler) sourceBackup(ctx context.Context, rs *v1alpha1.MinecraftRestore) (backup *v1alpha1.MinecraftBackup, reason, msg string, err error) {
+	src := rs.Spec.Source.Backup
+	if src == nil {
+		return nil, "", "", nil
 	}
+	backup = &v1alpha1.MinecraftBackup{}
+	err = r.Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: string(src.Name)}, backup)
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, v1alpha1.RestoreReasonBackupNotFound, fmt.Sprintf("MinecraftBackup %q does not exist", src.Name), nil
+	case err != nil:
+		return nil, "", "", err
+	case string(backup.UID) != string(src.UID):
+		return nil, v1alpha1.RestoreReasonBackupUIDMismatch, "the backup was deleted and recreated", nil
+	case backup.Status.Phase != v1alpha1.OperationCompleted:
+		return nil, v1alpha1.RestoreReasonBackupNotComplete, "the backup did not complete", nil
+	}
+	return backup, "", "", nil
+}
+
+// canResetDimension reports whether rs may reset its dimension's terrain: it
+// restores a Java world's archive and takes a safety backup first.
+func canResetDimension(rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer, backup *v1alpha1.MinecraftBackup) bool {
+	dim, sw := rs.Spec.ResetDimension, srv.Spec.Software.Type
+	return (dim == "nether" || dim == "end") &&
+		backup != nil && backup.Status.ObjectStore != nil && backup.Status.VolumeSnapshot == nil &&
+		rs.Spec.ExpectedSelection == "" && queue.WantsSafetyBackup(rs) &&
+		sw != v1alpha1.SoftwareBedrock && sw != v1alpha1.SoftwarePumpkin
+}
+
+// start moves rs to Running once it is its turn and it can succeed.
+func (r *Reconciler) start(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer,
+	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup) (ctrl.Result, error) {
+	turn, waitingFor, err := queue.Admit(ctx, r.Client, r.APIReader, srv, rs)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !turn {
+		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.progress(ctx, rs, "Pending", "waiting for "+waitingFor)
+	}
+	reason, msg, err := startProblem(ctx, r.Client, rs, srv, class, backup)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if reason != "" {
+		return ctrl.Result{}, r.fail(ctx, rs, reason, msg)
+	}
+	rs.Status.Phase = v1alpha1.OperationRunning
+	rs.Status.StartTime = new(metav1.Now())
+	kube.SetCondition(&rs.Status.Conditions, rs.Generation, v1alpha1.RestoreConditionSucceeded, metav1.ConditionUnknown, "Stopping", "stopping the server")
+	rs.Status.ObservedGeneration = rs.Generation
+	return ctrl.Result{RequeueAfter: time.Second}, r.Status().Update(ctx, rs)
+}
+
+// commit switches the server to claim, the filled volume, which holds world.
+// It works from uncached reads and only while the volume is the filled claim
+// (by UID): it records the world on it, then switches the StatefulSet. With
+// no StatefulSet the record commits a first volume, one the server selects
+// while no other holds a world (a cascade may have deleted it).
+func (r *Reconciler) commit(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer,
+	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup, claim *corev1.PersistentVolumeClaim, world v1alpha1.WorldStatus) (ctrl.Result, error) {
+	key, filled := client.ObjectKeyFromObject(claim), claim.UID
+	claim, err := r.filledClaim(ctx, rs, key, filled)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if claim == nil {
+		return ctrl.Result{}, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
+	}
+	// The switch below patches this read of the StatefulSet under its
+	// resourceVersion: a scale-up in between makes it conflict.
 	sts := &appsv1.StatefulSet{}
 	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: srv.Namespace, Name: workload.StatefulSetName(srv)}, sts)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if found && (!metav1.IsControlledBy(sts, srv) || !sts.DeletionTimestamp.IsZero()) {
-		// A previous server's, or one a foreground cascade deletes.
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, r.progress(ctx, &rs, "Restoring", "waiting for the server's old StatefulSet to be deleted")
-	}
-	// The switch below patches this read of the StatefulSet under its
-	// resourceVersion: a scale-up in between makes it conflict.
-	cur := sts
 	if !found {
-		cur = nil
+		sts = nil
+	} else if !metav1.IsControlledBy(sts, srv) || !sts.DeletionTimestamp.IsZero() {
+		// A previous server's, or one a foreground cascade deletes.
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, r.progress(ctx, rs, "Restoring", "waiting for the server's old StatefulSet to be deleted")
 	}
 	if rs.Spec.ExpectedSelection != "" {
-		ok, err := r.matchesRecovery(ctx, &rs, srv, backup)
-		if err != nil {
+		if ok, err := r.matchesRecovery(ctx, rs, srv, backup); err != nil {
 			return ctrl.Result{}, err
-		}
-		if !ok {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonIncompatibleSoftware, "The backup, selection or approved runtime changed during recovery. The original volume was kept.")
+		} else if !ok {
+			return ctrl.Result{}, r.fail(ctx, rs, v1alpha1.RestoreReasonIncompatibleSoftware, "The backup, selection or approved runtime changed during recovery. The original volume was kept.")
 		}
 	}
-	if reason, msg, err := r.checkSoftware(ctx, srv, class, cur, world); err != nil {
+	if reason, msg, err := r.checkSoftware(ctx, srv, class, sts, world); err != nil {
 		return ctrl.Result{}, err
 	} else if reason != "" {
-		return ctrl.Result{}, r.fail(ctx, &rs, reason, msg)
+		return ctrl.Result{}, r.fail(ctx, rs, reason, msg)
 	}
-	if idle, err := workload.Idle(ctx, r.APIReader, srv, cur); err != nil {
+	if idle, err := workload.Idle(ctx, r.APIReader, srv, sts); err != nil {
 		return ctrl.Result{}, err
 	} else if !idle {
-		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.progress(ctx, &rs, "Stopping", "stopping the server")
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.progress(ctx, rs, "Stopping", "stopping the server")
 	}
-	if !found {
+	if sts == nil {
 		if msg, err := r.firstVolumeProblem(ctx, srv, claim.Name); err != nil {
 			return ctrl.Result{}, err
 		} else if msg != "" {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonServerNotFound, msg)
+			return ctrl.Result{}, r.fail(ctx, rs, v1alpha1.RestoreReasonServerNotFound, msg)
 		}
 	}
 	receipt := resolve.PreparedSelection(rs.Spec.ExpectedSelection, string(rs.Spec.ExpectedPackImportClaim))
 	if err := r.recordWorld(ctx, claim, world, backup, receipt); err != nil {
 		return ctrl.Result{}, err
 	}
-	if current := sts.Annotations[workload.AnnotationVolume]; found && current != claim.Name && (claim.Name != workload.PVCName(srv) || current != "") {
-		if cur, err := r.filledClaim(ctx, &rs, key, filled); err != nil {
+	if sts == nil || onClaim(sts, srv, claim.Name) {
+		return r.complete(ctx, rs)
+	}
+	if cur, err := r.filledClaim(ctx, rs, key, filled); err != nil {
+		return ctrl.Result{}, err
+	} else if cur == nil {
+		return ctrl.Result{}, r.fail(ctx, rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
+	}
+	if rs.Spec.ExpectedPackImportClaim != "" {
+		if ok, err := r.matchesRecovery(ctx, rs, srv, backup); err != nil {
 			return ctrl.Result{}, err
-		} else if cur == nil {
-			return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonDownloadFailed, msgVolumeReplaced)
-		}
-		if rs.Spec.ExpectedPackImportClaim != "" {
-			ok, err := r.matchesRecovery(ctx, &rs, srv, backup)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			if !ok {
-				return ctrl.Result{}, r.fail(ctx, &rs, v1alpha1.RestoreReasonIncompatibleSoftware, "The server ZIP source changed before the volume switch. The original volume was kept.")
-			}
-		}
-		if err := kube.PatchAnnotations(ctx, r.Client, sts, func(annotations map[string]string) {
-			annotations[workload.AnnotationVolume] = claim.Name
-		}); err != nil {
-			return ctrl.Result{}, fmt.Errorf("switching the server to the restored volume: %w", err)
+		} else if !ok {
+			return ctrl.Result{}, r.fail(ctx, rs, v1alpha1.RestoreReasonIncompatibleSoftware, "The server ZIP source changed before the volume switch. The original volume was kept.")
 		}
 	}
-	return r.complete(ctx, &rs)
+	if err := kube.PatchAnnotations(ctx, r.Client, sts, func(annotations map[string]string) {
+		annotations[workload.AnnotationVolume] = claim.Name
+	}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("switching the server to the restored volume: %w", err)
+	}
+	return r.complete(ctx, rs)
+}
+
+// onClaim reports whether sts already selects claim, by name or, without an
+// annotation, as the server's first volume.
+func onClaim(sts *appsv1.StatefulSet, srv *v1alpha1.MinecraftServer, claim string) bool {
+	current := sts.Annotations[workload.AnnotationVolume]
+	return current == claim || current == "" && claim == workload.PVCName(srv)
 }
 
 const msgVolumeReplaced = "the restore's volume was deleted or replaced during the restore"
