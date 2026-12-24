@@ -17,7 +17,7 @@ Pull requests and merge groups run four checks in parallel. None has a path filt
 | Check | What runs |
 | --- | --- |
 | `Lint` | Action pins, clean module checksums, workflow and Go lint, module tidy, generated files and vet |
-| `Test` | Full suite on 1.36 and the API, integration and standalone suites on 1.35 and 1.37 |
+| `Test` | Full suite with the race detector on 1.37 and the API, integration and standalone suites without it on 1.35 and 1.36 |
 | `Build` | Operator build, Helm, install bundle, GoReleaser and signed tag checks |
 | `Docs` | Documentation site and its links |
 
@@ -25,9 +25,9 @@ Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#com
 
 ## Reproduce a failure
 
-See [contributor checks](../CONTRIBUTING.md#test-your-changes). Use `make test`, `make test-1.35` or `make test-1.37` for an individual version. Each suite starts isolated API servers and etcd. Tests run with `-race -count=1`. CI disables the race detector’s one-second wait on process exit.
+See [contributor checks](../CONTRIBUTING.md#test-your-changes). Use `make test` for 1.37, or `make test-1.35` or `make test-1.36` for the other versions. Each suite starts isolated API servers and etcd. Tests run with `-count=1`, and `make test` adds `-race`. CI disables the race detector’s one-second wait on process exit.
 
-The suites share a runner and a Go build cache. All three start together when both the race build and test dependency caches match exactly. Otherwise, 1.36 runs first to compile shared dependencies. Failures still allow the other suites to report results, and any failing suite fails the check.
+The suites share a runner and a Go build cache. All three start together when both the build and test dependency caches match exactly. Otherwise, 1.37 and then 1.36 run first to compile shared dependencies with and without the race detector. Failures still allow the other suites to report results, and any failing suite fails the check.
 
 CI checks the envtest index for the latest available patch in each minor, even on a cache hit. Local runs prefer installed binaries. Run `make test-1.35 ENVTEST_VERSION_SUFFIX='!'` to check for newer patches, or use the version in the CI log with `make test-compat ENVTEST_K8S_VERSION=1.35.0` to reproduce a particular run.
 
