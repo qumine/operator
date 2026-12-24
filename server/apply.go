@@ -270,16 +270,21 @@ func (r *Reconciler) reconcilePortsService(ctx context.Context, srv *v1alpha1.Mi
 		return nil
 	}
 	if obs.portsSvc == nil {
-		// A Service of that name the server does not own (another server's
-		// own Service, named <server>-ports) is never taken over.
-		other := &corev1.Service{}
-		found, err := kube.Get(ctx, r.Client, client.ObjectKeyFromObject(svc), other)
+		// A Service of that name the server does not own (a user's, or another
+		// server's own Service, named <server>-ports) is never taken over. The
+		// cache holds only Services with the operator's label, so ask the API
+		// server.
+		live := &corev1.Service{}
+		found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(svc), live)
 		if err != nil {
 			return err
 		}
-		if found {
+		if found && !metav1.IsControlledBy(live, srv) {
 			logf.FromContext(ctx).Info("the ports Service's name is taken", "service", svc.Name)
 			return nil
+		}
+		if found {
+			obs.portsSvc, svc = live, PortsService(srv, obs.class, live, false)
 		}
 	}
 	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return PortsService(srv, obs.class, obs.portsSvc, true) }); err != nil {
