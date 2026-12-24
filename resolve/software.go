@@ -102,13 +102,7 @@ func UpstreamImage(cat *v1alpha1.MinecraftRuntimeCatalog, sw v1alpha1.Software) 
 // Missing versions may be resolved only by an administrator-approved
 // image, and only within a family the class already offers.
 func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, string, *Violation) {
-	var entry *v1alpha1.RuntimeImage
-	for i := range in.Catalog.Spec.Images {
-		if e := &in.Catalog.Spec.Images[i]; e.Type == sw.Type && e.Version == sw.Version {
-			entry = e
-			break
-		}
-	}
+	entry := catalogEntry(in.Catalog, sw)
 	same := in.Applied != nil && in.Applied.Server.Software == softwareOf(sw)
 	reject := func(reason, message string) (v1alpha1.RuntimeStatus, string, *Violation) {
 		return v1alpha1.RuntimeStatus{}, "", &Violation{Path: "spec.software", Reason: reason, Message: message}
@@ -125,38 +119,62 @@ func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, stri
 			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("Pumpkin %s is older than %s, which last ran the world", sw.Version, last.Version))
 		}
 	}
-	var rt v1alpha1.RuntimeStatus
-	if entry != nil {
-		rt = v1alpha1.RuntimeStatus{Type: sw.Type, Version: sw.Version, Image: entry.Image, DataVersion: entry.DataVersion, LoaderVersion: entry.LoaderVersion, Build: entry.Build}
-	}
-	request := ""
-	if entry == nil || sw.Build != "" || sw.LoaderVersion != "" && sw.LoaderVersion != rt.LoaderVersion || in.Server.Spec.Modpack != nil {
-		image := UpstreamImage(in.Catalog, sw)
-		switch {
-		case entry == nil && same && in.Applied.Runtime.InstallSHA256 == "" && SameModpack(in.Applied.Server.Modpack, modpackOf(in.Server.Spec.Modpack)):
-			// Removing a formerly bundled selection cannot silently
-			// switch a working world to a newly resolved upstream build.
-			rt = RuntimeStatus(in.Applied.Runtime)
-		case image != "":
-			rt.Type, rt.Version, rt.Image = sw.Type, sw.Version, image
-			request = runtimeRequest(in, rt)
-			if cached := in.Server.Status.CheckedRuntime; cached != nil && cached.Request == request && ValidSelection(sw, rt, cached.Runtime) {
-				rt = cached.Runtime
-				request = ""
-			}
-		case same && (entry == nil || entry.Deprecated) && SameModpack(in.Applied.Server.Modpack, modpackOf(in.Server.Spec.Modpack)):
-			// A withdrawn default must not break an existing deployment.
-			rt = RuntimeStatus(in.Applied.Runtime)
-		case entry == nil:
-			return reject(v1alpha1.ServerReasonVersionNotInCatalog, fmt.Sprintf("catalog %q has no image for %s %s", in.Catalog.Name, sw.Type, sw.Version))
-		case sw.Build != "" || sw.LoaderVersion != "" && sw.LoaderVersion != entry.LoaderVersion:
-			return reject(v1alpha1.ServerReasonVersionNotInCatalog, "the catalog does not allow that build or loader version")
-		}
+	rt, request, problem := selectBuild(in, sw, entry, same)
+	if problem != "" {
+		return reject(v1alpha1.ServerReasonVersionNotInCatalog, problem)
 	}
 	if w := in.World; w != nil && rt.DataVersion < w.DataVersion && (request == "" || rt.DataVersion > 0) {
 		return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("%s %s writes data version %d, older than the world's %d", sw.Type, sw.Version, rt.DataVersion, w.DataVersion))
 	}
 	return rt, request, nil
+}
+
+func catalogEntry(cat *v1alpha1.MinecraftRuntimeCatalog, sw v1alpha1.Software) *v1alpha1.RuntimeImage {
+	for i := range cat.Spec.Images {
+		if e := &cat.Spec.Images[i]; e.Type == sw.Type && e.Version == sw.Version {
+			return e
+		}
+	}
+	return nil
+}
+
+// selectBuild picks the catalog's build of sw (entry, nil when it has none),
+// or an upstream one. A request means that a Job must verify the upstream
+// build first; problem says why the catalog allows none. same means the
+// server already runs sw.
+func selectBuild(in Input, sw v1alpha1.Software, entry *v1alpha1.RuntimeImage, same bool) (rt v1alpha1.RuntimeStatus, request, problem string) {
+	if entry != nil {
+		rt = v1alpha1.RuntimeStatus{Type: sw.Type, Version: sw.Version, Image: entry.Image, DataVersion: entry.DataVersion, LoaderVersion: entry.LoaderVersion, Build: entry.Build}
+	}
+	otherBuild := sw.Build != "" || sw.LoaderVersion != "" && sw.LoaderVersion != rt.LoaderVersion
+	if entry != nil && !otherBuild && in.Server.Spec.Modpack == nil {
+		return rt, "", ""
+	}
+	// The applied installation, when it still is what the spec asks for.
+	unchanged := same && SameModpack(in.Applied.Server.Modpack, modpackOf(in.Server.Spec.Modpack))
+	if entry == nil && unchanged && in.Applied.Runtime.InstallSHA256 == "" {
+		// Removing a formerly bundled selection cannot silently
+		// switch a working world to a newly resolved upstream build.
+		return RuntimeStatus(in.Applied.Runtime), "", ""
+	}
+	if image := UpstreamImage(in.Catalog, sw); image != "" {
+		rt.Type, rt.Version, rt.Image = sw.Type, sw.Version, image
+		request = runtimeRequest(in, rt)
+		if cached := in.Server.Status.CheckedRuntime; cached != nil && cached.Request == request && ValidSelection(sw, rt, cached.Runtime) {
+			return cached.Runtime, "", ""
+		}
+		return rt, request, ""
+	}
+	switch {
+	case unchanged && (entry == nil || entry.Deprecated):
+		// A withdrawn default must not break an existing deployment.
+		return RuntimeStatus(in.Applied.Runtime), "", ""
+	case entry == nil:
+		return rt, "", fmt.Sprintf("catalog %q has no image for %s %s", in.Catalog.Name, sw.Type, sw.Version)
+	case otherBuild:
+		return rt, "", "the catalog does not allow that build or loader version"
+	}
+	return rt, "", ""
 }
 
 // olderGame compares release versions by their numbers.

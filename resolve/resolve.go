@@ -13,6 +13,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -205,6 +206,8 @@ type Result struct {
 	Violations []Violation
 }
 
+// Compute resolves the configuration a server starts from next. Violations
+// that only hold a field back leave the rest in effect.
 func Compute(in Input) Result {
 	srv, class := in.Server, in.Class
 	if class == nil {
@@ -238,112 +241,127 @@ func Compute(in Input) Result {
 	}
 
 	runtime, content, blocked := software(in, &r)
-	sw := content.Software
 	if blocked != nil {
 		r.Blocked = blocked
 		return r
 	}
 	r.StorageSize = storageSize(in, &r)
-	bootstrap := srv.Spec.Bootstrap
+	cfg := serverConfig(in, content, &r)
+	if r.Blocked = unsupported(in, runtime, cfg); r.Blocked != nil {
+		return r
+	}
+	r.Desired = &Applied{Runtime: runtime, Server: cfg, Pod: podFor(in, runtime, cfg)}
+	return r
+}
+
+// serverConfig is what the runtime writes into the server's files. content
+// holds the software, addons and packs that take effect.
+func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1.ServerConfig {
+	spec, sw := &in.Server.Spec, content.Software
+	bootstrap := spec.Bootstrap
 	if in.NewWorld != nil {
 		bootstrap = &v1alpha1.DataSource{NewWorld: in.NewWorld}
 	}
-
 	cfg := runtimev1.ServerConfig{
-		EULAAccepted:  srv.Spec.EULA != nil && srv.Spec.EULA.Accepted,
+		EULAAccepted:  spec.EULA != nil && spec.EULA.Accepted,
 		Software:      sw,
 		Game:          game(in),
-		Properties:    propertiesOf(srv.Spec.Properties),
+		Properties:    propertiesOf(spec.Properties),
 		Addons:        content.Addons,
 		Modpack:       content.Modpack,
 		BedrockPacks:  content.BedrockPacks,
-		JVM:           jvm(in),
-		TimeZone:      timeZone(in, &r),
-		ProxyProtocol: proxyProtocol(class, sw),
+		TimeZone:      timeZone(in, r),
+		ProxyProtocol: proxyProtocol(in.Class, sw),
 		Bootstrap:     bootstrapOf(bootstrap),
-		Ports:         portsOf(srv.Spec.Ports),
-		Configs:       configsOf(srv.Spec.Configs),
+		Ports:         portsOf(spec.Ports),
+		Configs:       configsOf(spec.Configs),
+	}
+	if !sw.Type.Native() {
+		cfg.JVM = jvm(in)
 	}
 	// A first start has no world to require yet.
-	if in.Initialized && srv.Spec.WorldPolicy == v1alpha1.WorldPolicyRequireExisting {
+	if in.Initialized && spec.WorldPolicy == v1alpha1.WorldPolicyRequireExisting {
 		cfg.WorldPolicy = runtimev1.WorldPolicyRequireExisting
 	}
-	if sw.Type.Native() {
-		cfg.JVM = runtimev1.JVM{}
-		if b := cfg.Bootstrap; b != nil && b.NewWorld != nil {
-			if nw := b.NewWorld; nw.LevelType != "" || nw.GeneratorSettings != "" || nw.GenerateStructures != nil {
-				r.Blocked = &Violation{Path: "spec.bootstrap.newWorld", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "native runtimes support only a seed for new worlds"}
-				return r
-			}
+	return cfg
+}
+
+// unsupported reports a combination of the spec, the class and the software
+// that no server can run with, nil when there is none.
+func unsupported(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) *Violation {
+	srv, class, sw := in.Server, in.Class, cfg.Software.Type
+	if b := cfg.Bootstrap; sw.Native() && b != nil && b.NewWorld != nil {
+		if nw := b.NewWorld; nw.LevelType != "" || nw.GeneratorSettings != "" || nw.GenerateStructures != nil {
+			return &Violation{Path: "spec.bootstrap.newWorld", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "native runtimes support only a seed for new worlds"}
 		}
 	}
+	if mp := cfg.Modpack; mp != nil && mp.File != "" {
+		claim := class.Spec.PackImportClaim
+		if claim == "" || string(claim) == in.WorldClaim || srv.Status.Storage != nil && claim == srv.Status.Storage.ClaimName {
+			return &Violation{Path: "spec.modpack.file", Reason: v1alpha1.ServerReasonContentCheckFailed, Message: "a local server ZIP requires a separate packImportClaim on the server class"}
+		}
+	}
+	if in.ServerMetrics && slices.ContainsFunc(srv.Spec.Ports, func(p v1alpha1.ServerPort) bool { return p.Port == ServerMetricsPort || p.Name == "metrics" }) {
+		return &Violation{Path: "spec.ports", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "port 9090 and the name metrics are reserved for private monitoring"}
+	}
+	if srv.Spec.VoiceChat && (Gateway(class) == nil || sw.Native()) {
+		return &Violation{Path: "spec.voiceChat", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "shared voice needs a Java server and gateway exposure"}
+	}
+	if srv.Spec.BlueMap != nil && (sw != runtimev1.SoftwareVanilla || runtime.DataVersion < blueMapMinDataVersion) {
+		return &Violation{Path: "spec.blueMap", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "blueMap needs Vanilla 26.1.2 or newer"}
+	}
+	if sw != runtimev1.SoftwareBedrock {
+		return nil
+	}
+	gw, exposure := Gateway(class), ServiceExposure(class)
+	if gw != nil && gw.BedrockListener() == nil || exposure != nil && exposure.Type == corev1.ServiceTypeNodePort {
+		return &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "Bedrock Dedicated Server needs a Bedrock gateway listener, a dual-protocol LoadBalancer or internal exposure"}
+	}
+	if pl := class.Spec.Placement; pl != nil {
+		if arch := pl.NodeSelector[corev1.LabelArchStable]; arch != "" && arch != "amd64" {
+			return &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "Bedrock Dedicated Server needs an amd64 node"}
+		}
+	}
+	return nil
+}
+
+// podFor is how the server's Pod runs cfg, a supported configuration.
+func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) PodSettings {
+	srv, class, sw := in.Server, in.Class, cfg.Software.Type
 	pod := podSettings(srv, class, in.PullSecretName)
-	if mp := content.Modpack; mp != nil && mp.File != "" {
-		claim := string(class.Spec.PackImportClaim)
-		if claim == "" || claim == in.WorldClaim || (srv.Status.Storage != nil && claim == string(srv.Status.Storage.ClaimName)) {
-			r.Blocked = &Violation{Path: "spec.modpack.file", Reason: v1alpha1.ServerReasonContentCheckFailed, Message: "a local server ZIP requires a separate packImportClaim on the server class"}
-			return r
-		}
-		pod.PackImportClaim = claim
-	}
-	if in.ServerMetrics {
-		for _, p := range srv.Spec.Ports {
-			if p.Port == ServerMetricsPort || p.Name == "metrics" {
-				r.Blocked = &Violation{Path: "spec.ports", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "port 9090 and the name metrics are reserved for private monitoring"}
-				return r
-			}
-		}
-		pod.ServerMetrics = true
-	}
-	if srv.Spec.VoiceChat {
-		if Gateway(class) == nil || sw.Type.Native() {
-			r.Blocked = &Violation{Path: "spec.voiceChat", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "shared voice needs a Java server and gateway exposure"}
-			return r
-		}
-		pod.VoiceChat = true
+	pod.CABundle = in.CABundleName
+	pod.ServerMetrics = in.ServerMetrics
+	pod.VoiceChat = srv.Spec.VoiceChat
+	if mp := cfg.Modpack; mp != nil && mp.File != "" {
+		pod.PackImportClaim = string(class.Spec.PackImportClaim)
 	}
 	if srv.Spec.BlueMap != nil {
-		if sw.Type != runtimev1.SoftwareVanilla || runtime.DataVersion < blueMapMinDataVersion {
-			r.Blocked = &Violation{Path: "spec.blueMap", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "blueMap needs Vanilla 26.1.2 or newer"}
-			return r
-		}
 		// The sidecar's mounts create directories, and an import needs an
 		// empty volume. The map then starts with the next start.
 		importing := !in.Initialized && cfg.Bootstrap != nil && cfg.Bootstrap.Archive != nil
 		pod.BlueMap = !importing
 	}
-	if sw.Type == runtimev1.SoftwareBedrock {
-		exposure := ServiceExposure(class)
-		if gw := Gateway(class); (gw != nil && gw.BedrockListener() == nil) || (exposure != nil && exposure.Type == corev1.ServiceTypeNodePort) {
-			r.Blocked = &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "Bedrock Dedicated Server needs a Bedrock gateway listener, a dual-protocol LoadBalancer or internal exposure"}
-			return r
-		}
-		if arch := pod.NodeSelector[corev1.LabelArchStable]; arch != "" && arch != "amd64" {
-			r.Blocked = &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "Bedrock Dedicated Server needs an amd64 node"}
-			return r
-		}
+	if sw == runtimev1.SoftwareBedrock {
 		selector := map[string]string{corev1.LabelArchStable: "amd64"}
 		maps.Copy(selector, pod.NodeSelector)
 		pod.NodeSelector = selector
 	}
 	// Folia and native runtimes are only backed up while stopped.
-	if b := class.Spec.Backups; b != nil && b.LiveBackupTimeout != nil && !sw.Type.Native() && sw.Type != runtimev1.SoftwareFolia {
+	if b := class.Spec.Backups; b != nil && b.LiveBackupTimeout != nil && !sw.Native() && sw != runtimev1.SoftwareFolia {
 		pod.LiveBackupTimeout = b.LiveBackupTimeout.Duration.String()
 	}
-	r.Desired = &Applied{Runtime: runtime, Server: cfg, Pod: pod}
-	r.Desired.Pod.CABundle = in.CABundleName
-	r.Desired.Pod.DownloadProxy = in.DownloadProxy
+	pod.DownloadProxy = in.DownloadProxy
 	// A pinned-only mirror cannot serve arbitrary upstream build URLs.
 	// Select the route before making a request. Never retry via another route.
 	if in.CatalogMirror != "" && !runtime.Resolve && runtime.InstallSHA256 == "" {
-		r.Desired.Pod.DownloadProxy = in.CatalogMirror
+		pod.DownloadProxy = in.CatalogMirror
 	}
 	// Use the effective distribution even while an incompatible upgrade
 	// is held. Persist only the selected URL in the applied template.
-	if mirror, ok := in.DownloadMirrors[string(sw.Type)]; ok {
-		r.Desired.Pod.DownloadProxy = mirror
+	if mirror, ok := in.DownloadMirrors[string(sw)]; ok {
+		pod.DownloadProxy = mirror
 	}
-	return r
+	return pod
 }
 
 func (r *Result) hold(v Violation) { r.Violations = append(r.Violations, v) }
