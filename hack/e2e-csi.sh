@@ -252,17 +252,14 @@ EOF
 
 	log "QuMine images from $(git rev-parse --short HEAD)"
 	make operator-image
-	make -C "${GATEWAY_DIR:-../gateway}" gateway-image
 
 	log "QuMine deployment"
 	local dry
 	# operator-deploy installs the CRDs the catalog needs.
-	make -C "${GATEWAY_DIR:-../gateway}" gateway-deploy
 	make operator-deploy
 	make -C "${SERVER_DIR:-../server}" server-deploy REGISTRY="$REGISTRY"
-	k -n "$OPERATOR_NS" rollout restart deploy/qumine-operator deploy/qumine-gateway-minecraft
+	k -n "$OPERATOR_NS" rollout restart deploy/qumine-operator
 	k -n "$OPERATOR_NS" rollout status deploy/qumine-operator --timeout=5m
-	k -n "$OPERATOR_NS" rollout status deploy/qumine-gateway-minecraft --timeout=5m
 
 	log "the backup-trigger policy"
 	k get validatingadmissionpolicy minecraftbackup-trigger.qumine.io \
