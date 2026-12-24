@@ -159,8 +159,8 @@ func TestStatsAgentTimeout(t *testing.T) {
 }
 
 // The user roles grant what the proxy authorizes: the proxy routes come
-// with edit and admin (qumine-proxy), and stats, which reveal no more than
-// kubectl top, also with view (qumine-view).
+// with edit and admin (qumine-proxy), and stats and http also with view
+// (qumine-view).
 func TestUserRoles(t *testing.T) {
 	data, err := os.ReadFile("../config/rbac/user-roles.yaml")
 	if err != nil {
@@ -183,7 +183,7 @@ func TestUserRoles(t *testing.T) {
 		return false
 	}
 	proxied := [][2]string{
-		{"create", "minecraftservers/console"}, {"get", "minecraftservers/logs"}, {"get", "minecraftservers/stats"},
+		{"create", "minecraftservers/console"}, {"get", "minecraftservers/logs"}, {"get", "minecraftservers/stats"}, {"get", "minecraftservers/http"},
 		{"get", "minecraftservers/files"}, {"update", "minecraftservers/files"}, {"delete", "minecraftservers/files"},
 		{"get", "minecraftbackups/download"},
 	}
@@ -191,7 +191,7 @@ func TestUserRoles(t *testing.T) {
 		if !grants("qumine-proxy", p[0], p[1]) {
 			t.Errorf("qumine-proxy does not grant %s %s", p[0], p[1])
 		}
-		if view := p == [2]string{"get", "minecraftservers/stats"}; grants("qumine-view", p[0], p[1]) != view {
+		if view := p[1] == "minecraftservers/stats" || p[1] == "minecraftservers/http"; grants("qumine-view", p[0], p[1]) != view {
 			t.Errorf("qumine-view grants %s %s: %v, want %v", p[0], p[1], !view, view)
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,9 +17,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -379,31 +376,5 @@ func TestHTTPTimeouts(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// A server's HTTP port comes with view (qumine-view): it serves what the
-// server's players see, such as a web map. The proxy's role lists it with
-// the other routes.
-func TestHTTPRoles(t *testing.T) {
-	data, err := os.ReadFile("../config/rbac/user-roles.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for doc := range strings.SplitSeq(string(data), "\n---\n") {
-		var r rbacv1.ClusterRole
-		if err := yaml.UnmarshalStrict([]byte(doc), &r); err != nil {
-			t.Fatal(err)
-		}
-		if r.Name != "qumine-view" && r.Name != "qumine-proxy" {
-			continue
-		}
-		granted := slices.ContainsFunc(r.Rules, func(rule rbacv1.PolicyRule) bool {
-			return slices.Contains(rule.APIGroups, v1alpha1.GroupName) && slices.Contains(rule.Resources, "minecraftservers/http") &&
-				slices.Equal(rule.Verbs, []string{"get"})
-		})
-		if !granted {
-			t.Errorf("%s does not grant get minecraftservers/http", r.Name)
-		}
 	}
 }
