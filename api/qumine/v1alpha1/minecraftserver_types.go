@@ -102,7 +102,7 @@ type MinecraftServer struct {
 }
 
 // MinecraftServerSpec is the desired state of a MinecraftServer.
-// Its size limits are budgeted in test/ssa_test.go.
+// Its size limits are budgeted in api/test/ssa_test.go.
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Plugin' || self.software.type in ['Paper', 'Purpur', 'Leaf', 'Folia'])`,message="plugins require Paper, Purpur, Leaf or Folia"
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Mod' || self.software.type in ['Fabric', 'Quilt', 'Forge', 'NeoForge'])`,message="mods require Fabric, Quilt, Forge or NeoForge"
 // +kubebuilder:validation:XValidation:rule=`!has(self.blueMap) || self.software.type == 'Vanilla'`,message="blueMap is for Vanilla. Install the BlueMap plugin or mod as an addon instead"
@@ -685,7 +685,7 @@ type Modpack struct {
 	Exclude []ModpackPattern `json:"exclude,omitempty"`
 }
 
-// The worst-case server (test/ssa_test.go) has no room for patterns of 256
+// The worst-case server (api/test/ssa_test.go) has no room for patterns of 256
 // characters.
 
 // ModpackPattern is a Go path.Match pattern of a path relative to the data
