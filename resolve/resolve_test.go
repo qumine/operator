@@ -715,3 +715,52 @@ func TestServerMetricsPort(t *testing.T) {
 		}
 	}
 }
+
+// Pumpkin releases outside the catalog run in the catalog's native image,
+// pinned by the check Job. Without a data version, the version that last ran
+// the world is what guards it from a downgrade.
+func TestFlexiblePumpkin(t *testing.T) {
+	in := input()
+	sw := v1alpha1.Software{Type: v1alpha1.SoftwarePumpkin, Version: "26.3"}
+	in.Server.Spec.Software = sw
+	in.Server.Spec.Addons, in.Server.Spec.Access, in.Server.Spec.JVM, in.Server.Spec.Properties = nil, nil, nil, nil
+	in.Catalog.Spec.Images = []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePumpkin, Version: "26.4", Build: "0.3.0", Image: paperImage}}
+	if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonVersionNotInCatalog {
+		t.Fatalf("a strict catalog accepted another release: %+v", r)
+	}
+	in.Catalog.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 21, Image: fabricImage}}
+	r := Compute(in)
+	if r.Desired == nil || !r.Desired.Runtime.Resolve || r.Desired.Runtime.Image != paperImage {
+		t.Fatalf("no check planned in the native image: %+v", r)
+	}
+	base := RuntimeStatus(r.Desired.Runtime)
+	pin := v1alpha1.RuntimeStatus{Type: sw.Type, Version: sw.Version, Image: paperImage, Build: "0.2.2+26.3-26.60", InstallSHA256: strings.Repeat("a", 64)}
+	for name, change := range map[string]func(*v1alpha1.RuntimeStatus){
+		"no build":       func(rt *v1alpha1.RuntimeStatus) { rt.Build = "" },
+		"a data version": func(rt *v1alpha1.RuntimeStatus) { rt.DataVersion = 4189 },
+		"no pin":         func(rt *v1alpha1.RuntimeStatus) { rt.InstallSHA256 = "" },
+	} {
+		bad := pin
+		change(&bad)
+		if ValidSelection(sw, base, bad) {
+			t.Errorf("accepted a selection with %s", name)
+		}
+	}
+	in.Server.Status.CheckedRuntime = &v1alpha1.CheckedRuntime{Request: r.RuntimeRequest, Runtime: pin}
+	if r = Compute(in); r.RuntimeRequest != "" || r.Desired == nil || r.Desired.Runtime.InstallSHA256 != pin.InstallSHA256 || r.Desired.Runtime.Build != pin.Build {
+		t.Fatalf("did not reuse the checked pin: %+v", r)
+	}
+
+	in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePumpkin}
+	in.Applied = r.Desired
+	in.Server.Spec.Software.Version = "26.4"
+	r = Compute(in)
+	if len(r.Violations) != 0 || r.Desired.Server.Software.Version != "26.4" {
+		t.Fatalf("held an upgrade: %+v", r.Violations)
+	}
+	in.Applied = r.Desired
+	in.Server.Spec.Software.Version = "26.3"
+	if r := Compute(in); len(r.Violations) == 0 || r.Violations[0].Reason != v1alpha1.ServerReasonDowngradeRejected || r.Desired.Server.Software.Version != "26.4" {
+		t.Fatalf("accepted a downgrade: %+v", r)
+	}
+}

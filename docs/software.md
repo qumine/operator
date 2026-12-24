@@ -24,7 +24,7 @@ The standalone Server chart accepts the string `auto`. On a `MinecraftServer`, r
 
 ## Flexible Java catalogs
 
-An administrator chooses which Java images can resolve additional versions. `spec.images` holds the tested defaults. Each active distribution in that list can request another exact version if the catalog also provides a matching digest under `spec.javaRuntimes`. A catalog without this field keeps its original restrictions. Deprecated entries cannot be selected through fallback. Bedrock and Pumpkin always need explicit native entries.
+An administrator chooses which Java images can resolve additional versions. `spec.images` holds the tested defaults. Each active distribution in that list can request another exact version if the catalog also provides a matching digest under `spec.javaRuntimes`. A catalog without this field keeps its original restrictions. Deprecated entries cannot be selected through fallback. Pumpkin uses the native image of its own active entry, which has to come from the first Server release after v0.4.0 or a later one, and needs any `spec.javaRuntimes` in the catalog as the opt-in. Its worlds record no data version, so the operator refuses a version older than the one last applied. Bedrock always needs an explicit entry.
 
 The [Server catalog builder](https://server.qumine.io/docs/images/#catalog) writes these groups by default. For a restricted installation, generate the catalog with `--upstream=false`. The fragment below shows how one Java image can support additional Fabric loaders while keeping one release default. Substitute the actual digest everywhere.
 
