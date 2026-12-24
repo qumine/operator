@@ -93,10 +93,7 @@ jobs:
       - name: Check generated files and vet
         run: make verify vet
       - name: Save the default-branch cache
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-          steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *lint-paths
@@ -144,19 +141,13 @@ jobs:
           if [[ "$WARM" == true ]]; then targets+=(test-1.36 test); fi
           make -j3 --keep-going --output-sync=target "${targets[@]}"
       - name: Save test dependencies on main
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-          steps.dependencies.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *dependency-paths
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
       - name: Save the test build cache on main
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-          steps.race.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.race.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
@@ -194,10 +185,7 @@ jobs:
           bash hack/release-registry-test.sh
           python3 hack/release-draft-test.py
       - name: Save the default-branch cache
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-          steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *build-paths
