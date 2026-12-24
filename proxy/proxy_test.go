@@ -144,7 +144,11 @@ func readResponse(resp *http.Response) (testResponse, error) {
 
 func do(t *testing.T, method, u, body string) testResponse {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, u, strings.NewReader(body))
+	// Well short of the 90 seconds the proxy waits for a files Pod, which a
+	// broken guard would start and which never gets ready here.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, u, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,18 +434,7 @@ func TestFilesNeedTheServersVolume(t *testing.T) {
 				cache = fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(tt.cached...).Build()
 			}
 			ts, ag := serve(t, cache, live)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Authorization", "Bearer t")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
+			resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", "")
 			if resp.StatusCode != tt.want || len(ag.calls) != 0 {
 				t.Errorf("status %s, agent calls %v; want %d and none", resp.Status, ag.calls, tt.want)
 			}
