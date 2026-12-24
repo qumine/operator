@@ -39,11 +39,4 @@ For deployments pinned by digest, verify the same `@sha256:…` reference you in
 
 Use the matching chart and versioned image for a reproducible deployment. The [development image](maintainers/publishing.md#development-images) is opt-in.
 
-<a id="release-notes-and-version-choice"></a>
-<a id="prepare-a-version"></a>
-<a id="trusted-signers"></a>
-<a id="publish"></a>
-<a id="verify-delivery"></a>
-<a id="discord-announcements"></a>
-
 Maintainers can find [publication and delivery procedures](maintainers/publishing.md) in the repository.
