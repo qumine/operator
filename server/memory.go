@@ -32,18 +32,13 @@ type serverMemory struct {
 	applied map[string]appliedObject
 }
 
-// appliedObject is the digest of what an apply sent and the resourceVersion
-// the API server answered it with.
+// appliedObject is the digest of what an apply sent and the revision the API
+// server answered it with.
 type appliedObject struct {
 	digest          [sha256.Size]byte
 	resourceVersion string
-	// Only routes have frequent status writes by another controller.
-	route *routeRevision
-}
-
-type routeRevision struct {
-	uid        types.UID
-	generation int64
+	uid             types.UID
+	generation      int64
 }
 
 type memory struct {

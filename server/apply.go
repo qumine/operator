@@ -52,21 +52,18 @@ func (r *Reconciler) send(ctx context.Context, obj client.Object) (appliedObject
 	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(sent), client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
 		return appliedObject{}, err
 	}
-	applied := appliedObject{resourceVersion: sent.GetResourceVersion()}
-	if _, ok := obj.(*gatewayv1alpha1.MinecraftRoute); ok && sent.GetUID() != "" && sent.GetGeneration() > 0 {
-		applied.route = &routeRevision{uid: sent.GetUID(), generation: sent.GetGeneration()}
-	}
-	return applied, nil
+	return appliedObject{resourceVersion: sent.GetResourceVersion(), uid: sent.GetUID(), generation: sent.GetGeneration()}, nil
 }
 
-// Route activity updates change the resource version without changing the
-// spec generation. Labels and ownership are outside the spec, so check
+// matches reports that live still is what the apply answered. The gateway
+// writes its activity to a route's status, which changes the resourceVersion
+// but not the generation. Labels and ownership are outside the spec, so check
 // them separately before skipping a write.
 func (a appliedObject) matches(live, desired client.Object) bool {
 	if live.GetResourceVersion() == a.resourceVersion {
 		return true
 	}
-	if a.route == nil || live.GetUID() != a.route.uid || live.GetGeneration() != a.route.generation || !live.GetDeletionTimestamp().IsZero() {
+	if _, route := desired.(*gatewayv1alpha1.MinecraftRoute); !route || live.GetUID() != a.uid || live.GetGeneration() != a.generation {
 		return false
 	}
 	for k, want := range desired.GetLabels() {
@@ -135,7 +132,7 @@ func (r *Reconciler) lastApplied(srv *v1alpha1.MinecraftServer, key string, sum 
 // recordApply remembers an apply of key, and forgets one that failed.
 func (r *Reconciler) recordApply(srv *v1alpha1.MinecraftServer, key string, sum [sha256.Size]byte, applied appliedObject, err error) {
 	r.mem.with(srv.UID, func(m *serverMemory) {
-		if err != nil || applied.resourceVersion == "" {
+		if err != nil {
 			delete(m.applied, key)
 			return
 		}

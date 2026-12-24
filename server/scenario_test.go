@@ -812,7 +812,7 @@ func TestRouteActivityKeepsOnlyTheAppliedRevision(t *testing.T) {
 	live.Generation = 1
 	live.ResourceVersion = "2"
 	live.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 5}
-	prev := appliedObject{resourceVersion: "1", route: &routeRevision{uid: live.UID, generation: 1}}
+	prev := appliedObject{resourceVersion: "1", uid: live.UID, generation: 1}
 	if !prev.matches(live, desired) {
 		t.Fatal("a status-only heartbeat invalidated the applied route")
 	}
