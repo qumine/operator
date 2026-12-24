@@ -237,7 +237,7 @@ func (r *Reconciler) reconcileVolume(ctx context.Context, srv *v1alpha1.Minecraf
 }
 
 func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed) error {
-	access, revision, err := r.accessConfigMap(ctx, srv)
+	access, generation, err := r.accessConfigMap(ctx, srv)
 	if err != nil {
 		return err
 	}
@@ -250,13 +250,8 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 		}
 		obs.svc = nil
 	}
-	if access != nil {
-		rv, err := r.ensureVersion(ctx, srv, access)
-		if err != nil {
-			return fmt.Errorf("applying access ConfigMap: %w", err)
-		}
-		revision.resourceVersion = rv
-		r.mem.with(srv.UID, func(m *serverMemory) { m.access = revision })
+	if err := r.ensure(ctx, srv, access); err != nil {
+		return fmt.Errorf("applying access ConfigMap: %w", err)
 	}
 	// The manager never caches Secrets. Apply the token every pass using
 	// the typed request to avoid converting it through reflection.
@@ -278,7 +273,7 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
 		return fmt.Errorf("applying the Service: %w", err)
 	}
-	obs.accessGeneration = revision.stamp
+	obs.accessGeneration = generation
 	return r.reconcilePortsService(ctx, srv, obs)
 }
 

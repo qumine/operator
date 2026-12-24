@@ -428,41 +428,6 @@ func TestServerMetricsIsolation(t *testing.T) {
 	t.Fatal("missing collector ingress")
 }
 
-func TestAccessStampInvalidation(t *testing.T) {
-	t.Parallel()
-	c := optest.NewCluster(t, indexes)
-	c.Fixtures("standard", false)
-	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
-		Agents: optest.Keyring, AgentClient: optest.NewAgents(optest.NewMemoryStore()), Network: optest.Network}
-	c.Run(&v1alpha1.MinecraftServerList{}, r)
-	srv := c.RunningServer("access", "standard", func(s *v1alpha1.MinecraftServer) {
-		s.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: true}}
-	})
-	c.Settle()
-	check := func(s *v1alpha1.MinecraftServer, reuse bool) {
-		t.Helper()
-		cm, revision, err := r.accessConfigMap(t.Context(), s)
-		if err != nil || (cm == nil) != reuse || revision.stamp != s.Generation {
-			t.Fatalf("access generation %d, reused=%t, err=%v; want %d, reused=%t", revision.stamp, cm == nil, err, s.Generation, reuse)
-		}
-	}
-	check(srv, true)
-	changed := srv.DeepCopy()
-	changed.Generation++
-	changed.Spec.Access = nil
-	check(changed, false)
-	live := &corev1.ConfigMap{Namespace: srv.Namespace, Name: accessName(srv)}
-	c.Read(live)
-	live.Data[accessFile] = "invalid"
-	if err := c.Update(t.Context(), live); err != nil {
-		t.Fatal(err)
-	}
-	check(srv, false)
-	c.MustDelete(live)
-	c.MustCreate(&corev1.ConfigMap{Namespace: srv.Namespace, Name: accessName(srv)})
-	check(srv, false)
-}
-
 func TestPoliciesAreRepairedAndReleaseTheRestoreHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

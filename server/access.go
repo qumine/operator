@@ -38,11 +38,10 @@ func (r *Reconciler) publishAccess(ctx context.Context, srv *v1alpha1.MinecraftS
 	if generation == 0 {
 		// Blocked and restoring servers can publish status before applying
 		// the access ConfigMap. Only those paths need a separate read.
-		_, revision, err := r.accessConfigMap(ctx, srv)
-		if err != nil {
+		var err error
+		if _, generation, err = r.accessConfigMap(ctx, srv); err != nil {
 			return err
 		}
-		generation = revision.stamp
 	}
 	st.next.Access = nextAccess(prev, rep, generation)
 	return nil
@@ -77,40 +76,28 @@ func nextAccess(prev, rep *v1alpha1.AccessStatus, generation int64) *v1alpha1.Ac
 	}
 }
 
-// accessConfigMap returns nil and the previous stamp when both the desired
-// server generation and the confirmed ConfigMap are unchanged. A lagging
-// informer must never resurrect an access generation that was replaced.
-func (r *Reconciler) accessConfigMap(ctx context.Context, srv *v1alpha1.MinecraftServer) (*corev1.ConfigMap, accessRevision, error) {
+// accessConfigMap renders the access ConfigMap and returns the generation it
+// stamps. A lagging informer must never resurrect an access generation that
+// was replaced, so the cached copy only counts while it is the one the last
+// apply answered.
+func (r *Reconciler) accessConfigMap(ctx context.Context, srv *v1alpha1.MinecraftServer) (*corev1.ConfigMap, int64, error) {
 	key := types.NamespacedName{Namespace: srv.Namespace, Name: accessName(srv)}
 	live := &corev1.ConfigMap{}
 	found, err := kube.GetReadOnly(ctx, r.Client, key, live)
 	if err != nil {
-		return nil, accessRevision{}, err
+		return nil, 0, err
 	}
-	var prev accessRevision
 	var applied string
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		prev = m.access
-		applied = m.applied["ConfigMap/"+key.Name].resourceVersion
-	})
-	if !found || applied == "" || live.ResourceVersion != applied {
+	r.mem.with(srv.UID, func(m *serverMemory) { applied = m.applied["ConfigMap/"+key.Name].resourceVersion })
+	if !found || live.ResourceVersion != applied {
 		// Do not decode an API response into informer-owned maps.
 		live = &corev1.ConfigMap{}
-		found, err = kube.Get(ctx, r.APIReader, key, live)
-		if err != nil {
-			return nil, accessRevision{}, err
+		if found, err = kube.Get(ctx, r.APIReader, key, live); err != nil {
+			return nil, 0, err
 		}
-	} else if srv.Generation > 0 && srv.Generation == prev.serverGeneration && prev.resourceVersion == applied &&
-		live.UID != "" && live.UID == prev.uid && live.DeletionTimestamp.IsZero() {
-		return nil, prev, nil
 	}
-	rev := accessRevision{serverGeneration: srv.Generation}
-	if found {
-		rev.uid = live.UID
-	} else {
+	if !found {
 		live = nil
 	}
-	cm, stamp, err := AccessConfigMap(srv, live)
-	rev.stamp = stamp
-	return cm, rev, err
+	return AccessConfigMap(srv, live)
 }

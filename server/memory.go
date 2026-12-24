@@ -28,8 +28,6 @@ type serverMemory struct {
 	usageLoaded    bool
 	usagePersisted time.Time
 
-	access accessRevision
-
 	// applied is the operator's last apply of each of the server's objects.
 	applied map[string]appliedObject
 }
@@ -41,14 +39,6 @@ type appliedObject struct {
 	resourceVersion string
 	// Only routes have frequent status writes by another controller.
 	route *routeRevision
-}
-
-// Remember only version identifiers, never the player lists.
-type accessRevision struct {
-	uid              types.UID
-	resourceVersion  string
-	serverGeneration int64
-	stamp            int64
 }
 
 type routeRevision struct {
