@@ -482,14 +482,12 @@ func TestSelectionStampTracksVerifiedConfigRevision(t *testing.T) {
 	}
 }
 
-func TestPolicyRevisionInvalidation(t *testing.T) {
+func TestPoliciesAreRepairedAndReleaseTheRestoreHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c, Network: optest.Network}
 	srv, class := optest.Server(), optest.Class()
-	srv.UID, srv.Generation = "server", 1
-	class.UID, class.Generation = "class", 1
 	check := func() {
 		t.Helper()
 		if err := r.ensurePolicies(ctx, srv, class); err != nil {
@@ -516,27 +514,14 @@ func TestPolicyRevisionInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
-	class.Spec.Network = &v1alpha1.ClassNetwork{Egress: v1alpha1.EgressUnrestricted}
-	class.Generation++
-	check()
-	class.UID = "replacement"
-	class.Spec.Network = nil
-	check()
-	srv.Spec.VoiceChat = true
-	srv.Generation++
-	check()
-	srv.Status.Runtime = &v1alpha1.RuntimeStatus{Type: v1alpha1.SoftwareBedrock}
-	check()
 }
 
-func TestRouteChangesWithoutServerGeneration(t *testing.T) {
+func TestRouteFollowsTheTemplatesProxyProtocol(t *testing.T) {
 	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c}
 	srv := optest.NewServer("demo", "standard")
-	srv.UID, srv.Generation = "demo", 1
 	class := optest.Class()
-	class.UID, class.Generation = "standard", 1
 	obs := &observed{class: class}
 	target := optest.Applied()
 	hosts := []string{string(srv.Spec.Hostnames[0])}
@@ -557,14 +542,6 @@ func TestRouteChangesWithoutServerGeneration(t *testing.T) {
 			t.Fatalf("route did not follow %+v: %+v", opts, obs.route.Spec)
 		}
 	}
-	check()
-	opts.ActivityInterval.Duration = 2 * time.Minute
-	check()
-	opts = RouteOptions{State: RouteSleeping, WakeOnJoin: true}
-	check()
-	opts.WakeOnJoin = false
-	check()
-	opts.Drain = true
 	check()
 	target.Server.ProxyProtocol = "V2"
 	check()

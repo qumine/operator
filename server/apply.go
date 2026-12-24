@@ -271,14 +271,8 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err != nil {
 		return err
 	}
-	var svc *corev1.Service
-	render := renderStamp{inputs: networkSpec(srv, obs.class)}
-	if obs.svc == nil || obs.svc.Spec.Type == corev1.ServiceTypeNodePort ||
-		IsHeadless(obs.svc) != (resolve.ServiceExposure(obs.class) == nil) ||
-		!r.alreadyRendered(srv, "Service/"+ServiceName(srv), obs.svc.ResourceVersion, render) {
-		svc = Service(srv, obs.class, obs.svc, false)
-	}
-	if svc != nil && obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
+	svc := Service(srv, obs.class, obs.svc, false)
+	if obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
 		// The cluster IP is immutable: switching exposure recreates the
 		// Service.
 		if err := r.Delete(ctx, obs.svc, client.Preconditions{UID: &obs.svc.UID}); client.IgnoreNotFound(err) != nil {
@@ -311,16 +305,8 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
-	if svc != nil {
-		if svc.Spec.Type == corev1.ServiceTypeNodePort {
-			// Kubernetes can assign ports that differ from the requested ones.
-			err = r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) })
-		} else {
-			err = r.ensureRendered(ctx, srv, svc, render)
-		}
-		if err != nil {
-			return fmt.Errorf("applying the Service: %w", err)
-		}
+	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
+		return fmt.Errorf("applying the Service: %w", err)
 	}
 	obs.accessGeneration = revision.stamp
 	return r.reconcilePortsService(ctx, srv, obs)
@@ -377,104 +363,14 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	return r.ensure(ctx, srv, fallback)
 }
 
-// Network inputs are the two specs and the active edition. The controller's
-// network options are fixed at startup. Remember versions, not policy objects.
-type networkInputs struct {
-	serverGeneration, classGeneration int64
-	classUID                          types.UID
-	bedrock                           bool
-}
-
-func networkSpec(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) networkInputs {
-	return networkInputs{serverGeneration: srv.Generation, classGeneration: class.Generation, classUID: class.UID, bedrock: nativeBedrock(srv)}
-}
-
-func (in networkInputs) valid() bool {
-	return in.serverGeneration > 0 && in.classGeneration > 0 && in.classUID != ""
-}
-
-// The server and class generations cover hostnames, ports and messages.
-// Route state and the running template's proxy protocol can change independently.
-type renderStamp struct {
-	inputs               networkInputs
-	version              string
-	state                RouteState
-	proxy                gatewayv1alpha1.ProxyProtocol
-	drain, wake, reports bool
-	interval             time.Duration
-}
-
-func (r *Reconciler) alreadyRendered(srv *v1alpha1.MinecraftServer, key, version string, stamp renderStamp) bool {
-	if version == "" || !stamp.inputs.valid() {
-		return false
-	}
-	stamp.version = version
-	var same bool
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		prev := m.applied[key].render
-		same = prev != nil && *prev == stamp
-	})
-	return same
-}
-
-// Keep the stamp with its successful apply. Failures, stopped routes and
-// node-port fallbacks replace or clear the entry through recordApply.
-func (r *Reconciler) ensureRendered(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object, stamp renderStamp) error {
-	rv, err := r.ensureVersion(ctx, srv, obj)
-	if err != nil || rv == "" || !stamp.inputs.valid() {
-		return err
-	}
-	stamp.version = rv
-	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		if a, ok := m.applied[key]; ok {
-			a.render = &stamp
-			m.applied[key] = a
-		}
-	})
-	return nil
-}
-
-type policyRevision struct {
-	inputs   networkInputs
-	versions map[string]string
-}
-
-func (r *Reconciler) policiesCurrent(ctx context.Context, srv *v1alpha1.MinecraftServer, inputs networkInputs) bool {
-	var prev policyRevision
-	r.mem.with(srv.UID, func(m *serverMemory) { prev = m.policies })
-	if !inputs.valid() || inputs != prev.inputs || len(prev.versions) == 0 {
-		return false
-	}
-	var live networkingv1.NetworkPolicy
-	for name, rv := range prev.versions {
-		live = networkingv1.NetworkPolicy{}
-		key := types.NamespacedName{Namespace: srv.Namespace, Name: name}
-		if found, err := kube.GetReadOnly(ctx, r.Client, key, &live); err != nil || !found || rv == "" || live.ResourceVersion != rv {
-			return false
-		}
-	}
-	return true
-}
-
 func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) error {
-	inputs := networkSpec(srv, class)
-	if r.policiesCurrent(ctx, srv, inputs) {
-		return nil
-	}
-	// A partial apply invalidates the old set even if the cache lags.
-	r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{} })
-	versions := make(map[string]string, 3)
 	for _, policy := range []*networkingv1.NetworkPolicy{
 		NetworkPolicy(srv, class, r.Network), JobNetworkPolicy(srv, r.Network), FilesNetworkPolicy(srv, r.Network),
 	} {
-		rv, err := r.ensureVersion(ctx, srv, policy)
-		if err != nil {
+		if err := r.ensure(ctx, srv, policy); err != nil {
 			return err
 		}
-		versions[policy.Name] = rv
 	}
-	r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{inputs: inputs, versions: versions} })
 	return nil
 }
 
@@ -484,8 +380,6 @@ func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.Minecraft
 func (r *Reconciler) applyJobPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, restore string) error {
 	np := JobNetworkPolicy(srv, r.Network)
 	if restore != "" {
-		// The informer may still show the normal policy after this write.
-		r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{} })
 		np.Annotations = map[string]string{queue.AnnotationRestoreHold: restore}
 	}
 	if err := r.ensure(ctx, srv, np); err != nil {
@@ -505,21 +399,11 @@ func (r *Reconciler) applyRoute(ctx context.Context, srv *v1alpha1.MinecraftServ
 		}
 		return r.ensure(ctx, srv, drainedRoute(srv, obs.class, obs.route, opts.State))
 	}
-	stamp := renderStamp{
-		inputs: networkSpec(srv, obs.class), proxy: gatewayv1alpha1.ProxyProtocol(target.Server.ProxyProtocol),
-		state: opts.State, drain: opts.Drain, wake: opts.WakeOnJoin,
-	}
-	if opts.ActivityInterval != nil {
-		stamp.reports, stamp.interval = true, opts.ActivityInterval.Duration
-	}
 	if obs.route != nil {
 		opts.ResourceVersion = obs.route.ResourceVersion
-		if r.alreadyRendered(srv, "MinecraftRoute/"+RouteName(srv), opts.ResourceVersion, stamp) {
-			return nil
-		}
 	}
 	opts.HoldTimeout = holdTimeout(obs.class)
-	return r.ensureRendered(ctx, srv, Route(srv, obs.class, hostnames, stamp.proxy, opts), stamp)
+	return r.ensure(ctx, srv, Route(srv, obs.class, hostnames, gatewayv1alpha1.ProxyProtocol(target.Server.ProxyProtocol), opts))
 }
 
 func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.MinecraftServer, current, desired string, pod *corev1.Pod) error {

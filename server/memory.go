@@ -30,7 +30,6 @@ type serverMemory struct {
 
 	access    accessRevision
 	selection configSelection
-	policies  policyRevision
 
 	// applied is the operator's last apply of each of the server's objects.
 	applied map[string]appliedObject
@@ -43,7 +42,6 @@ type appliedObject struct {
 	resourceVersion string
 	// Only routes have frequent status writes by another controller.
 	route   *routeRevision
-	render  *renderStamp
 	stopped *stoppedTemplate
 }
 
