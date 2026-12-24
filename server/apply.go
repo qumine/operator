@@ -106,36 +106,6 @@ func (r *Reconciler) ensureVersion(ctx context.Context, srv *v1alpha1.MinecraftS
 	return sent.resourceVersion, err
 }
 
-// A stopped server has no Pod to confirm the template, so planUpdate
-// requests a full apply. Reuse only a pair we applied and still observe.
-type stoppedTemplate struct {
-	digest                        [sha256.Size]byte
-	claim, restart, configVersion string
-}
-
-func (r *Reconciler) stoppedCurrent(srv *v1alpha1.MinecraftServer, obs *observed, plan updatePlan, stamp stoppedTemplate) bool {
-	if !plan.same || obs.applied == nil || stamp.configVersion == "" || obs.sts.ResourceVersion == "" {
-		return false
-	}
-	var same bool
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		sts := m.applied["StatefulSet/"+workload.StatefulSetName(srv)]
-		cm := m.applied["ConfigMap/"+ConfigName(srv, plan.desiredHash)]
-		same = sts.resourceVersion == obs.sts.ResourceVersion && cm.resourceVersion == stamp.configVersion && sts.stopped != nil && *sts.stopped == stamp
-	})
-	return same
-}
-
-func (r *Reconciler) rememberStopped(srv *v1alpha1.MinecraftServer, stamp stoppedTemplate) {
-	key := "StatefulSet/" + workload.StatefulSetName(srv)
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		if sts, ok := m.applied[key]; ok {
-			sts.stopped = &stamp
-			m.applied[key] = sts
-		}
-	})
-}
-
 // digest identifies what an apply of obj sends, without the resourceVersion
 // that only makes it conditional.
 func digest(obj any) ([sha256.Size]byte, error) {

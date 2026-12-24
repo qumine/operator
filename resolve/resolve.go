@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
@@ -55,22 +54,11 @@ type Applied struct {
 // Hash identifies an Applied. Its bytes must never change between operator
 // versions: a new hash restarts servers on Immediate classes.
 func (a *Applied) Hash() string {
-	name, _ := a.HashAndDigest()
-	return name
-}
-
-// HashAndDigest also returns the complete digest for comparing desired
-// templates. The short name alone is not a unique content identifier.
-func (a *Applied) HashAndDigest() (string, [sha256.Size]byte) {
-	// Stream the original json.Marshal representation, including HTML
-	// escaping and map order, without allocating a second full copy.
-	h := sha256.New()
-	if err := jsonv2.MarshalWrite(h, a, json.DefaultOptionsV1()); err != nil {
+	raw, err := json.Marshal(a)
+	if err != nil {
 		panic(fmt.Sprintf("marshalling applied configuration: %v", err))
 	}
-	var sum [sha256.Size]byte
-	h.Sum(sum[:0])
-	return shortHash(sum), sum
+	return HashOf(raw)
 }
 
 // HashOf is the Hash of an Applied stored as JSON, HTML-escaped or not, by

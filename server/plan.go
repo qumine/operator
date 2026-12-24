@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"time"
 
@@ -48,9 +47,8 @@ const (
 // wait for its next start unless a restart is requested, the class applies
 // platform changes immediately, or an update is overdue.
 type updatePlan struct {
-	desired       *resolve.Applied
-	desiredHash   string
-	desiredDigest [sha256.Size]byte
+	desired     *resolve.Applied
+	desiredHash string
 	// same means the template already runs the desired configuration.
 	same bool
 	// platformOnly means the spec generation is applied, so a difference
@@ -71,8 +69,7 @@ type updatePlan struct {
 func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, now time.Time) updatePlan {
 	running := workload.Started(obs.pod)
 	desired = holdFirstBoot(srv, obs, desired, running)
-	p := updatePlan{desired: desired}
-	p.desiredHash, p.desiredDigest = desired.HashAndDigest()
+	p := updatePlan{desired: desired, desiredHash: desired.Hash()}
 	// A template that names the desired hash runs it even when its
 	// ConfigMap is missing or was edited; the full pass rewrites that.
 	p.same = obs.sts != nil && obs.sts.Spec.Template.Annotations[AnnotationConfigHash] == p.desiredHash

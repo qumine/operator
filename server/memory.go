@@ -41,8 +41,7 @@ type appliedObject struct {
 	digest          [sha256.Size]byte
 	resourceVersion string
 	// Only routes have frequent status writes by another controller.
-	route   *routeRevision
-	stopped *stoppedTemplate
+	route *routeRevision
 }
 
 // Remember only version identifiers, never the player lists.

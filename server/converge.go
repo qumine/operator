@@ -310,20 +310,16 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 	// changes Geyser's environment at once: the template's configuration
 	// stays, and the server restarts.
 	rebedrock := tmpl.applied != nil && obs.sts != nil && bedrock.wait == "" && !sameEnv(templateBedrockEnv(obs.sts), bedrock.env)
-	// Dynamic Bedrock addresses and transitions must always be rendered.
-	stopped := plan.full && p.run.replicas == 0 && bedrock.wait == "" && len(bedrock.env) == 0 && !remount && !rebedrock
-	stamp := stoppedTemplate{digest: plan.desiredDigest, claim: obs.claimName, restart: tmpl.token, configVersion: obs.configRevision.resourceVersion}
-	full := plan.full && (!stopped || !r.stoppedCurrent(srv, obs, plan, stamp))
-	if full {
+	if plan.full {
 		cm, err := ConfigMap(srv, tmpl.applied, tmpl.hash)
 		if err != nil {
 			return "", err
 		}
-		if stamp.configVersion, err = r.ensureVersion(ctx, srv, cm); err != nil {
+		if err := r.ensure(ctx, srv, cm); err != nil {
 			return "", fmt.Errorf("applying config: %w", err)
 		}
 	}
-	if !full && !remount && !rebedrock {
+	if !plan.full && !remount && !rebedrock {
 		return stateRV, nil
 	}
 	// Apply the run state against the version we just ensured. A concurrent
@@ -341,9 +337,6 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 			return "", err
 		}
 		return fresh.ResourceVersion, nil
-	}
-	if stopped {
-		r.rememberStopped(srv, stamp)
 	}
 	return stateRV, nil
 }
