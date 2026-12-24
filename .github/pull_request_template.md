@@ -18,6 +18,5 @@
 - [ ] Used Conventional Commits for the PR title and each commit in this branch.
 - [ ] Signed off each commit I authored with `git commit -s` under the [DCO](https://github.com/qumine/operator/blob/main/CONTRIBUTING.md#dco-sign-off).
 - [ ] Kept commits focused, independently testable and easy to revert where practical.
-- [ ] Explained what would catch a recurrence, or why the verification above is sufficient.
 - [ ] Updated the relevant docs, examples and Unreleased notes for user-visible changes.
 - [ ] Checked the diff for generated files, private data and unrelated changes.
