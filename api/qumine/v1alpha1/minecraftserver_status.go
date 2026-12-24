@@ -26,8 +26,9 @@ const (
 	ServerStopping ServerPhase = "Stopping"
 	// ServerStopped: runStrategy is Stopped.
 	ServerStopped ServerPhase = "Stopped"
-	// ServerSleeping: runStrategy is OnDemand and the server is idle; it
-	// starts when a player tries to join.
+	// ServerSleeping: runStrategy is OnDemand and the server is idle or was
+	// put to sleep. A new startRequest starts it, and so does a player who
+	// tries to join, unless wakePolicy is OnRequest.
 	ServerSleeping ServerPhase = "Sleeping"
 	// ServerRestoring: a MinecraftRestore is replacing the server's data.
 	ServerRestoring ServerPhase = "Restoring"
@@ -53,8 +54,9 @@ const (
 	// ClassNotFound, VersionNotInCatalog (also for a missing catalog),
 	// VersionDeprecated, EULANotAccepted, SleepRequiresGateway, GatewayUnavailable,
 	// DowngradeRejected, IncompatibleSoftware, StorageShrinkRejected,
-	// InvalidTimeZone or InvalidSchedule. The operator keeps the last
-	// accepted configuration running.
+	// InvalidTimeZone, InvalidSchedule, UnsupportedExposure or
+	// ContentCheckFailed. The operator keeps the last accepted configuration
+	// running.
 	ServerConditionAccepted = "Accepted"
 	// ServerConditionProgressing is True while the operator is rolling out a
 	// change, provisioning, starting, stopping or restoring the server, and with reason
@@ -75,9 +77,10 @@ const (
 	// ServerConditionUpdatePending is True when a change waits for the next
 	// start: a spec change that needs a restart (reason SpecChanged), a class
 	// edit or catalog image update under the OnNextStart update policy
-	// (ClassChanged, CatalogUpdated), or a software update waiting for its
-	// backup (BackupBeforeUpdate) or kept back because that backup failed
-	// (BackupFailed).
+	// (ClassChanged, CatalogUpdated), or an update waiting for the check of
+	// its content (CheckingContent) or its backup (BackupBeforeUpdate), or
+	// kept back because one of them failed (ContentCheckFailed,
+	// BackupFailed).
 	ServerConditionUpdatePending = "UpdatePending"
 	// ServerConditionDegraded is True when the server crashed recently, its
 	// last scheduled backup failed, or the gateway stopped reporting activity
