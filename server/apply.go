@@ -75,17 +75,13 @@ func (a appliedObject) matches(live, desired client.Object) bool {
 }
 
 // ensure skips an unchanged apply only while the cache confirms its revision.
-// Secrets are never cached and always go to the API server.
+// Use apply for Secrets, which the manager does not cache.
 func (r *Reconciler) ensure(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) error {
 	_, err := r.ensureVersion(ctx, srv, obj)
 	return err
 }
 
 func (r *Reconciler) ensureVersion(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) (string, error) {
-	if _, ok := obj.(*corev1.Secret); ok {
-		sent, err := r.send(ctx, obj)
-		return sent.resourceVersion, err
-	}
 	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
 	sum, err := digest(obj)
 	if err != nil {
