@@ -13,9 +13,6 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 )
 
-// Extra ports, plugin configs and Bedrock: spec.ports, spec.configs,
-// spec.bedrock, the class's exposure.ports and bedrockSectionName.
-
 func port(name, protocol string, number int64) map[string]any {
 	return map[string]any{"name": name, "protocol": protocol, "port": number}
 }

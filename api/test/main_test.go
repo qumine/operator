@@ -248,7 +248,6 @@ func expectInvalid(t *testing.T, err error, want string) {
 	}
 }
 
-// refetch reads the stored version of u.
 func refetch(t *testing.T, u *unstructured.Unstructured) *unstructured.Unstructured {
 	t.Helper()
 	fresh := &unstructured.Unstructured{}
@@ -283,7 +282,6 @@ func set(obj map[string]any, value any, path ...string) {
 	}
 }
 
-// remove deletes a nested field.
 func remove(obj map[string]any, path ...string) {
 	unstructured.RemoveNestedField(obj, path...)
 }
