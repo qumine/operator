@@ -53,7 +53,7 @@ jobs:
               if parts and parts[0].upper() == "FROM" and not re.fullmatch(digest, parts[1]):
                   raise SystemExit(f"Dockerfile:{number}: pin the base image by digest")
           PY
-      # Reuse the fresh modules for quality, independently of the build cache.
+      # The later steps in this job reuse these verified modules through GOMODCACHE.
       - name: Verify dependency checksums from a clean cache
         run: |
           export GOMODCACHE="$RUNNER_TEMP/verified-modules"
