@@ -1,5 +1,5 @@
-# kube-apiserver for the envtest suites, the newest supported version. Before
-# a release, also run the older ones (see CONTRIBUTING.md).
+# kube-apiserver for the envtest suites, the newest supported version.
+# test-1.35 and test-1.36 cover the older ones.
 ENVTEST_K8S_VERSION ?= 1.37.x
 
 # The version make *-image stamps into the binaries, and make bundle into the
