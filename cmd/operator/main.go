@@ -163,6 +163,8 @@ type options struct {
 	podNamespace, podName string
 }
 
+var errMirror = errors.New("use an HTTP(S) base URL without credentials, query or fragment")
+
 func validMirror(base string) bool {
 	if base == "" {
 		return true
@@ -194,7 +196,7 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 			return errors.New("unknown download mirror software")
 		}
 		if !validMirror(base) {
-			return errors.New("use an HTTP(S) base URL without credentials, query or fragment")
+			return errMirror
 		}
 		if o.downloadMirrors == nil {
 			o.downloadMirrors = make(map[string]string)
@@ -205,7 +207,13 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		o.downloadMirrors[kind] = base
 		return nil
 	})
-	fs.StringVar(&o.downloadProxy, "download-proxy", "", "Cache base URL for verified runtime downloads in server Pods.")
+	fs.Func("download-proxy", "Cache base URL for verified runtime downloads in server Pods.", func(value string) error {
+		if !validMirror(value) {
+			return errMirror
+		}
+		o.downloadProxy = value
+		return nil
+	})
 	fs.BoolVar(&o.gatewayIntegration, "gateway-integration", true, "Use MinecraftRoute when installed. Disable for a standalone operator without gateway permissions.")
 	fs.BoolVar(&o.leaderElect, "leader-elect", true, "Enable leader election so only one replica reconciles at a time.")
 	fs.StringVar(&o.operatorNamespace, "operator-namespace", cmp.Or(o.podNamespace, "qumine-system"),
@@ -235,9 +243,6 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 	config.RegisterFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return o, err
-	}
-	if !validMirror(o.downloadProxy) {
-		return o, errors.New("--download-proxy must be an HTTP(S) base URL without credentials, query or fragment")
 	}
 	// flag stops at the first non-flag, so a misspelled command would start
 	// the manager with the flags after it unparsed.

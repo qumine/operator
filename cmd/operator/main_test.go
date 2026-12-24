@@ -22,6 +22,27 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
+// The chart passes downloadProxy straight to the flag, so a value the
+// operator refuses must say why in the log of the Pod that exits.
+func TestInvalidDownloadProxyIsReported(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stderr := os.Stderr
+	os.Stderr = out
+	defer func() { os.Stderr = stderr }()
+	code := run([]string{"operator", "--download-proxy=ftp://cache.example.com"}, func(string) string { return "" })
+	printed, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 2 || !strings.Contains(string(printed), "-download-proxy: "+errMirror.Error()) {
+		t.Errorf("exit code %d, printed %q; want 2 and the reason", code, printed)
+	}
+}
+
 // Verification Jobs receive a location's bucket credentials, so they run
 // the image from the operator's own Pod spec, which an overlay sets, by the
 // digest the Pod runs when its status has one.
