@@ -5,10 +5,10 @@
 #   hack/e2e-csi.sh [setup|run|teardown|all]   # default: all
 #
 # setup installs the snapshot components at pinned versions, builds and
-# deploys QuMine from this checkout, and creates the e2e-csi location and
-# class. run drives a Paper server through the four scenarios; teardown
-# deletes the server, its backups and restores, the class and the location,
-# and leaves the snapshot components installed.
+# deploys QuMine from this checkout, and creates the test namespace and the
+# e2e-csi location and class. run drives a Paper server through the four
+# scenarios; teardown deletes the server, its backups and restores, the class
+# and the location, and leaves the namespace and snapshot components.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -278,6 +278,8 @@ EOF
 	rm -rf "$tmp"
 	printf '%s\n' "$dry"
 	case $dry in *'namespace="games-system"'*) die "the API server kept the stamped namespace: $dry" ;; esac
+
+	k get namespace "$NS" >/dev/null 2>&1 || k create namespace "$NS"
 
 	log "location $LOCATION and class $CLASS"
 	k apply --server-side -f - <<EOF
