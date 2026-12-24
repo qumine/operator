@@ -12,9 +12,7 @@
 
 ### Controller identity
 
-The controller Deployment opts in to the Kubernetes API token on the `qumine-operator` ServiceAccount. Other Pods using that account inherit `automountServiceAccountToken: false` unless they override it. The controller disables namespace Service environment variables with `enableServiceLinks: false`. Kubernetes API discovery and the explicit `POD_NAME` and `POD_NAMESPACE` fields remain available.
-
-For a fresh install, apply the complete manifests. If you stage an upgrade, roll out the Deployment with the explicit token mount first, then disable automatic mounting on the ServiceAccount. To roll back to an older template, restore the previous ServiceAccount default first. The controller Pod template change does not change game Pod templates or world volumes.
+The controller Deployment opts in to the Kubernetes API token on the `qumine-operator` ServiceAccount. Other Pods using that account inherit `automountServiceAccountToken: false` unless they override it. Reserve this account for the controller. The controller disables namespace Service environment variables with `enableServiceLinks: false`. Kubernetes API discovery and the explicit `POD_NAME` and `POD_NAMESPACE` fields remain available.
 
 ### Objects of a server
 

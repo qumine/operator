@@ -82,7 +82,7 @@ Final keys are `<prefix>/<namespace>/<server UID>/<backup UID>`. Preserve full k
 
 ## Upload
 
-Server namespaces receive short-lived upload URLs. Allow multipart uploads for up to six hours. The archive must fit the volume size. Use snapshots above 500 GiB. Upgrade Operator before Server 0.1.0 so the agent receives its trusted backup origin. A live upload may wait for Secret projection.
+Server namespaces receive short-lived upload URLs. Allow multipart uploads for up to six hours. The archive must fit the volume size. Use snapshots above 500 GiB. The agent receives its trusted backup origin through a Secret. A live upload may wait for Secret projection.
 
 With Server v0.3.0 or later, the agent stops a [live backup](https://server.qumine.io/docs/backups/#live-backup) of a running Java world after 30 minutes, including all uploads. The backup then fails. For larger worlds or slow uploads, set a longer limit on the class.
 
@@ -120,5 +120,3 @@ Before relying on a store, [take and restore a test backup](#connect-the-class-a
 On a MinecraftRestore with a UID-pinned Java backup in object storage, set `spec.resetDimension` to `nether` or `end`. Leave `spec.safetyBackup` enabled. This setting is immutable and incompatible with snapshots, new worlds, native servers, URL imports and version recovery.
 
 The operator holds the server, takes the safety backup and asks the restore job to regenerate terrain in the replacement claim. It checks the reported dimension before switching. A failed job or missing acknowledgement leaves the original claim in place. The source archive is unchanged.
-
-Update the CRD and finish rolling out the controller and compatible restore images before submitting requests. Older controllers can ignore the field. Existing clients that omit it keep the ordinary restore behavior.

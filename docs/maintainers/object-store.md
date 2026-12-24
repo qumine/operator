@@ -15,7 +15,7 @@ Namespaces cannot start with `.`, so staging keys never collide with final keys.
 
 ## Upload
 
-Upgrade Operator before deploying Server 0.1.0. For a live backup the controller derives the exact HTTPS origin from the storage SDK’s presigned URLs. It writes the backup UID and origin, separated by a newline, to the `backup-origin` key in the server’s existing read-only agent Secret. Signed paths and queries stay out of that Secret. The agent waits for the matching projection before disabling saves and pins the origin for all parts. The controller retries while kubelet refreshes the projection. A location change affects the next backup without restarting the game.
+For a live backup the controller derives the exact HTTPS origin from the storage SDK’s presigned URLs. It writes the backup UID and origin, separated by a newline, to the `backup-origin` key in the server’s existing read-only agent Secret. Signed paths and queries stay out of that Secret. The agent waits for the matching projection before disabling saves and pins the origin for all parts. The controller retries while kubelet refreshes the projection. A location change affects the next backup without restarting the game.
 
 A stopped-server capture Job reads `QUMINE_BACKUP_ORIGIN` from a separate key in its request Secret. Both paths still need egress to the store and a trusted TLS certificate. Existing agent images ignore the extra key.
 

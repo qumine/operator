@@ -61,7 +61,7 @@ The operator records the successful result in `status.checkedRuntime`, tied to a
 
 ## Server ZIP imports
 
-Upgrade the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs, Operator and selected runtime images before using `ServerZip`. Use QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
+Use QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
 
 For a direct HTTPS download, supply the pack author's exact Minecraft version, loader and loader version. Pin the checksum of the whole ZIP. This example shows fields under `MinecraftServer.spec`.
 
