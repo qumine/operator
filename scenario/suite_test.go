@@ -112,7 +112,12 @@ func run(m *testing.M) int {
 	}
 	buckets := func(context.Context, *v1alpha1.MinecraftBackupLocation) (backup.Bucket, error) { return store, nil }
 	presigners := func(context.Context, *v1alpha1.MinecraftBackupLocation) (restore.Presigner, error) { return store, nil }
-	locations := func(context.Context, *v1alpha1.MinecraftBackupLocation) (location.Bucket, error) { return store, nil }
+	locations := func(_ context.Context, loc *v1alpha1.MinecraftBackupLocation) (location.Bucket, error) {
+		if loc.Spec.ObjectStore.Bucket == unreachableName {
+			return unreachable, nil
+		}
+		return store, nil
+	}
 	for _, c := range []interface{ SetupWithManager(ctrl.Manager) error }{
 		&server.Reconciler{
 			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), OperatorNamespace: optest.OperatorNamespace,
