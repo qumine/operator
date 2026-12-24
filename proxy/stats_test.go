@@ -16,7 +16,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
@@ -116,11 +115,6 @@ func TestStatsNotRunning(t *testing.T) {
 			}
 		})
 	}
-}
-
-func terminating(pod *corev1.Pod) *corev1.Pod {
-	pod.DeletionTimestamp, pod.Finalizers = new(metav1.Now()), []string{"test"}
-	return pod
 }
 
 // stuckAgent answers no status until its request is cancelled.

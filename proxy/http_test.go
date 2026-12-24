@@ -17,6 +17,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
@@ -57,6 +58,11 @@ func listen(t *testing.T, h http.HandlerFunc) *portBackend {
 func localPod(srv *v1alpha1.MinecraftServer) *corev1.Pod {
 	pod := runningPod(srv)
 	pod.Status.PodIP = "127.0.0.1"
+	return pod
+}
+
+func terminating(pod *corev1.Pod) *corev1.Pod {
+	pod.DeletionTimestamp, pod.Finalizers = new(metav1.Now()), []string{"test"}
 	return pod
 }
 
