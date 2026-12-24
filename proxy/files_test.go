@@ -47,10 +47,10 @@ func (a *filesAgent) Proxy(_ context.Context, ep agent.Endpoint, method, path st
 	return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{"Etag": {etag}}, Body: http.NoBody}, nil
 }
 
-func serveFiles(t *testing.T, denied map[string]bool, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
+func serveFiles(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *filesAgent, *reviews) {
 	t.Helper()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
-	ag, rv := &filesAgent{}, &reviews{Client: c, denied: denied}
+	ag, rv := &filesAgent{}, &reviews{Client: c}
 	s := &Server{Client: rv, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -65,7 +65,6 @@ func TestFileOperations(t *testing.T) {
 	const base = "/v1/namespaces/t/servers/srv/files/"
 	for _, tt := range []struct {
 		name, query string
-		denied      map[string]bool
 		code        int
 		reviews     []string
 		calls       []string
@@ -76,17 +75,11 @@ func TestFileOperations(t *testing.T) {
 		{name: "rename", query: "op=rename&to=plugins%2Fold", code: http.StatusNoContent,
 			reviews: []string{"update minecraftservers/files", "delete minecraftservers/files"},
 			calls:   []string{"POST 10.1.2.3:8080 /v1/files/plugins/new?op=rename&to=plugins%2Fold"}},
-		{name: "rename without delete", query: "op=rename&to=plugins%2Fold", code: http.StatusForbidden,
-			denied:  map[string]bool{"delete minecraftservers/files": true},
-			reviews: []string{"update minecraftservers/files", "delete minecraftservers/files"}},
-		{name: "mkdir without update", query: "op=mkdir", code: http.StatusForbidden,
-			denied:  map[string]bool{"update minecraftservers/files": true},
-			reviews: []string{"update minecraftservers/files"}},
 		{name: "an unknown operation", query: "op=chmod", code: http.StatusBadRequest},
 		{name: "two operations", query: "op=mkdir&op=rename", code: http.StatusBadRequest},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ts, ag, rv := serveFiles(t, tt.denied, interceptor.Funcs{}, srv, runningPod(srv))
+			ts, ag, rv := serveFiles(t, interceptor.Funcs{}, srv, runningPod(srv))
 			resp := do(t, http.MethodPost, ts.URL+base+"plugins/new?"+tt.query, "")
 			if resp.StatusCode != tt.code {
 				t.Fatalf("POST ?%s: %s, want %d", tt.query, resp.Status, tt.code)
@@ -111,7 +104,7 @@ func TestFileOperations(t *testing.T) {
 // conditions of a write reach the agent.
 func TestFileVersions(t *testing.T) {
 	srv := server("srv")
-	ts, ag, _ := serveFiles(t, nil, interceptor.Funcs{}, srv, runningPod(srv))
+	ts, ag, _ := serveFiles(t, interceptor.Funcs{}, srv, runningPod(srv))
 	const u = "/v1/namespaces/t/servers/srv/files/server.properties"
 	if resp := do(t, http.MethodGet, ts.URL+u, ""); resp.StatusCode != http.StatusOK || resp.Header.Get("ETag") != etag {
 		t.Errorf("GET: %s, ETag %q, want %q", resp.Status, resp.Header.Get("ETag"), etag)

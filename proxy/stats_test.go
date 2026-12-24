@@ -88,20 +88,8 @@ func TestStats(t *testing.T) {
 	}
 }
 
-// Stats need get on minecraftservers/stats, checked before anything else;
-// an unknown server is a 404.
-func TestStatsAccess(t *testing.T) {
-	srv := server("srv")
-	ag := &recordingAgent{}
-	s := statsServer(t, ag, map[string]bool{"get minecraftservers/stats": true}, srv, runningPod(srv))
-	if rec := get(t, s, "/v1/namespaces/t/servers/srv/stats"); rec.Code != http.StatusForbidden {
-		t.Errorf("without access: %d %s", rec.Code, rec.Body)
-	}
-	if len(ag.calls) > 0 {
-		t.Errorf("a refused request reached the agent: %v", ag.calls)
-	}
-	s = statsServer(t, ag, nil)
-	if rec := get(t, s, "/v1/namespaces/t/servers/gone/stats"); rec.Code != http.StatusNotFound {
+func TestStatsUnknownServer(t *testing.T) {
+	if rec := get(t, statsServer(t, &recordingAgent{}, nil), "/v1/namespaces/t/servers/gone/stats"); rec.Code != http.StatusNotFound {
 		t.Errorf("an unknown server: %d %s", rec.Code, rec.Body)
 	}
 }

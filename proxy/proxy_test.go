@@ -115,8 +115,7 @@ func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*h
 func serve(t *testing.T, cache client.Client, live client.Reader) (*httptest.Server, *recordingAgent) {
 	t.Helper()
 	ag := &recordingAgent{}
-	c := &reviews{Client: cache, denied: map[string]bool{"delete minecraftservers/files": true}}
-	s := &Server{Client: c, APIReader: live, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag,
+	s := &Server{Client: &reviews{Client: cache}, APIReader: live, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag,
 		Stores: func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) { return presigner{}, nil }}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -186,9 +185,6 @@ func TestConsoleAndFiles(t *testing.T) {
 	if resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/srv/files/plugins/x.yml", ""); resp.StatusCode != http.StatusOK ||
 		resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("files: %s, X-Content-Type-Options %q", resp.Status, resp.Header.Get("X-Content-Type-Options"))
-	}
-	if resp := do(t, http.MethodDelete, ts.URL+"/v1/namespaces/t/servers/srv/files/world", ""); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("a denied request must be refused, got %s", resp.Status)
 	}
 	want := []string{"console 10.1.2.3:8080 " + cmd, "GET 10.1.2.3:8080 /v1/files/plugins/x.yml"}
 	if strings.Join(ag.calls, "|") != strings.Join(want, "|") {
@@ -330,6 +326,49 @@ func TestAuthorization(t *testing.T) {
 				t.Error("an unauthenticated request must not reach the access review")
 			}
 		})
+	}
+}
+
+// Every route needs its verbs on its subresource, a rename both of them. A
+// denial comes before any lookup, so it does not tell whether the server or
+// backup exists, and nothing reaches an agent, a port or an object store.
+func TestDeniedRequests(t *testing.T) {
+	port := listen(t, func(http.ResponseWriter, *http.Request) {})
+	srv := webServer(mapPort(port.port))
+	existing := []client.Object{srv, localPod(srv), completedBackup(), &v1alpha1.MinecraftBackupLocation{Name: "default"}}
+	for _, tt := range []struct{ method, path, denied string }{
+		{http.MethodPost, "servers/srv/console", "create minecraftservers/console"},
+		{http.MethodGet, "servers/srv/logs", "get minecraftservers/logs"},
+		{http.MethodGet, "servers/srv/stats", "get minecraftservers/stats"},
+		{http.MethodGet, "servers/srv/files/world", "get minecraftservers/files"},
+		{http.MethodPut, "servers/srv/files/world", "update minecraftservers/files"},
+		{http.MethodDelete, "servers/srv/files/world", "delete minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=mkdir", "update minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=rename&to=old", "update minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=rename&to=old", "delete minecraftservers/files"},
+		{http.MethodGet, "servers/srv/http/map/", "get minecraftservers/http"},
+		{http.MethodGet, "backups/b1/download", "get minecraftbackups/download"},
+	} {
+		t.Run(tt.method+" "+tt.path+" without "+tt.denied, func(t *testing.T) {
+			for _, objs := range [][]client.Object{existing, nil} {
+				ag := &recordingAgent{}
+				s := statsServer(t, ag, map[string]bool{tt.denied: true}, objs...)
+				s.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) {
+					t.Error("a denied request opened the object store")
+					return presigner{}, nil
+				}
+				req := httptest.NewRequestWithContext(t.Context(), tt.method, "/v1/namespaces/t/"+tt.path, strings.NewReader(`{"command":"stop"}`))
+				req.Header.Set("Authorization", "Bearer t")
+				rec := httptest.NewRecorder()
+				s.Handler().ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden || len(ag.calls) != 0 {
+					t.Errorf("with %d objects: %d %s, agent calls %v; want 403 and none", len(objs), rec.Code, rec.Body, ag.calls)
+				}
+			}
+		})
+	}
+	if n := len(port.requests()); n > 0 {
+		t.Errorf("the server's port saw %d denied requests", n)
 	}
 }
 
@@ -713,13 +752,16 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 }
 
-func TestDownload(t *testing.T) {
-	b := &v1alpha1.MinecraftBackup{Name: "b1", Namespace: "t",
+func completedBackup() *v1alpha1.MinecraftBackup {
+	return &v1alpha1.MinecraftBackup{Name: "b1", Namespace: "t",
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, LocationName: "default",
 			ObjectStore: &v1alpha1.BackupObjectStatus{Key: "t/s/b"}}}
+}
+
+func TestDownload(t *testing.T) {
 	pending := &v1alpha1.MinecraftBackup{Name: "b2", Namespace: "t"}
 	loc := &v1alpha1.MinecraftBackupLocation{Name: "default"}
-	ts, _ := setup(t, b, pending, loc)
+	ts, _ := setup(t, completedBackup(), pending, loc)
 	resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/backups/b1/download", "")
 	var out downloadResponse
 	if err := json.Unmarshal(resp.Body, &out); err != nil || out.URL != "https://s3.example.com/t/s/b" {
