@@ -46,7 +46,7 @@ func TestBlueMapSpec(t *testing.T) {
 			set(o, []any{port("map", "TCP", 9000)}, "spec", "ports")
 		}),
 	} {
-		expectInvalid(t, k8s.Create(t.Context(), u), want)
+		t.Run(want, func(t *testing.T) { expectRejected(t, u, want) })
 	}
 }
 
