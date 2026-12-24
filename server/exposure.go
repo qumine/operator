@@ -166,6 +166,11 @@ func (b *statusBuilder) ports() {
 			"the class does not publish extra ports; Pods in namespace %s reach them on the server's Pod", b.srv.Namespace))
 		return
 	}
+	if b.obs.portsNameTaken {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, fmt.Sprintf(
+			"the ports are not published: a Service named %s exists that does not belong to this server", PortsServiceName(b.srv)))
+		return
+	}
 	svc := b.obs.portsSvc
 	if resolve.ServiceExposure(b.obs.class) != nil {
 		svc = b.obs.svc

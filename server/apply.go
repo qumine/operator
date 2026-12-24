@@ -280,7 +280,7 @@ func (r *Reconciler) reconcilePortsService(ctx context.Context, srv *v1alpha1.Mi
 			return err
 		}
 		if found && !metav1.IsControlledBy(live, srv) {
-			logf.FromContext(ctx).Info("the ports Service's name is taken", "service", svc.Name)
+			obs.portsNameTaken = true
 			return nil
 		}
 		if found {

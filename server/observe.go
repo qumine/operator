@@ -34,6 +34,8 @@ type observed struct {
 	svc          *corev1.Service
 	// portsSvc is the Service that publishes spec.ports beside a gateway.
 	portsSvc *corev1.Service
+	// portsNameTaken means a Service the server does not own has its name.
+	portsNameTaken bool
 
 	// What the StatefulSet's Pod template references.
 	applied           *resolve.Applied

@@ -15,9 +15,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
@@ -528,6 +530,39 @@ func TestPortsServiceMissingFromTheCache(t *testing.T) {
 	}
 	if len(got.Spec.Ports) != 2 || got.Spec.Ports[0].NodePort != 30555 {
 		t.Errorf("ports = %+v, want the allocated node port kept and the new port added", got.Spec.Ports)
+	}
+}
+
+// PortsExposed names the Service that holds the name, and the ports are
+// published once it is gone.
+func TestTakenPortsServiceNameIsReported(t *testing.T) {
+	t.Parallel()
+	c := optest.NewCluster(t, indexes)
+	r := scenarioReconciler(c, &events.FakeRecorder{})
+	r.Client = managedServicesOnly(c.Client)
+	c.Run(&v1alpha1.MinecraftServerList{}, r)
+	c.Fixtures("ports-class", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "ports-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Exposure.Ports = &v1alpha1.ExposurePorts{Type: corev1.ServiceTypeLoadBalancer}
+	})
+	other := &corev1.Service{Namespace: "games", Name: "pv-ports", Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "web", Port: 80}}}}
+	c.MustCreate(other)
+	c.RunningServer("pv", "ports-class", func(s *v1alpha1.MinecraftServer) { s.Spec.Ports = []v1alpha1.ServerPort{voicePort} })
+	s := c.Server("pv")
+	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionPortsExposed, metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending); err != nil {
+		t.Fatal(err)
+	}
+	if msg := optest.Condition(s, v1alpha1.ServerConditionPortsExposed).Message; !strings.Contains(msg, "pv-ports") {
+		t.Errorf("PortsExposed does not name the Service: %q", msg)
+	}
+	res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("pv")})
+	if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > time.Minute {
+		t.Errorf("requeue after %s, %v; no event tells that the name is free", res.RequeueAfter, err)
+	}
+	c.MustDelete(other)
+	c.Settle()
+	if msg := optest.Condition(c.Server("pv"), v1alpha1.ServerConditionPortsExposed).Message; !strings.Contains(msg, "load balancer") {
+		t.Errorf("PortsExposed after the name is free: %q", msg)
 	}
 }
 
