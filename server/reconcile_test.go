@@ -74,6 +74,48 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 	}
 }
 
+// A failed final backup keeps the volume and blocks the deletion, which the
+// server says with the backup's name and the way out. A backup already
+// deleted for a retry is not reported again.
+func TestFailedFinalBackupIsReported(t *testing.T) {
+	srv := optest.NewServer("deleting", "deleting")
+	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
+	class := &v1alpha1.MinecraftServerClass{Name: "deleting",
+		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "deleting", Backups: &v1alpha1.ClassBackups{LocationName: "deleting"}}}
+	pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
+	pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
+	failed := &v1alpha1.MinecraftBackup{Name: FinalBackupName(srv), Namespace: "games", Finalizers: []string{"qumine.io/backup"},
+		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "deleting", ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupFinal},
+		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationFailed}}
+	c := fakeClient(srv, class, pvc, failed)
+	recorder := events.NewFakeRecorder(1)
+	r := &Reconciler{Client: c, APIReader: c, Events: recorder}
+	pass := func() (event string) {
+		t.Helper()
+		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
+			t.Fatal(err)
+		}
+		if !optest.VolumeExists(t, c, pvc.Name) {
+			t.Fatal("the volume was deleted without the server's final backup")
+		}
+		select {
+		case event = <-recorder.Events:
+		default:
+		}
+		return event
+	}
+	if e := pass(); !strings.Contains(e, "Warning FinalBackupBlocked") || !strings.Contains(e, failed.Name) || !strings.Contains(e, "delete that backup") {
+		t.Errorf("event %q; want the failed backup and how to retry", e)
+	}
+	if err := c.Delete(t.Context(), failed); err != nil {
+		t.Fatal(err)
+	}
+	if e := pass(); e != "" {
+		t.Errorf("event %q for a backup that is being deleted", e)
+	}
+}
+
 // A backup the admission policy refuses to let the operator create shows up
 // on the server, instead of a retry only the operator's log reports. The
 // create is still retried, since fixing the policy brings no event.

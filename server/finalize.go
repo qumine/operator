@@ -114,5 +114,9 @@ func (r *Reconciler) finalBackup(ctx context.Context, srv *v1alpha1.MinecraftSer
 			"MinecraftBackup %s is not the server's final backup; the server keeps its volume until that backup is deleted", b.Name)
 		return false, nil
 	}
+	if b.Status.Phase == v1alpha1.OperationFailed && b.DeletionTimestamp.IsZero() {
+		r.Events.Eventf(srv, &b, corev1.EventTypeWarning, "FinalBackupBlocked", "Delete",
+			"the final backup %s failed, so the server keeps its volume; delete that backup to retry, or set spec.backups.finalBackup to false to delete the world without one", b.Name)
+	}
 	return b.Status.Phase == v1alpha1.OperationCompleted, nil
 }
