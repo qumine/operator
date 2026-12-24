@@ -94,7 +94,7 @@ spec:
 `
 
 func TestMinecraftServerModsOnLoaders(t *testing.T) {
-	for i, software := range []string{"Fabric", "Forge", "NeoForge"} {
+	for i, software := range []string{"Fabric", "Quilt", "Forge", "NeoForge"} {
 		t.Run(software, func(t *testing.T) {
 			mustCreate(t, variant(t, validServer, fmt.Sprintf("srv-mods-%d", i), func(o map[string]any) {
 				set(o, software, "spec", "software", "type")
@@ -117,7 +117,7 @@ var validModpack = map[string]any{
 }
 
 func TestMinecraftServerModpack(t *testing.T) {
-	for i, software := range []string{"Fabric", "Forge", "NeoForge"} {
+	for i, software := range []string{"Fabric", "Quilt", "Forge", "NeoForge"} {
 		t.Run(software, func(t *testing.T) {
 			u := mustCreate(t, variant(t, validServer, fmt.Sprintf("srv-modpack-%d", i), func(o map[string]any) {
 				set(o, software, "spec", "software", "type")
