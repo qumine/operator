@@ -4,7 +4,7 @@
 
 Each `MinecraftRuntimeCatalog` entry names a game, version, world data version and image digest. Mod loaders also pin `loaderVersion`. The same digest can serve several games. The effective Pod config includes the game selection so changing it still follows the update policy. For a shared download cache, [configure the operator chart](helm.md#runtime-downloads).
 
-Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. The optional `spec.bedrock` translator below is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
+Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. Native servers take no JVM settings or Java addons. The optional `spec.bedrock` translator below is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
 
 ## Java heap sizing
 
@@ -61,7 +61,7 @@ The operator records the successful result in `status.checkedRuntime`, tied to a
 
 ## Server ZIP imports
 
-Use QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
+`ServerZip` packs need QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
 
 For a direct HTTPS download, supply the pack author's exact Minecraft version, loader and loader version. Pin the checksum of the whole ZIP. This example shows fields under `MinecraftServer.spec`.
 
