@@ -61,28 +61,24 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if extra != nil {
 		ingress = append(ingress, *extra)
 	}
-	var published, http []networkingv1.NetworkPolicyPort
 	if ns := opts.ServerMetricsNamespace; ns != "" {
 		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{
 			From:  []networkingv1.NetworkPolicyPeer{{NamespaceSelector: sandbox.NamespaceSelector(ns), PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"qumine.io/scrape": "true"}}}},
 			Ports: []networkingv1.NetworkPolicyPort{sandbox.Port(resolve.ServerMetricsPort, corev1.ProtocolTCP)},
 		})
 	}
-	for _, p := range srv.Spec.Ports {
-		// Never widen access while a port change waits for a new Pod.
-		if opts.ServerMetricsNamespace != "" && p.Port == resolve.ServerMetricsPort {
-			continue
+	policyPorts := func(ports []v1alpha1.ServerPort) []networkingv1.NetworkPolicyPort {
+		var out []networkingv1.NetworkPolicyPort
+		for _, p := range ports {
+			// Never widen access while a port change waits for a new Pod.
+			if opts.ServerMetricsNamespace != "" && p.Port == resolve.ServerMetricsPort {
+				continue
+			}
+			out = append(out, sandbox.Port(int(p.Port), corev1.Protocol(p.Protocol)))
 		}
-		port := sandbox.Port(int(p.Port), corev1.Protocol(p.Protocol))
-		if p.AppProtocol == "" {
-			published = append(published, port)
-		}
+		return out
 	}
-	for _, p := range resolve.HTTPPorts(srv) {
-		if opts.ServerMetricsNamespace == "" || p.Port != resolve.ServerMetricsPort {
-			http = append(http, sandbox.Port(int(p.Port), corev1.ProtocolTCP))
-		}
-	}
+	published, http := policyPorts(publishedPorts(srv)), policyPorts(resolve.HTTPPorts(srv))
 	if len(published) > 0 {
 		rule := networkingv1.NetworkPolicyIngressRule{Ports: published}
 		if !portsExposed(class) {
