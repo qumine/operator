@@ -188,15 +188,7 @@ func WithoutJob(objs []client.Object) []client.Object {
 // SavesLeftOff reports whether the last call a server's agent got paused
 // its saves.
 func SavesLeftOff(cmds []string) bool {
-	for _, cmd := range slices.Backward(cmds) {
-		switch cmd {
-		case "resume":
-			return false
-		case "pause":
-			return true
-		}
-	}
-	return false
+	return len(cmds) > 0 && cmds[len(cmds)-1] == "pause"
 }
 
 // FailingReads is a fake API with the snapshot API, failing every read of
