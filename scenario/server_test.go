@@ -263,8 +263,8 @@ func TestServerLifecycle(t *testing.T) {
 }
 
 // TestCRDDefaultsAgreeWithResolve checks that the API server's defaults
-// resolve as resolve's own do: those cover objects written before a default
-// existed.
+// resolve as resolve's own do: those cover objects that did not pass through
+// the API server and installed CRDs without a default.
 func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
 	name, cls := unique("defaults"), unique("defaults-class")
 	fixtures(t, cls, false)
