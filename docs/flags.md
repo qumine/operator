@@ -59,10 +59,7 @@ The operator updates the NetworkPolicy of existing servers without restarting th
 
 | Flag | Default | Options |
 | --- | --- | --- |
-| `--zap-devel` | false | Development defaults to console output, debug level and stacks from warning. |
 | `--zap-encoder` | json | `json` or `console` |
 | `--zap-log-level` | info | `debug`, `info`, `error`, `panic` or positive verbosity |
-| `--zap-stacktrace-level` | error | `info`, `error` or `panic` |
-| `--zap-time-encoding` | RFC 3339 | `epoch`, `millis`, `nanos`, `iso8601`, `rfc3339` or `rfc3339nano` |
 
 Use `--help` for binary usage. The internal `verify` Job command takes no arguments.
