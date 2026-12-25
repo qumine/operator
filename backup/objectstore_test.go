@@ -573,11 +573,15 @@ func TestBackupOfAVolumeOverTheUploadLimit(t *testing.T) {
 func TestUploadOrigin(t *testing.T) {
 	parts := []string{"https://bucket.example:9443/part?partNumber=1&sig=one", "https://bucket.example:9443/part?partNumber=2&sig=two"}
 	if origin, err := uploadOrigin(parts); err != nil || origin != "https://bucket.example:9443" {
-		t.Fatal("expected only the authority")
+		t.Fatalf("uploadOrigin(%q) = %q, %v; want only the authority", parts, origin, err)
 	}
-	for _, invalid := range []string{"https://other.example/part", "http://bucket.example:9443/part", "https://user@bucket.example:9443/part"} {
-		if _, err := uploadOrigin([]string{parts[0], invalid}); err == nil {
-			t.Error("accepted mixed or invalid destinations")
+	for _, invalid := range [][]string{
+		{parts[0], "https://other.example/part"},
+		{"http://bucket.example:9443/part"},
+		{"https://user@bucket.example:9443/part"},
+	} {
+		if origin, err := uploadOrigin(invalid); err == nil {
+			t.Errorf("uploadOrigin(%q) = %q, want an error", invalid, origin)
 		}
 	}
 }
