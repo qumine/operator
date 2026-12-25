@@ -2,7 +2,7 @@
 const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 ---
 <a class="wordmark" href={siteTitleHref} aria-label={siteTitle}>
-  <img src={import.meta.env.BASE_URL + 'images/operator-icon.png'} alt="" width="36" height="36" />
+  <img src="/images/operator-icon.png" alt="" width="36" height="36" />
   <span translate="no">QuMine <b>Operator</b></span>
 </a>
 <style>

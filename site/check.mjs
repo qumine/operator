@@ -83,9 +83,9 @@ for (const [page, href] of links) {
   if (url.origin !== site.origin) continue;
   const fragment = decodeURIComponent(url.hash.slice(1));
   url.hash = url.search = '';
-  const file = decodeURIComponent(url.pathname.slice(site.pathname.length));
+  const file = decodeURIComponent(url.pathname.slice(1));
   const ids = anchors.get(url.href);
-  if (!url.pathname.startsWith(site.pathname) || (ids ? fragment && !ids.has(fragment) : !file || !existsSync('dist/' + file))) {
+  if (ids ? fragment && !ids.has(fragment) : !file || !existsSync('dist/' + file)) {
     missing.add(page + ' → ' + href);
   }
 }
