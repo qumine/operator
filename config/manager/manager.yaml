@@ -110,7 +110,7 @@ spec:
 # (see rbac/user-roles.yaml). Clients trust ca.crt from the ConfigMap
 # qumine-operator-proxy-ca and connect to
 # https://qumine-operator-proxy.qumine-system.svc:8443, unless the operator
-# serves a certificate of your own (--proxy-cert-dir, see the README).
+# serves a certificate of your own (--proxy-cert-dir, see docs/proxy.md).
 apiVersion: v1
 kind: Service
 metadata:
