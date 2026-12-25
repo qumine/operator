@@ -117,10 +117,11 @@ func TestRestoreRollbackReadsTheCommitPoint(t *testing.T) {
 	}
 }
 
-// A restore writes only into a volume the operator created for it: a claim
-// its metadata names, or a new one standing in for the filled volume, is
-// never filled, recorded or switched in, which would overwrite the server's
-// data or replace it by an empty volume. Nor is one its Job failed to fill.
+// A restore writes only into a volume the operator created for it. A volume
+// of its name that is not, or a new one standing in for the filled volume,
+// is never filled, recorded or switched in, which would replace the
+// server's data by other data or an empty volume. Nor is one its Job failed
+// to fill.
 func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 	objects := func(t *testing.T, withJob bool, mutate func(rs *v1alpha1.MinecraftRestore, restored *corev1.PersistentVolumeClaim) []client.Object) (*v1alpha1.MinecraftRestore, client.Client) {
 		srv, rs, objs := restoreObjects(t)
@@ -167,11 +168,8 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 		}
 	}
 
-	t.Run("a forged claim annotation", func(t *testing.T) {
-		rs, c := objects(t, false, func(rs *v1alpha1.MinecraftRestore, _ *corev1.PersistentVolumeClaim) []client.Object {
-			rs.Annotations = map[string]string{"qumine.io/restore-claim": "committing-data"}
-			return nil
-		})
+	t.Run("a volume the restore creates", func(t *testing.T) {
+		rs, c := objects(t, false, func(*v1alpha1.MinecraftRestore, *corev1.PersistentVolumeClaim) []client.Object { return nil })
 		drive(t, c, rs)
 		untouched(t, c, rs)
 		var restoreJob batchv1.Job
