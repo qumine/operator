@@ -38,10 +38,10 @@ const (
 // MinecraftBackup is a consistent backup of a server's data directory,
 // stored in the MinecraftBackupLocation its server's class names when the
 // backup starts. Running servers are backed up without stopping them,
-// except Folia, which cannot pause saves: a running Folia server is backed
-// up from its volume once it stops or sleeps. A restart is not enough, as
-// the new Pod uses the volume right away; stop the server to back it up
-// now.
+// except Folia, native Bedrock and Pumpkin, whose saves cannot be paused: a
+// backup of one of these waits until the server stops or sleeps, and is taken
+// from the stopped volume. A restart is not enough, as the new Pod uses
+// the volume right away; stop the server to back it up now.
 //
 // Backups are not owned by their server: they outlive it and are deleted,
 // with their stored data, when status.expirationTime passes, when
