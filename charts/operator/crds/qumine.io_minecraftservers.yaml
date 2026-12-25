@@ -1477,10 +1477,10 @@ spec:
                 && !has(self.access) && (!has(self.addons) || size(self.addons)==0)
                 && (!has(self.configs) || size(self.configs)==0))'
             - message: Bedrock and Pumpkin have no JVM settings to override
-              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || !has(self.jvm)
-                || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75)
-                && self.jvm.garbageCollector == ''G1'' && (!has(self.jvm.systemProperties)
-                || size(self.jvm.systemProperties) == 0))'
+              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || ((!has(self.jvm.heapPercentage)
+                || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector ==
+                ''G1'' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties)
+                == 0))'
             - message: Bedrock supports Survival, Creative and Adventure as default
                 modes and cannot create hardcore worlds
               rule: self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore)
