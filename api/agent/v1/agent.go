@@ -24,8 +24,8 @@
 // # Endpoints
 //
 //	GET    /healthz             200 while the agent runs.
-//	GET    /readyz              200 while the server accepts players (a
-//	                            status ping on localhost:25565 succeeds).
+//	GET    /readyz              200 while the server accepts players (a Java
+//	                            status ping or a valid Bedrock server card).
 //	GET    /v1/status           Status, with the container's resources
 //	                            and the in-game access changes.
 //	POST   /v1/console          ConsoleRequest; 204 once written to the
@@ -90,9 +90,9 @@
 // rejects absolute paths and "..", also in a rename's "to". ".qumine"
 // holds the agent's state: PUT, DELETE and POST at or under it get 403,
 // also through symbolic links, and so does a rename to it. Under "run",
-// PUT, DELETE and POST get 409 until the bootstrap is done. In every mode
-// they get 409 while the volume holds an unfinished restore, which the
-// next start clears.
+// PUT, DELETE and POST get 409 until the runtime, content and settings are
+// in place. In every mode they get 409 while the volume holds an unfinished
+// restore, which the next start clears.
 //
 // # File versions
 //
@@ -287,7 +287,7 @@ type Status struct {
 type Installation struct {
 	Phase          string    `json:"phase"`
 	PhaseStartedAt time.Time `json:"phaseStartedAt"`
-	// Cache is empty until checked, then empty, mismatch, or verified.
+	// Cache is absent until checked, then empty, partial, mismatch or verified.
 	Cache string `json:"cache,omitempty"`
 	// Source is cache, direct, or mirror for the game artifacts.
 	Source string `json:"source,omitempty"`
@@ -439,9 +439,9 @@ type ConsoleRequest struct {
 // its final key; the agent never sees credentials.
 //
 // The archive is a tar stream compressed with zstd (.tar.zst) whose root is
-// the data directory, without caches the runtime recreates (logs/, cache/,
-// libraries/, versions/, crash-reports/, plugins/.paper-remapped/,
-// lost+found/, *.lock). A running server is archived between "save-off" +
+// the data directory, without logs, crash reports, caches the runtime or its
+// loader rebuilds, scratch space and lock files (docs/jobs.md of the server
+// lists them). A running server is archived between "save-off" +
 // "save-all flush" (after the save completed) and "save-on", so the world
 // on disk is consistent and the server keeps running. Folia has no
 // save-all, so a live backup of a Folia server fails (saving is turned back
@@ -545,9 +545,9 @@ type JobRequest struct {
 }
 
 // RestoreRequest downloads an archive, verifies it and extracts it into the
-// data directory, which must be empty. Formats (.zip, .tar.gz, .tar.zst)
-// are detected from the content; zstd frames may use a window of at most
-// 32 MiB, so archives made with "zstd --long" or "--ultra -21"/"-22" are
+// data directory, which must be empty. Formats (.zip, .tar, .tar.gz,
+// .tar.zst) are detected from the content; zstd frames may use a window of at
+// most 32 MiB, so archives made with "zstd --long" or "--ultra -21"/"-22" are
 // refused. Entries that would escape the data directory, links pointing
 // out of it, and devices are rejected. A single
 // top-level directory that contains server.properties is stripped, so
@@ -603,7 +603,7 @@ type WorldInfo struct {
 	// there is no world.
 	DataVersion int32 `json:"dataVersion"`
 	// SoftwareType is the software the data was last used with, detected
-	// from its configuration files (Paper also covers Purpur and Folia),
-	// empty when unknown.
+	// from the files in it (Paper stands for every server with Bukkit's
+	// world layout), empty when unknown.
 	SoftwareType string `json:"softwareType,omitempty"`
 }
