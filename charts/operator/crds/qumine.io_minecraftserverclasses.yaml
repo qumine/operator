@@ -294,8 +294,7 @@ spec:
                         type: object
                         x-kubernetes-validations:
                         - message: bedrockParentRef must set namespace
-                          rule: has(self.__namespace__) && size(self.__namespace__)
-                            > 0
+                          rule: has(self.__namespace__)
                         - message: bedrockParentRef must reference a Gateway
                           rule: self.group == 'gateway.networking.k8s.io' && self.kind
                             == 'Gateway'
@@ -469,8 +468,7 @@ spec:
                         type: object
                         x-kubernetes-validations:
                         - message: parentRef must set namespace
-                          rule: has(self.__namespace__) && size(self.__namespace__)
-                            > 0
+                          rule: has(self.__namespace__)
                         - message: parentRef must reference a Gateway
                           rule: self.group == 'gateway.networking.k8s.io' && self.kind
                             == 'Gateway'

@@ -200,7 +200,7 @@ type ExposureGateway struct {
 	// gateway.networking.k8s.io/gateway-name=<Gateway name> reach the game
 	// port.
 	// +required
-	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__) && size(self.__namespace__) > 0`,message="parentRef must set namespace"
+	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__)`,message="parentRef must set namespace"
 	// +kubebuilder:validation:XValidation:rule=`self.group == 'gateway.networking.k8s.io' && self.kind == 'Gateway'`,message="parentRef must reference a Gateway"
 	// +kubebuilder:validation:XValidation:rule=`has(self.sectionName)`,message="parentRef must select a listener with sectionName"
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="parentRef must select its listener by sectionName, not port"
@@ -210,7 +210,7 @@ type ExposureGateway struct {
 	// name and sectionName, optionally on a separate Gateway. Set this
 	// or bedrockSectionName. Native Bedrock attaches only to this listener.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__) && size(self.__namespace__) > 0`,message="bedrockParentRef must set namespace"
+	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__)`,message="bedrockParentRef must set namespace"
 	// +kubebuilder:validation:XValidation:rule=`self.group == 'gateway.networking.k8s.io' && self.kind == 'Gateway'`,message="bedrockParentRef must reference a Gateway"
 	// +kubebuilder:validation:XValidation:rule=`has(self.sectionName)`,message="bedrockParentRef must select a listener with sectionName"
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="bedrockParentRef must select its listener by sectionName, not port"
