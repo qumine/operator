@@ -640,19 +640,17 @@ func TestDueSlotStopsWithoutAnOccurrence(t *testing.T) {
 		})
 	}
 
-	synctest.Test(t, func(t *testing.T) {
-		srv := optest.NewServer("feb30", "feb30")
-		srv.Spec.Backups = &v1alpha1.BackupPolicy{Schedule: "0 0 30 2 *"}
-		class := &v1alpha1.MinecraftServerClass{Spec: v1alpha1.MinecraftServerClassSpec{Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
-		r := &Reconciler{Client: fakeClient(srv)}
-		res, err := r.scheduleBackups(t.Context(), srv, class, nil, "", true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.violation == nil || res.violation.Reason != v1alpha1.ServerReasonInvalidSchedule || res.next != nil {
-			t.Errorf("violation %+v, next %v; want InvalidSchedule and no next time", res.violation, res.next)
-		}
-	})
+	srv := optest.NewServer("feb30", "feb30")
+	srv.Spec.Backups = &v1alpha1.BackupPolicy{Schedule: "0 0 30 2 *"}
+	class := &v1alpha1.MinecraftServerClass{Spec: v1alpha1.MinecraftServerClassSpec{Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
+	r := &Reconciler{Client: fakeClient(srv)}
+	res, err := r.scheduleBackups(t.Context(), srv, class, nil, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.violation == nil || res.violation.Reason != v1alpha1.ServerReasonInvalidSchedule || res.next != nil {
+		t.Errorf("violation %+v, next %v; want InvalidSchedule and no next time", res.violation, res.next)
+	}
 }
 
 // A pass applies an object only when the API server may not hold what the
@@ -704,22 +702,20 @@ func TestUnchangedAppliesAreSkipped(t *testing.T) {
 // A start is counted once, even when the StatefulSet write that records
 // its session failed and the next pass sees the old session again.
 func TestStartsCountOnceAfterAFailedWrite(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := &Reconciler{}
-		srv := optest.NewServer("counted", "counted")
-		srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-		pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
-		var usage *v1alpha1.UsageStatus
-		for range 2 {
-			if u, _, _ := r.accountUsage(srv, pod, ""); u != nil {
-				usage = u
-			}
+	r := &Reconciler{}
+	srv := optest.NewServer("counted", "counted")
+	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	var usage *v1alpha1.UsageStatus
+	for range 2 {
+		if u, _, _ := r.accountUsage(srv, pod, ""); u != nil {
+			usage = u
 		}
-		if usage == nil || usage.Starts != 1 {
-			t.Errorf("usage = %+v, want one start", usage)
-		}
-	})
+	}
+	if usage == nil || usage.Starts != 1 {
+		t.Errorf("usage = %+v, want one start", usage)
+	}
 }
 
 // The poller ticks while passes run, so a tick or a pass can hold a clock
