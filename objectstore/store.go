@@ -468,9 +468,6 @@ func (s *S3) List(ctx context.Context, prefix string, fn func(Object) error) err
 }
 
 func isNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
 	code := minio.ToErrorResponse(err).Code
 	return code == "NoSuchKey" || code == "NoSuchUpload" || code == "NotFound"
 }
