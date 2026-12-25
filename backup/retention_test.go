@@ -44,7 +44,7 @@ func TestExpiration(t *testing.T) {
 		{name: "retainUntil", trigger: v1alpha1.BackupManual, retainUntil: 2 * time.Hour, want: 2 * time.Hour},
 		{name: "the earlier of retainUntil and the retention", trigger: v1alpha1.BackupBeforeUpdate, retainUntil: 72 * time.Hour, want: 48 * time.Hour},
 		{name: "the class's final retention", trigger: v1alpha1.BackupFinal, want: 240 * time.Hour},
-		{name: "a failed backup is kept a week", trigger: v1alpha1.BackupManual, failed: true, want: failedRetention},
+		{name: "a failed backup is kept a week", trigger: v1alpha1.BackupManual, failed: true, want: 7 * 24 * time.Hour},
 		{name: "an orphaned backup is kept for the final retention", trigger: v1alpha1.BackupManual, orphaned: time.Hour, want: 241 * time.Hour},
 	}
 	for _, tt := range tests {
