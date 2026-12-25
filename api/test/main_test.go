@@ -1,6 +1,7 @@
 // Package test installs the generated CRDs into a real kube-apiserver
 // (envtest) and checks that the schemas, defaults and CEL rules behave as
-// documented. Run it with `make test`.
+// documented. Run it with `make test`, or with -count=1 by hand: Go's test
+// cache notices neither a changed CRD nor another Kubernetes version.
 package test
 
 import (
