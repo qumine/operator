@@ -1724,8 +1724,8 @@ spec:
                       type: string
                     port:
                       description: |-
-                        port players enter after the hostname. Clients omit it when it is
-                        25565.
+                        port players enter after the hostname. Java players can leave out
+                        25565. Bedrock uses the port for both TCP and UDP, normally 19132.
                       format: int32
                       maximum: 65535
                       minimum: 1
@@ -1799,8 +1799,8 @@ spec:
                       type: string
                     port:
                       description: |-
-                        port players enter after the hostname. Clients omit it when it is
-                        25565.
+                        port players enter after the hostname. Java players can leave out
+                        25565. Bedrock uses the port for both TCP and UDP, normally 19132.
                       format: int32
                       maximum: 65535
                       minimum: 1

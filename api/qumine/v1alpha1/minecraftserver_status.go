@@ -566,8 +566,8 @@ type ServerAddress struct {
 	// +kubebuilder:validation:MaxLength=253
 	Hostname string `json:"hostname"`
 
-	// port players enter after the hostname. Clients omit it when it is
-	// 25565.
+	// port players enter after the hostname. Java players can leave out
+	// 25565. Bedrock uses the port for both TCP and UDP, normally 19132.
 	// +required
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
