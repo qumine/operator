@@ -123,7 +123,7 @@ func ask(ctx context.Context, p queue.SavePause, send func(context.Context) erro
 	case !timedOut(err):
 		logf.FromContext(ctx).Error(err, "pausing saves")
 	}
-	return fmt.Errorf("%w: %w", errSaveUnanswered, err)
+	return errSaveUnanswered
 }
 
 var errSaveUnanswered = errors.New("the server has not answered yet")
@@ -171,7 +171,7 @@ func (r *Reconciler) resumeSaves(ctx context.Context, b *v1alpha1.MinecraftBacku
 			}
 			res, err := r.AgentClient.ResumeSaves(ctx, ep, string(b.UID))
 			if timedOut(err) {
-				return queue.SavePause{}, fmt.Errorf("%w: %w", errSavesPending, err)
+				return queue.SavePause{}, errSavesPending
 			}
 			if err != nil && !errors.Is(err, agent.ErrNotFound) {
 				return queue.SavePause{}, fmt.Errorf("resuming saves: %w", err)
