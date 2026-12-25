@@ -15,6 +15,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -76,13 +77,7 @@ func (r *Reconciler) beforeUpdatePhase(ctx context.Context, srv *v1alpha1.Minecr
 		return "", "", err
 	}
 	if !found {
-		b = &v1alpha1.MinecraftBackup{
-			Name: key.Name, Namespace: key.Namespace,
-			Labels: workload.Selector(srv),
-			Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID),
-				Trigger: v1alpha1.BackupBeforeUpdate},
-		}
-		if err := r.Create(ctx, b); kube.Refused(err) {
+		if err := r.Create(ctx, queue.Backup(srv, key.Name, v1alpha1.BackupBeforeUpdate)); kube.Refused(err) {
 			return v1alpha1.OperationFailed, err.Error(), nil
 		} else if err != nil {
 			return "", "", err

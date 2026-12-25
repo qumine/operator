@@ -18,7 +18,6 @@ import (
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
-	"github.com/qumine/operator/workload"
 )
 
 const defaultKeep = 7
@@ -61,13 +60,7 @@ func (r *Reconciler) scheduleBackups(ctx context.Context, srv *v1alpha1.Minecraf
 	}
 	if due, ok := dueSlot(sched, last, now); ok {
 		if initialized && !scheduledBackupWaiting(backups) {
-			b := &v1alpha1.MinecraftBackup{
-				Name: fmt.Sprintf("%s-scheduled-%d", srv.Name, due.Unix()), Namespace: srv.Namespace,
-				Labels: workload.Selector(srv),
-				Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID),
-					Trigger: v1alpha1.BackupScheduled},
-			}
-			err := r.Create(ctx, b)
+			err := r.Create(ctx, queue.Backup(srv, fmt.Sprintf("%s-scheduled-%d", srv.Name, due.Unix()), v1alpha1.BackupScheduled))
 			if kube.Refused(err) && !apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
 				res.refused = err.Error()
 			} else if err != nil && !apierrors.IsAlreadyExists(err) {

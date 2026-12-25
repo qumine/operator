@@ -18,6 +18,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/serverclass"
 	"github.com/qumine/operator/workload"
 )
@@ -91,12 +92,7 @@ func (r *Reconciler) finalBackup(ctx context.Context, srv *v1alpha1.MinecraftSer
 	var b v1alpha1.MinecraftBackup
 	err := r.Get(ctx, key, &b)
 	if apierrors.IsNotFound(err) {
-		b = v1alpha1.MinecraftBackup{
-			Name: key.Name, Namespace: key.Namespace,
-			Labels: workload.Selector(srv),
-			Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name),
-				ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupFinal},
-		}
+		b = *queue.Backup(srv, key.Name, v1alpha1.BackupFinal)
 		err = r.Create(ctx, &b)
 		if apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
 			logf.FromContext(ctx).Info("namespace is terminating; no final backup is taken")

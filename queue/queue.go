@@ -18,6 +18,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/workload"
 )
 
 type Operation struct {
@@ -212,6 +213,15 @@ var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftRestore{}, Field: ServerUIDIndex, Extract: func(o client.Object) []string {
 		return []string{string(o.(*v1alpha1.MinecraftRestore).Spec.ServerUID)}
 	}},
+}
+
+// Backup is a backup of srv the operator takes for trigger. It is pinned to
+// srv's UID, so a server recreated under the name never picks it up.
+func Backup(srv *v1alpha1.MinecraftServer, name string, trigger v1alpha1.BackupTrigger) *v1alpha1.MinecraftBackup {
+	return &v1alpha1.MinecraftBackup{
+		Name: name, Namespace: srv.Namespace, Labels: workload.Selector(srv),
+		Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID), Trigger: trigger},
+	}
 }
 
 // AnnotationSafetyBackupOf on a safety backup holds its restore's UID.
