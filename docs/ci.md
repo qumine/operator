@@ -16,7 +16,7 @@ Pull requests and merge groups run four checks in parallel. None has a path filt
 
 | Check | What runs |
 | --- | --- |
-| `Lint` | Action pins, clean module checksums, workflow and Go lint, module tidy, generated files and vet |
+| `Lint` | Action pins, clean module checksums, workflow and Go lint, module tidy and generated files |
 | `Test` | Full suite with the race detector on 1.37 and the API, integration and standalone suites without it on 1.35 and 1.36 |
 | `Build` | Operator build, Helm, install bundle, GoReleaser and signed tag checks |
 | `Docs` | Documentation site and its links |
