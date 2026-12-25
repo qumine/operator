@@ -47,7 +47,7 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 		SecurityContext: sandbox.RestrictedContainerSecurity(),
 		VolumeMounts:    []corev1.VolumeMount{{Name: "geyser-tmp", MountPath: "/tmp"}},
 	}
-	if slices.ContainsFunc(env, func(v corev1.EnvVar) bool { return v.Name == "GEYSER_JAVA_AUTH_TYPE" && v.Value == "floodgate" }) {
+	if slices.ContainsFunc(env, func(v corev1.EnvVar) bool { return v.Name == envGeyserAuthType && v.Value == "floodgate" }) {
 		dir := "plugins/floodgate"
 		if a.Runtime.Type.ModLoader() {
 			dir = "config/floodgate"
@@ -55,7 +55,7 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: "data", MountPath: "/floodgate", SubPath: dir, ReadOnly: true})
 	}
 	if a.Server.ProxyProtocol == runtimev1.ProxyProtocolV2 {
-		c.Env = append(c.Env, corev1.EnvVar{Name: "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL", Value: "true"})
+		c.Env = append(c.Env, corev1.EnvVar{Name: envGeyserHAProxy, Value: "true"})
 	}
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "geyser-tmp", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("1Gi"))}})
 	pod.Containers = append(pod.Containers, c)
