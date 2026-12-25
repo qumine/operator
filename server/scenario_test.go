@@ -537,8 +537,6 @@ func TestResolvePackBeforeFirstStart(t *testing.T) {
 	}
 }
 
-// Hosting opts into mandatory recovery points. Standalone servers using
-// this same class may still elect to run without backup storage.
 // Saving the first world turns the check on without an edit. A class that
 // applies platform changes immediately must not restart the server for it.
 func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
@@ -577,6 +575,8 @@ func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
 	}
 }
 
+// requireBeforeUpdate on a class without backup storage holds the update; the
+// server keeps running.
 func TestRequiredBackupHoldsTheRunningVersion(t *testing.T) {
 	t.Parallel()
 	c := scenario(t)

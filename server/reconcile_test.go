@@ -252,11 +252,6 @@ func TestStatusPlayersFollowTheProcess(t *testing.T) {
 	}
 }
 
-// A blocked server leaves its StatefulSet as it is, unless the template's
-// configuration is missing or was edited: the StatefulSet controller would
-// start that template again, so it is stopped, its route answers joins as
-// stopped, and it says why. A restore stops it whatever its configuration,
-// and its route answers as stopped too.
 // A class can drop its Bedrock listener after the server was published. A
 // restore must still hold the server, and the route keeps its references.
 func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
@@ -329,6 +324,9 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 	}
 }
 
+// A blocked server is stopped only when its template's configuration is
+// missing or was edited, and its route then answers failed. A restore always
+// stops it, and its route answers restoring.
 func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 	srv := optest.NewServer("blocked", "blocked")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
