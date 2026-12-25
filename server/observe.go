@@ -14,7 +14,6 @@ import (
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
@@ -191,18 +190,8 @@ func AppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.Minecraft
 		return nil, "", nil
 	}
 	var applied resolve.Applied
-	// The requested count is only a capacity hint. The stored version may
-	// differ, for example when a managed addon replaced a legacy plugin.
-	if n := len(srv.Spec.Addons); n > 0 && srv.Status.AppliedGeneration == srv.Generation {
-		applied.Server.Addons = make([]runtimev1.Addon, 0, n)
-	}
 	if json.Unmarshal(raw, &applied) != nil {
 		return nil, "", nil
-	}
-	// Unmarshal replaces an explicit [] with a new empty slice. Only an
-	// omitted field leaves the empty preallocated slice untouched.
-	if len(applied.Server.Addons) == 0 && cap(applied.Server.Addons) > 0 {
-		applied.Server.Addons = nil
 	}
 	return &applied, hash, nil
 }

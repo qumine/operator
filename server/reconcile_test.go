@@ -1244,28 +1244,3 @@ func TestStatusResponseDoesNotChangeBorrowedServer(t *testing.T) {
 		t.Fatal("the response must refresh the working copy alone")
 	}
 }
-
-func TestAppliedAddonsFollowStoredConfig(t *testing.T) {
-	srv := optest.Server()
-	srv.Generation, srv.Status.AppliedGeneration = 1, 1
-	srv.Spec.Addons = []v1alpha1.Addon{{Name: "requested"}}
-	for _, raw := range []string{
-		`{"server":{}}`,
-		`{"server":{"addons":null}}`,
-		`{"server":{"addons":[]}}`,
-		`{"server":{"addons":[{"name":"one"},{"name":"two"}]}}`,
-	} {
-		var want resolve.Applied
-		if err := json.Unmarshal([]byte(raw), &want); err != nil {
-			t.Fatal(err)
-		}
-		hash := resolve.HashOf([]byte(raw))
-		cm := &corev1.ConfigMap{Namespace: srv.Namespace, Name: ConfigName(srv, hash), Data: map[string]string{ConfigFile: raw}}
-		sts := &appsv1.StatefulSet{}
-		sts.Spec.Template.Annotations = map[string]string{AnnotationConfigHash: hash}
-		got, _, err := AppliedConfig(t.Context(), fakeClient(cm), srv, sts)
-		if err != nil || got == nil || !reflect.DeepEqual(got.Server.Addons, want.Server.Addons) {
-			t.Fatalf("stored addons changed when reading %s: %v", raw, err)
-		}
-	}
-}
