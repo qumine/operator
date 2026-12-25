@@ -1,7 +1,5 @@
 /node_modules/
 /.astro/
 /dist/
-/src/content/docs/*.md
-!/src/content/docs/index.md
 /public/downloads/
 /public/images/
