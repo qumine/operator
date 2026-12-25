@@ -17,7 +17,6 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
-	"github.com/qumine/operator/optest"
 )
 
 type countingAgents struct {
@@ -122,8 +121,7 @@ func TestTicksNeedTheAgentsAnswer(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := &Reconciler{}
-				srv := optest.NewServer("crashed", "crashed")
-				srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+				srv := identifiedServer("crashed")
 				pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
 					ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
 				usage, session, _ := r.accountUsage(srv, pod, "")

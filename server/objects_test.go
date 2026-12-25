@@ -310,8 +310,7 @@ func accessGeneration(t *testing.T, cm *corev1.ConfigMap) int64 {
 // replaced: an agent that missed that change (kubelet syncs lazily) would
 // not re-assert the lists.
 func TestAccessGenerationFromCurrentConfigMap(t *testing.T) {
-	srv := optest.NewServer("stamped", "stamped")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("stamped")
 	srv.Generation = 3
 	srv.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: true}}
 	old, _, err := AccessConfigMap(srv, nil)

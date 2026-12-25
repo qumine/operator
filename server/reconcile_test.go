@@ -46,8 +46,7 @@ import (
 // same server, say) never stands in for it: the conflict is reported and
 // the volume kept.
 func TestFinalBackupIsTheServersOwn(t *testing.T) {
-	srv := optest.NewServer("deleting", "deleting")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("deleting")
 	srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 	class := &v1alpha1.MinecraftServerClass{Name: "deleting",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "deleting", Backups: &v1alpha1.ClassBackups{LocationName: "deleting"}}}
@@ -79,8 +78,7 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 // on the server, instead of a retry only the operator's log reports. The
 // create is still retried, since fixing the policy brings no event.
 func TestRefusedBackupsAreReported(t *testing.T) {
-	srv := optest.NewServer("refused", "refused")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("refused")
 	catalog, class := optest.FixtureObjects("refused", true)
 	class.Spec.Exposure = nil
 	t.Run("scheduled", func(t *testing.T) {
@@ -192,8 +190,7 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 func TestUnresolvedClassKeepsTheWorld(t *testing.T) {
 	for _, terminating := range []bool{false, true} {
 		t.Run(fmt.Sprintf("terminating namespace %v", terminating), func(t *testing.T) {
-			srv := optest.NewServer("pruned", "pruned")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+			srv := identifiedServer("pruned")
 			srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 			pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 			pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
@@ -254,8 +251,7 @@ func TestStatusPlayersFollowTheProcess(t *testing.T) {
 // A class can drop its Bedrock listener after the server was published. A
 // restore must still hold the server, and the route keeps its references.
 func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
-	srv := optest.NewServer("bedrock", "bedrock")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("bedrock")
 	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.30.5"}
 	srv.Spec.Hostnames = []gwapiv1.PreciseHostname{"bedrock.play.example.com"}
 	parent := gwapiv1.ParentReference{Name: "minecraft"}
@@ -318,8 +314,7 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 // missing or was edited, and its route then answers failed. A restore always
 // stops it, and its route answers restoring.
 func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
-	srv := optest.NewServer("blocked", "blocked")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("blocked")
 	class := &v1alpha1.MinecraftServerClass{Name: "blocked",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "blocked"}}
 	// The catalog no longer offers the server's software, which only a
@@ -427,8 +422,7 @@ func TestObserveFailsOnReadErrors(t *testing.T) {
 // start an image the catalog does not offer. One an older operator wrote,
 // with other fields or another order, still matches the hash it was named by.
 func TestAppliedConfigMatchesItsHash(t *testing.T) {
-	srv := optest.NewServer("forged", "forged")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("forged")
 	applied := &resolve.Applied{
 		Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
 		Server: runtimev1.ServerConfig{EULAAccepted: true, Software: runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.21.4"},
@@ -513,8 +507,7 @@ func TestCopiedPodSettingsFailOnReadErrors(t *testing.T) {
 func TestIdleFilesPodIsReaped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
-		srv := optest.NewServer("browsed", "browsed")
-		srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+		srv := identifiedServer("browsed")
 		srv.Status.Runtime = &v1alpha1.RuntimeStatus{Image: optest.PaperImage}
 		pod := workload.FilesPod(srv, "browsed-data", &corev1.PodSpec{})
 		pod.Annotations = map[string]string{workload.AnnotationLastUsed: now.Add(-4 * time.Minute).Format(time.RFC3339)}
@@ -658,8 +651,7 @@ func TestDueSlotStopsWithoutAnOccurrence(t *testing.T) {
 // edit to a field the operator owns is reverted on the next pass, and a
 // changed object is applied.
 func TestUnchangedAppliesAreSkipped(t *testing.T) {
-	srv := optest.NewServer("skipping", "skipping")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("skipping")
 	patches := 0
 	c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
 		patches++
@@ -703,8 +695,7 @@ func TestUnchangedAppliesAreSkipped(t *testing.T) {
 // its session failed and the next pass sees the old session again.
 func TestStartsCountOnceAfterAFailedWrite(t *testing.T) {
 	r := &Reconciler{}
-	srv := optest.NewServer("counted", "counted")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("counted")
 	pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
 		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
 	var usage *v1alpha1.UsageStatus
@@ -730,8 +721,7 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &Reconciler{}
-			srv := optest.NewServer("ticked", "ticked")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+			srv := identifiedServer("ticked")
 			pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
 				ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
 			var session string
@@ -831,8 +821,7 @@ func TestPlanUpdate(t *testing.T) {
 // under the same name, and a later update to the same configuration (after
 // a restore brought back an older world, say), take their own.
 func TestBeforeUpdateBackupBelongsToOneUpdate(t *testing.T) {
-	srv := optest.NewServer("updating", "updating")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("updating")
 	c := fakeClient(srv)
 	r := &Reconciler{Client: c}
 	phase := func(srv *v1alpha1.MinecraftServer, appliedGeneration int64) v1alpha1.OperationPhase {
@@ -873,8 +862,7 @@ func TestBeforeUpdateBackupBelongsToOneUpdate(t *testing.T) {
 // cache has not seen yet is still trusted, and a template that names the
 // desired hash already runs that configuration: there is no update.
 func TestUnknownConfigurationKeepsTheBackupBeforeUpdate(t *testing.T) {
-	srv := optest.NewServer("unknown", "unknown")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("unknown")
 	class := &v1alpha1.MinecraftServerClass{Name: "unknown",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "unknown", Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
 	older := &resolve.Applied{}
@@ -996,8 +984,7 @@ func TestModpackChangeTakesTheBackupBeforeUpdate(t *testing.T) {
 // pass waits for the cache instead of taking a backup before an update
 // that is already applied.
 func TestStaleStatefulSetTakesNoBackupBeforeUpdate(t *testing.T) {
-	srv := optest.NewServer("lagging", "lagging")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("lagging")
 	catalog, class := optest.FixtureObjects("lagging", true)
 	pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 	pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
@@ -1035,8 +1022,7 @@ func TestStaleStatefulSetTakesNoBackupBeforeUpdate(t *testing.T) {
 func TestBootstrappedServerWithoutItsVolume(t *testing.T) {
 	for _, volumeKept := range []bool{false, true} {
 		t.Run(fmt.Sprintf("volume kept %v", volumeKept), func(t *testing.T) {
-			srv := optest.NewServer("bootstrapped", "bootstrapped")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+			srv := identifiedServer("bootstrapped")
 			srv.Spec.Bootstrap = &v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: "world", UID: "44444444-5555-4666-8777-888888888888"}}
 			rs := &v1alpha1.MinecraftRestore{Name: "bootstrapped-bootstrap", Namespace: "games",
 				Spec:   v1alpha1.MinecraftRestoreSpec{ServerName: "bootstrapped", ServerUID: v1alpha1.UID(srv.UID)},

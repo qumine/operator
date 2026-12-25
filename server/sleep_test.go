@@ -38,8 +38,7 @@ func newSleepCase(token string) sleepCase {
 		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: now}},
 		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", Ready: true,
 			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}}}}}
-	srv := optest.NewServer("asked", "asked")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("asked")
 	srv.Spec.RunStrategy = v1alpha1.RunOnDemand
 	srv.Spec.SleepRequest = token
 	srv.Status.Activity = &v1alpha1.ActivityStatus{RouteUID: "route-1", ChangeTime: now}
