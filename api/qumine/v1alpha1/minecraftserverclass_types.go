@@ -417,8 +417,9 @@ type ClassMessages struct {
 	// +optional
 	Starting *StateMessage `json:"starting,omitempty"`
 
-	// stopped is shown while a server's runStrategy is Stopped, unless the
-	// server sets its own spec.stoppedMessage.
+	// stopped is shown while a server's runStrategy is Stopped. A server's
+	// spec.messages.stopped overrides the class's text per field. Its older
+	// spec.stoppedMessage replaces the class's whole message.
 	// +optional
 	Stopped *StateMessage `json:"stopped,omitempty"`
 }

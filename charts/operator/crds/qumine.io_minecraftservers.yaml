@@ -865,8 +865,9 @@ spec:
                     type: object
                   stopped:
                     description: |-
-                      stopped is shown while a server's runStrategy is Stopped, unless the
-                      server sets its own spec.stoppedMessage.
+                      stopped is shown while a server's runStrategy is Stopped. A server's
+                      spec.messages.stopped overrides the class's text per field. Its older
+                      spec.stoppedMessage replaces the class's whole message.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -1356,6 +1357,8 @@ spec:
                 description: |-
                   stoppedMessage replaces the class's messages.stopped while
                   runStrategy is Stopped, for example to tell players about maintenance.
+                  It is an older field: prefer messages.stopped, which takes precedence
+                  per field.
                 properties:
                   disconnectMessage:
                     description: disconnectMessage is shown to a player who tries

@@ -351,6 +351,8 @@ type MinecraftServerSpec struct {
 
 	// stoppedMessage replaces the class's messages.stopped while
 	// runStrategy is Stopped, for example to tell players about maintenance.
+	// It is an older field: prefer messages.stopped, which takes precedence
+	// per field.
 	// +optional
 	StoppedMessage *StateMessage `json:"stoppedMessage,omitempty"`
 
