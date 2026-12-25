@@ -312,7 +312,7 @@ func (r *Reconciler) pollAgent(ctx context.Context, key types.NamespacedName, sr
 	if workload.Ready(pod) {
 		t.uid, t.session = srv.UID, workload.Session(pod)
 		t.endpoint, _ = agent.EndpointFor(pod, r.Agents.Token(srv))
-		t.geyser, t.blueMap = geyserAddress(pod), blueMapAddress(pod)
+		t.geyser, t.blueMap = geyserURL(pod), blueMapURL(pod)
 	}
 	r.poller.watch(ctx, t)
 }

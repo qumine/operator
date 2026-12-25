@@ -26,11 +26,11 @@ import (
 // ready or the server gone, and all of them stop before Start returns.
 type poller struct {
 	agents agentClient
-	// translator and webMap check Geyser and BlueMap at an address.
-	translator, webMap func(ctx context.Context, address string) error
-	tick               func(uid types.UID, session string)
-	targets            chan pollTarget
-	changed            chan event.GenericEvent
+	// check asks a sidecar at url whether it serves.
+	check   func(ctx context.Context, url string) error
+	tick    func(uid types.UID, session string)
+	targets chan pollTarget
+	changed chan event.GenericEvent
 
 	mu     sync.Mutex
 	latest map[types.NamespacedName]agentReading
@@ -58,7 +58,7 @@ type pollTarget struct {
 	uid      types.UID
 	session  string
 	endpoint agent.Endpoint
-	// geyser and blueMap are the addresses of the Pod's sidecars, empty
+	// geyser and blueMap are the URLs that check the Pod's sidecars, empty
 	// without one.
 	geyser, blueMap string
 	gone            bool
@@ -175,7 +175,7 @@ func validPlayer(uuid, name string) bool {
 func addCount(c int32, n int) int32 { return int32(min(int64(c)+int64(n), int64(1<<31-1))) }
 
 func newPoller(agents agentClient, tick func(uid types.UID, session string)) *poller {
-	return &poller{agents: agents, translator: checkGeyser, webMap: checkBlueMap, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
+	return &poller{agents: agents, check: checkHTTP, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
 		latest: map[types.NamespacedName]agentReading{}, polled: map[types.NamespacedName]pollTimes{},
 		fences: map[types.NamespacedName]fence{}}
 }
@@ -274,8 +274,8 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			p.tick(t.uid, t.session)
 			next := last
 			next.voice = voiceReport(s.Voice)
-			next.geyser = p.sidecarHealth(ctx, t, t.geyser, p.translator)
-			next.blueMap = p.sidecarHealth(ctx, t, t.blueMap, p.webMap)
+			next.geyser = p.checkSidecar(ctx, t, t.geyser)
+			next.blueMap = p.checkSidecar(ctx, t, t.blueMap)
 			next.players = v1alpha1.PlayersStatus{Online: max(s.Players.Online, 0), Max: max(s.Players.Max, 0)}
 			next = next.withAccess(s.Access, time.Now())
 			p.times(ctx, t.server, func(pt *pollTimes) {

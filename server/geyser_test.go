@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -72,9 +71,9 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPoller(&emptyingAgents{}, func(types.UID, string) {})
 		var broken atomic.Bool
-		p.translator = func(_ context.Context, address string) error {
-			if address != "10.0.0.1:19132" {
-				t.Errorf("checked %s", address)
+		p.check = func(_ context.Context, url string) error {
+			if url != "http://10.0.0.1:19132/v1/join" {
+				t.Errorf("checked %s", url)
 			}
 			if broken.Load() {
 				return errors.New("connection refused")
@@ -85,7 +84,8 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 		done := make(chan error)
 		go func() { done <- p.Start(ctx) }()
 		srv := types.NamespacedName{Namespace: "games", Name: "crossplay"}
-		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: "10.0.0.1:19132"})
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "geyser"}}}, Status: corev1.PodStatus{PodIP: "10.0.0.1"}}
+		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: geyserURL(pod)})
 		<-p.changed
 		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true, ready: true}) {
 			t.Errorf("reading = %+v", r.geyser)
@@ -109,24 +109,18 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 	})
 }
 
-func TestCheckGeyser(t *testing.T) {
+func TestCheckHTTP(t *testing.T) {
 	code := http.StatusOK
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/join" {
-			t.Errorf("asked for %s", r.URL.Path)
-		}
-		w.WriteHeader(code)
-	}))
-	address := strings.TrimPrefix(s.URL, "http://")
-	if err := checkGeyser(t.Context(), address); err != nil {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+	if err := checkHTTP(t.Context(), s.URL); err != nil {
 		t.Error(err)
 	}
 	code = http.StatusServiceUnavailable
-	if checkGeyser(t.Context(), address) == nil {
+	if checkHTTP(t.Context(), s.URL) == nil {
 		t.Error("accepted an unavailable answer")
 	}
 	s.Close()
-	if checkGeyser(t.Context(), address) == nil {
+	if checkHTTP(t.Context(), s.URL) == nil {
 		t.Error("accepted a closed port")
 	}
 }
