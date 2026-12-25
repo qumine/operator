@@ -26,8 +26,9 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 )
 
-// The CRDs default these fields; the constants cover objects written before
-// a default existed.
+// The CRDs have no default for maxPlayers and timeZone. The others repeat the
+// CRD defaults, so that an object that did not pass through the API server,
+// or an installed CRD without the default, resolves the same.
 const (
 	defaultMaxPlayers      = 20
 	defaultIdleTimeout     = 15 * time.Minute
