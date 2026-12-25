@@ -277,7 +277,7 @@ func (r *Reconciler) commit(ctx context.Context, rs *v1alpha1.MinecraftRestore, 
 	if err := r.recordWorld(ctx, claim, world, backup, receipt); err != nil {
 		return ctrl.Result{}, err
 	}
-	if sts == nil || onClaim(sts, srv, claim.Name) {
+	if sts == nil || workload.StatefulSetClaim(sts) == claim.Name {
 		return r.complete(ctx, rs)
 	}
 	if cur, err := r.filledClaim(ctx, rs, key, filled); err != nil {
@@ -298,13 +298,6 @@ func (r *Reconciler) commit(ctx context.Context, rs *v1alpha1.MinecraftRestore, 
 		return ctrl.Result{}, fmt.Errorf("switching the server to the restored volume: %w", err)
 	}
 	return r.complete(ctx, rs)
-}
-
-// onClaim reports whether sts already selects claim, by name or, without an
-// annotation, as the server's first volume.
-func onClaim(sts *appsv1.StatefulSet, srv *v1alpha1.MinecraftServer, claim string) bool {
-	current := sts.Annotations[workload.AnnotationVolume]
-	return current == claim || current == "" && claim == workload.PVCName(srv)
 }
 
 const msgVolumeReplaced = "the restore's volume was deleted or replaced during the restore"
