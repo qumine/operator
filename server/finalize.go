@@ -99,7 +99,7 @@ func (r *Reconciler) finalBackup(ctx context.Context, srv *v1alpha1.MinecraftSer
 		}
 		err = r.Create(ctx, &b)
 		if apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
-			logf.FromContext(ctx).Info("namespace is terminating; no final backup is taken", "server", srv.Name)
+			logf.FromContext(ctx).Info("namespace is terminating; no final backup is taken")
 			return true, nil
 		}
 		if kube.Refused(err) {

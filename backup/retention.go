@@ -69,7 +69,7 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 	if wait := time.Until(exp.Time); wait > 0 {
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
-	logf.FromContext(ctx).Info("deleting expired backup", "backup", b.Name)
+	logf.FromContext(ctx).Info("deleting expired backup")
 	return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, b))
 }
 
