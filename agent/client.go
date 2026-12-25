@@ -22,9 +22,6 @@ import (
 // ErrNotFound is returned when the agent does not know an operation.
 var ErrNotFound = errors.New("not found on the agent")
 
-// errUnavailable is returned when the Pod has no address yet.
-var errUnavailable = errors.New("the agent is not reachable")
-
 // StatusError is an error status the agent answered a request with.
 type StatusError struct {
 	Method, Path string
@@ -43,7 +40,7 @@ type Endpoint struct {
 
 func EndpointFor(pod *corev1.Pod, token string) (Endpoint, error) {
 	if pod == nil || pod.Status.PodIP == "" {
-		return Endpoint{}, errUnavailable
+		return Endpoint{}, errors.New("the agent is not reachable")
 	}
 	return Endpoint{Address: net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(runtimev1.AgentPort)), Token: token}, nil
 }
