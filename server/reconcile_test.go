@@ -340,20 +340,25 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
 	tests := []struct {
 		name     string
+		strategy v1alpha1.RunStrategy
 		objs     []client.Object
 		replicas int32
-		why      string // in the Ready message of a stopped server
+		why      string               // in the Ready message of a stopped server
+		motd     gatewayv1alpha1.MOTD // of a stopped server's route
 	}{
-		{"an edited configuration", []client.Object{class, catalog, edited}, 0, "missing or was edited"},
-		{"a deleted configuration without its class", nil, 0, "missing or was edited"},
-		{"a verified configuration without its class", []client.Object{written}, 1, ""},
-		{"a verified configuration without its class, held for a restore", []client.Object{written, restore}, 0, ""},
+		{"an edited configuration", v1alpha1.RunAlways, []client.Object{class, catalog, edited}, 0, "missing or was edited", "Server failed to start"},
+		{"a deleted configuration without its class", v1alpha1.RunAlways, nil, 0, "missing or was edited", "Server failed to start"},
+		{"a deleted configuration with runStrategy Stopped", v1alpha1.RunStopped, nil, 0, "", "Offline"},
+		{"a verified configuration without its class", v1alpha1.RunAlways, []client.Object{written}, 1, "", ""},
+		{"a verified configuration without its class, held for a restore", v1alpha1.RunAlways, []client.Object{written, restore}, 0, "", "Restoring the world"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(),
 				ClaimName: srv.Name + "-data", Replicas: 1})
-			c := optest.NewCluster(t, indexes, srv.DeepCopy(), sts)
+			srv := srv.DeepCopy()
+			srv.Spec.RunStrategy = tt.strategy
+			c := optest.NewCluster(t, indexes, srv, sts)
 			for _, o := range tt.objs {
 				c.MustCreate(o.DeepCopyObject().(client.Object)) // the rows share them
 			}
@@ -383,14 +388,10 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			u := rt.Spec.Unavailable
-			want := gatewayv1alpha1.MOTD("Server failed to start")
-			if tt.replicas == 0 && tt.why == "" {
-				want = "Restoring the world"
-			}
-			stopped := rt.Spec.Drain && u.HoldTimeout == nil && !u.WakeOnJoin && u.MOTD == want
-			if stopped != (tt.replicas == 0) || rt.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 || len(rt.Spec.ParentRefs) != 1 {
-				t.Errorf("route drain %v, %+v, proxy %s, parents %v; want stopped %v with its references kept",
-					rt.Spec.Drain, *u, rt.Spec.ProxyProtocol, rt.Spec.ParentRefs, tt.replicas == 0)
+			stopped := tt.replicas == 0
+			if rt.Spec.Drain != stopped || stopped && (u.HoldTimeout != nil || u.WakeOnJoin || u.MOTD != tt.motd) || rt.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 || len(rt.Spec.ParentRefs) != 1 {
+				t.Errorf("route drain %v, %+v, proxy %s, parents %v; want stopped %v %q with its references kept",
+					rt.Spec.Drain, *u, rt.Spec.ProxyProtocol, rt.Spec.ParentRefs, stopped, tt.motd)
 			}
 		})
 	}
