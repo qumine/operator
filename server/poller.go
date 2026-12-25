@@ -185,10 +185,8 @@ func (p *poller) NeedLeaderElection() bool { return true }
 
 func (p *poller) Start(ctx context.Context) error {
 	type poll struct {
-		geyser, blueMap string
-		endpoint        agent.Endpoint
-		session         string
-		stop            context.CancelFunc
+		target pollTarget
+		stop   context.CancelFunc
 	}
 	polls := map[types.NamespacedName]poll{}
 	var wg sync.WaitGroup
@@ -202,7 +200,7 @@ func (p *poller) Start(ctx context.Context) error {
 			return nil
 		case t := <-p.targets:
 			cur, ok := polls[t.server]
-			if ok && cur.endpoint == t.endpoint && cur.session == t.session && cur.geyser == t.geyser && cur.blueMap == t.blueMap {
+			if ok && cur.target == t {
 				continue
 			}
 			if ok {
@@ -222,7 +220,7 @@ func (p *poller) Start(ctx context.Context) error {
 				continue
 			}
 			pctx, stop := context.WithCancel(ctx)
-			polls[t.server] = poll{geyser: t.geyser, blueMap: t.blueMap, endpoint: t.endpoint, session: t.session, stop: stop}
+			polls[t.server] = poll{target: t, stop: stop}
 			p.mu.Lock()
 			epoch := p.fences[t.server].epoch
 			p.mu.Unlock()
