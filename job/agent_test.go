@@ -26,7 +26,7 @@ func TestJobPodSettingsWithoutStatefulSet(t *testing.T) {
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "private",
 		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{ImagePullSecretRef: &v1alpha1.OperatorSecretReference{Name: "registry"}}}
 	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(catalog).Build()
-	s, err := PodSettingsFor(t.Context(), c, class, workload.Volume{})
+	s, err := PodSettingsFor(t.Context(), c, optest.Server(), class, workload.Volume{})
 	if err != nil || s.PullSecret != "qumine-pull-private" || s.RuntimeClassName != "gvisor" ||
 		s.NodeSelector[corev1.LabelTopologyZone] != "zone-a" || !reflect.DeepEqual(s.Tolerations, tolerations) {
 		t.Errorf("jobPodSettings = %+v, %v", s, err)

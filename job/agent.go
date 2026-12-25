@@ -36,7 +36,6 @@ type Input struct {
 	ServerUID     string
 	Server        string
 	Operation     string
-	Image         string
 	ClaimName     string
 	ClaimUID      string
 	RequestSecret string
@@ -48,10 +47,11 @@ type Input struct {
 	PodSettings
 }
 
-// PodSettings are what a Job on the server's volumes takes from the
-// server's Pod. The first Pod to use a claim decides where storage that
-// binds on first use provisions it, so a Job is placed like the server.
+// PodSettings are what a Job on the server's volumes takes from its server.
+// The first Pod to use a claim decides where storage that binds on first use
+// provisions it, so a Job is placed like the server.
 type PodSettings struct {
+	Image            string
 	PullSecret       string
 	RuntimeClassName string
 	NodeSelector     map[string]string
@@ -175,10 +175,16 @@ func RequestSecret(name, namespace string, owner metav1.Object, ownerKind schema
 }
 
 // PodSettingsFor returns the settings of Jobs on the server's volumes: the
-// StatefulSet's Pod template's, or the class's and catalog's before the
-// first start and after the StatefulSet was deleted.
-func PodSettingsFor(ctx context.Context, c client.Reader, class *v1alpha1.MinecraftServerClass, v workload.Volume) (PodSettings, error) {
+// last runtime's image, and the placement of the StatefulSet's Pod template,
+// or the class's and catalog's before the first start and after the
+// StatefulSet was deleted.
+func PodSettingsFor(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass,
+	v workload.Volume) (PodSettings, error) {
 	var s PodSettings
+	var err error
+	if s.Image, err = image(ctx, c, srv, class); err != nil {
+		return s, err
+	}
 	if v.StatefulSet != nil {
 		pod := v.StatefulSet.Spec.Template.Spec
 		if len(pod.ImagePullSecrets) > 0 {

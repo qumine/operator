@@ -300,18 +300,14 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 			return false, err
 		}
 	}
-	image, err := job.Image(ctx, r.Client, srv, class)
-	if err != nil {
-		return false, err
-	}
-	settings, err := job.PodSettingsFor(ctx, r.Client, class, vol)
+	settings, err := job.PodSettingsFor(ctx, r.Client, srv, class, vol)
 	if err != nil {
 		return false, err
 	}
 	captureJob := job.Agent(job.Input{
 		Name: name, Namespace: b.Namespace, Owner: b, OwnerKind: backupGVK,
 		ServerUID: string(srv.UID), Server: srv.Name, Operation: string(b.UID),
-		Image: image, ClaimName: vol.Claim, RequestSecret: name, CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
+		ClaimName: vol.Claim, RequestSecret: name, CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
 	})
 	container := &captureJob.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, corev1.EnvVar{
