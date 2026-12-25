@@ -4,6 +4,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -34,7 +35,7 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if nativeBedrock(srv) || srv.Spec.Bedrock != nil {
 		ports := []networkingv1.NetworkPolicyPort{sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolTCP), sandbox.Port(runtimev1.BedrockPort, corev1.ProtocolUDP)}
 		if gw != nil && gw.BedrockParentRef != nil && !nativeBedrock(srv) {
-			extra = &networkingv1.NetworkPolicyIngressRule{Ports: ports, From: gatewayPeers(*gw.BedrockParentRef, srv.Namespace)}
+			extra = &networkingv1.NetworkPolicyIngressRule{Ports: ports, From: gatewayPeers(*gw.BedrockParentRef)}
 		} else {
 			game.Ports = append(game.Ports, ports...)
 		}
@@ -49,7 +50,7 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		if nativeBedrock(srv) && gw.BedrockParentRef != nil {
 			ref = *gw.BedrockParentRef
 		}
-		game.From = gatewayPeers(ref, srv.Namespace)
+		game.From = gatewayPeers(ref)
 	case resolve.ServiceExposure(class) != nil:
 		// Load balancers and node ports reach the Pod from addresses the
 		// cluster does not know in advance.
@@ -103,12 +104,9 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	return networkPolicy(srv, policyName(srv), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
 }
 
-func gatewayPeers(ref gwapiv1.ParentReference, namespace string) []networkingv1.NetworkPolicyPeer {
-	if ref.Namespace != nil {
-		namespace = string(*ref.Namespace)
-	}
+func gatewayPeers(ref gwapiv1.ParentReference) []networkingv1.NetworkPolicyPeer {
 	return []networkingv1.NetworkPolicyPeer{{
-		NamespaceSelector: sandbox.NamespaceSelector(namespace),
+		NamespaceSelector: sandbox.NamespaceSelector(string(ptr.Deref(ref.Namespace, ""))),
 		PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{gatewayNameLabel: string(ref.Name)}},
 	}}
 }

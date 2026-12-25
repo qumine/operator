@@ -81,10 +81,9 @@ func Route(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, 
 	var voice int32
 	if srv.Spec.VoiceChat && !nativeBedrock(srv) {
 		voice = voiceBridgePort
-		// An unsectioned parent already selects every listener.
 		ref := gw.ParentRef
 		ref.SectionName = new(voiceSection(gw))
-		if gw.ParentRef.SectionName != nil && !slices.ContainsFunc(parents, func(p gwapiv1.ParentReference) bool { return matchesListener(p, ref) }) {
+		if !slices.ContainsFunc(parents, func(p gwapiv1.ParentReference) bool { return matchesListener(p, ref) }) {
 			parents = append(parents, ref)
 		}
 	}
