@@ -57,7 +57,7 @@ Format changed Go files with `golangci-lint fmt` and run the checks relevant to 
 ```sh
 go mod tidy -diff
 go mod verify
-make lint verify vet operator-build chart bundle
+make lint verify operator-build chart bundle
 make test
 ```
 
