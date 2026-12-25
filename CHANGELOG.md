@@ -4,6 +4,9 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- **Breaking:** the flags `--zap-devel`, `--zap-time-encoding` and `--zap-stacktrace-level` are gone, and the operator does not start with them. Remove them from the chart's `extraArgs` before upgrading. `--zap-log-level` and `--zap-encoder` stay. Times are RFC 3339 and errors keep their stack trace, as before.
+- The operator's role no longer has `update` on whole objects or the other write permissions the operator never used. If you maintain your own copy of the role, you can remove the same verbs.
+- Changing `resetDimension` or `expectedPackImportClaim` of a MinecraftRestore is still refused, now with the same `spec is immutable` message as its other fields.
 - When the operator cannot start or its manager stops with an error, it now logs `running the operator` with the reason in `err`. Update any log alert that matches an earlier message, such as `creating manager` or `running manager`.
 
 ## 0.9.0 · 2026-12-24
