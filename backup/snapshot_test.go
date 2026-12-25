@@ -52,14 +52,12 @@ func runningSnapshotObjects() (*v1alpha1.MinecraftBackup, []client.Object) {
 func TestSnapshotBackups(t *testing.T) {
 	objects := func(snap *unstructured.Unstructured, withPod bool) (*v1alpha1.MinecraftBackup, client.Client) {
 		b, objs := runningSnapshotObjects()
-		objs = slices.DeleteFunc(objs, func(o client.Object) bool {
-			_, pod := o.(*corev1.Pod)
-			return pod && !withPod
-		})
 		if withPod {
 			lease := queue.Lease(objs[0].(*v1alpha1.MinecraftServer), string(b.UID))
 			lease.Annotations = map[string]string{queue.AnnotationSavesPaused: "77777777-8888-4999-8aaa-bbbbbbbbbbbb/0"}
 			objs = append(objs, lease)
+		} else {
+			objs = withoutPod(objs)
 		}
 		objs = append(objs, b, &corev1.Namespace{Name: "games"})
 		if snap != nil {
@@ -70,9 +68,7 @@ func TestSnapshotBackups(t *testing.T) {
 	reconcileBackup := func(t *testing.T, c client.Client, b *v1alpha1.MinecraftBackup) {
 		t.Helper()
 		r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, r, b)
 		_ = c.Get(t.Context(), optest.Key(b.Name), b)
 	}
 	snapshotExists := func(t *testing.T, c client.Client, name string) bool {
@@ -213,12 +209,8 @@ func TestSnapshotBackups(t *testing.T) {
 			b, c := objects(snap, false)
 			r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
 			for _, want := range []v1alpha1.OperationPhase{v1alpha1.OperationRunning, v1alpha1.OperationFailed} {
-				if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-					t.Fatal(err)
-				}
+				runPass(t, r, b)
+				b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 				if b.Status.Phase != want {
 					t.Fatalf("phase %s %+v, snapshot %+v; want %s", b.Status.Phase, b.Status.Conditions, b.Status.VolumeSnapshot, want)
 				}
@@ -279,7 +271,7 @@ func TestSnapshotBackupsBoundTheSavePause(t *testing.T) {
 				b, objs := runningSnapshotObjects()
 				srv := objs[0].(*v1alpha1.MinecraftServer)
 				if tt.stopped {
-					objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+					objs = withoutPod(objs)
 					b.Status.CapturedBy = v1alpha1.BackupCapturedByOperator
 				}
 				objs = append(objs, b, &corev1.Namespace{Name: "games"})
@@ -302,9 +294,7 @@ func TestSnapshotBackupsBoundTheSavePause(t *testing.T) {
 					time.Sleep(wait)
 					_, _ = r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)})
 				}
-				if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-					t.Fatal(err)
-				}
+				b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 				cmds := fa.Sent(optest.Keyring.Token(srv))
 				if b.Status.Phase != v1alpha1.OperationFailed || optest.SavesLeftOff(cmds) || tt.noVolume && len(cmds) > 0 {
 					t.Errorf("phase %s %+v, calls %v", b.Status.Phase, b.Status.Conditions, cmds)
@@ -447,13 +437,9 @@ func TestSnapshotPausesEveryProcess(t *testing.T) {
 					c := snapshotClient(objs...)
 					fa := newFakeAgents()
 					r := backupReconciler(c, optest.NewMemoryStore(), fa)
-					if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-						t.Fatal(err)
-					}
+					runPass(t, r, b)
 					snapErr := c.Get(t.Context(), optest.Key(b.Name), optest.VolumeSnapshot(b.Name, "", ""))
-					if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-						t.Fatal(err)
-					}
+					b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 					cmds := fa.Sent(optest.Keyring.Token(srv))
 					if snap.status == nil {
 						// The fake agent answers the pause, so the snapshot follows it.
@@ -620,9 +606,7 @@ func TestRestartedContainerIsNotOwedSaveOn(t *testing.T) {
 		&corev1.Namespace{Name: "games"})...)
 	fa := newFakeAgents()
 	r := backupReconciler(c, optest.NewMemoryStore(), fa)
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	if cmds := fa.Sent(optest.Keyring.Token(srv)); !optest.SavesLeftOff(cmds) {
 		t.Fatalf("calls %v, want saves paused", cmds)
 	}
@@ -638,9 +622,7 @@ func TestRestartedContainerIsNotOwedSaveOn(t *testing.T) {
 	if err := c.Delete(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	if err := c.Get(t.Context(), optest.Key(b.Name), b); !apierrors.IsNotFound(err) {
 		t.Errorf("the backup waits to resume a process that was never paused: %v", err)
 	}
@@ -669,16 +651,12 @@ func TestSavePauseNamesTheLiveProcess(t *testing.T) {
 	fa := newFakeAgents()
 	r := backupReconciler(c, optest.NewMemoryStore(), fa)
 	r.Client = cache
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	behind = false
 	if err := c.Delete(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	if cmds := fa.Sent(optest.Keyring.Token(srv)); len(cmds) == 0 || optest.SavesLeftOff(cmds) {
 		t.Errorf("calls %v, want saves paused and resumed", cmds)
 	}
@@ -706,9 +684,7 @@ func TestSaveOnSurvivesClearedAnnotations(t *testing.T) {
 		if err := c.Get(t.Context(), optest.Key(b.Name), optest.VolumeSnapshot(b.Name, "", "")); err != nil {
 			t.Fatalf("no snapshot requested: %v", err)
 		}
-		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-			t.Fatal(err)
-		}
+		b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 		b.Annotations = nil
 		if err := c.Update(t.Context(), b); err != nil {
 			t.Fatal(err)

@@ -3,13 +3,11 @@ package backup
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -36,12 +34,8 @@ func TestBackupWaitsForADrain(t *testing.T) {
 		Annotations: map[string]string{server.AnnotationDrainStarted: "2026-12-05T12:00:00Z"}}
 	c := fakeClient(append(objs, sts, b)...)
 	r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
+	b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 	if c := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); b.Status.Phase != v1alpha1.OperationPending ||
 		c == nil || c.Message != "waiting for the server to start or stop" {
 		t.Errorf("phase %s, conditions %+v; want Pending until the drain ends", b.Status.Phase, b.Status.Conditions)
@@ -71,7 +65,7 @@ func TestNewestWorldFormatDecides(t *testing.T) {
 	for _, tt := range captures {
 		t.Run(tt.name, func(t *testing.T) {
 			b, objs := backupObjects()
-			objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+			objs = withoutPod(objs)
 			srv := objs[0].(*v1alpha1.MinecraftServer)
 			srv.Status.Runtime = tt.runtime
 			for _, o := range objs {
@@ -86,12 +80,8 @@ func TestNewestWorldFormatDecides(t *testing.T) {
 				pvc.Annotations[workload.AnnotationWorldDataVersion] = tt.world
 			}
 			c := fakeClient(append(objs, b, pvc)...)
-			if _, err := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents()).reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-				t.Fatal(err)
-			}
+			runPass(t, backupReconciler(c, optest.NewMemoryStore(), newFakeAgents()), b)
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 			var want *v1alpha1.RuntimeStatus
 			if tt.want != 0 {
 				want = &v1alpha1.RuntimeStatus{Type: v1alpha1.SoftwarePaper, DataVersion: tt.want}
@@ -147,9 +137,7 @@ func TestOneOperationRunsAtATime(t *testing.T) {
 				}
 				reconcileRestore()
 			}
-			if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-				t.Fatal(err)
-			}
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 			if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 				t.Fatal(err)
 			}

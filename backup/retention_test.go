@@ -197,10 +197,8 @@ func TestJobCleanupFailuresAreRetried(t *testing.T) {
 func TestDeletingARunningCapture(t *testing.T) {
 	b, objs := backupObjects()
 	srv := objs[0].(*v1alpha1.MinecraftServer)
-	objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
-	b.Annotations = map[string]string{annClass: "publishing"}
-	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-		CapturedBy: v1alpha1.BackupCapturedByOperator, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+	objs = withoutPod(objs)
+	runObjectStore(b, v1alpha1.BackupCapturedByOperator)
 	next := &v1alpha1.MinecraftBackup{Name: "publishing-next", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
 		Spec: v1alpha1.MinecraftBackupSpec{ServerName: "publishing", ServerUID: v1alpha1.UID(srv.UID)}}
 	job := &batchv1.Job{Name: CaptureJobName(b), Namespace: "games", Labels: map[string]string{kube.LabelOperation: string(b.UID)}}
@@ -227,9 +225,7 @@ func TestDeletingARunningCapture(t *testing.T) {
 			t.Error("the next backup got its turn before the capture was cleaned up")
 		}
 		r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, r, b)
 		for _, obj := range []client.Object{job.DeepCopy(), secret.DeepCopy()} {
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
 				t.Errorf("%T %s was kept: %v", obj, obj.GetName(), err)
@@ -241,9 +237,7 @@ func TestDeletingARunningCapture(t *testing.T) {
 		if err := c.Delete(t.Context(), capturePod.DeepCopy()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, r, b)
 		if !turn(t, c) {
 			t.Error("the next backup waits although the capture is gone")
 		}
