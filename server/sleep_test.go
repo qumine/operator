@@ -73,7 +73,7 @@ func TestSleepBeforePodCreation(t *testing.T) {
 	}
 	c.srv.Status.Wake = d.wake
 	d = c.decide(false)
-	if !drains(d) || d.replicas != 1 || d.annotations[annSleepRequest] != "now-1" || d.sleepOutcome != sleepRequested {
+	if !drains(d) || d.replicas != 1 || d.annotations[annSleepRequest] != "now-1" || !d.sleepRequested {
 		t.Errorf("the second pass must start the drain: %+v", d)
 	}
 }
@@ -84,7 +84,7 @@ func TestSleepBeforePodCreation(t *testing.T) {
 func TestSleepRequestWaitsForTheAgentCapture(t *testing.T) {
 	c := newSleepCase("now-1")
 	d := c.decide(true)
-	if d.replicas != 1 || drains(d) || d.persistWakeFirst || d.annotations[annSleepRequest] != "" || d.sleepOutcome != "" {
+	if d.replicas != 1 || drains(d) || d.persistWakeFirst || d.annotations[annSleepRequest] != "" || d.sleepRequested || d.sleepIgnored != "" {
 		t.Fatalf("the request did not wait for the capture: %+v", d)
 	}
 	if goingToSleep(d) == "" {
@@ -100,7 +100,7 @@ func TestSleepRequestWaitsForTheRoute(t *testing.T) {
 	c := newSleepCase("now-1")
 	c.obs.route = nil
 	d := c.decide(false)
-	if drains(d) || d.annotations[annSleepRequest] != "" || d.sleepOutcome != "" {
+	if drains(d) || d.annotations[annSleepRequest] != "" || d.sleepRequested || d.sleepIgnored != "" {
 		t.Fatalf("the request did not wait for the route: %+v", d)
 	}
 	if d.requeue <= 0 || d.requeue > time.Second {
@@ -119,18 +119,17 @@ func TestSleepRequestIsRecordedWithoutEffect(t *testing.T) {
 		name     string
 		mutate   func(*sleepCase)
 		replicas int32
-		outcome  string
 	}{
-		{"runStrategy Always", func(c *sleepCase) { c.p.Accepted.RunStrategy = v1alpha1.RunAlways }, 1, sleepNotApplicable},
-		{"runStrategy Stopped", func(c *sleepCase) { c.p.Accepted.RunStrategy = v1alpha1.RunStopped }, 0, sleepNotApplicable},
+		{"runStrategy Always", func(c *sleepCase) { c.p.Accepted.RunStrategy = v1alpha1.RunAlways }, 1},
+		{"runStrategy Stopped", func(c *sleepCase) { c.p.Accepted.RunStrategy = v1alpha1.RunStopped }, 0},
 		{"asleep", func(c *sleepCase) {
 			c.obs.sts.Annotations[AnnotationSleeping] = "true"
 			c.obs.pod = nil
-		}, 0, sleepNotApplicable},
+		}, 0},
 		{"going to sleep", func(c *sleepCase) {
 			c.obs.sts.Annotations[AnnotationDrainStarted] = time.Now().Format(time.RFC3339)
-		}, 1, sleepNotApplicable},
-		{"no hostnames", func(c *sleepCase) { c.p.Hostnames = nil }, 1, sleepNoHostnames},
+		}, 1},
+		{"no hostnames", func(c *sleepCase) { c.p.Hostnames = nil }, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,8 +137,8 @@ func TestSleepRequestIsRecordedWithoutEffect(t *testing.T) {
 			c.obs.sts.Annotations[annSleepRequest] = "before"
 			tt.mutate(&c)
 			d := c.decide(false)
-			if d.annotations[annSleepRequest] != "now-1" || d.sleepOutcome != tt.outcome || d.sleepIgnored == "" {
-				t.Errorf("token %q, outcome %q (%q); want it recorded as %s", d.annotations[annSleepRequest], d.sleepOutcome, d.sleepIgnored, tt.outcome)
+			if d.annotations[annSleepRequest] != "now-1" || d.sleepRequested || d.sleepIgnored == "" {
+				t.Errorf("token %q, requested %v, ignored %q; want it recorded without effect", d.annotations[annSleepRequest], d.sleepRequested, d.sleepIgnored)
 			}
 			if d.replicas != tt.replicas || d.persistWakeFirst || tt.name != "going to sleep" && d.annotations[AnnotationDrainStarted] != "" {
 				t.Errorf("replicas %d, drain %q, persistWakeFirst %v; the run state must not change", d.replicas,
@@ -159,7 +158,7 @@ func TestSleepRequestActsOnce(t *testing.T) {
 			c := newSleepCase(tt.spec)
 			c.obs.sts.Annotations[annSleepRequest] = tt.recorded
 			d := c.decide(false)
-			if drains(d) || d.persistWakeFirst || d.replicas != 1 || d.sleepOutcome != "" || d.goingToSleep != "" {
+			if drains(d) || d.persistWakeFirst || d.replicas != 1 || d.sleepRequested || d.sleepIgnored != "" || d.goingToSleep != "" {
 				t.Errorf("an old token acted: %+v", d)
 			}
 			if d.annotations[annSleepRequest] != tt.spec {

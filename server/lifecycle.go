@@ -51,24 +51,17 @@ type runDecision struct {
 	degraded         string
 	degradedMsg      string
 	requeue          time.Duration
-	// sleepOutcome is what a new spec.sleepRequest led to in this pass, ""
-	// when there is none or it waits; sleepIgnored says why it was recorded
-	// without effect.
-	sleepOutcome string
-	sleepIgnored string
+	// sleepRequested means a new spec.sleepRequest starts the drain in this
+	// pass; sleepIgnored says why one was recorded without effect. Neither is
+	// set when there is none or it waits.
+	sleepRequested bool
+	sleepIgnored   string
 	// goingToSleep says why a requested sleep waits.
 	goingToSleep string
 	// startWaits is whether a new spec.startRequest waits for a drain to
 	// end in sleep, which it then ends.
 	startWaits bool
 }
-
-// Outcomes of a new spec.sleepRequest.
-const (
-	sleepRequested     = "Requested"
-	sleepNoHostnames   = "NoHostnames"
-	sleepNotApplicable = "NotApplicable"
-)
 
 func (d *runDecision) after(t time.Duration) {
 	if t > 0 && (d.requeue == 0 || t < d.requeue) {
@@ -85,11 +78,11 @@ func (r *Reconciler) decideRun(srv *v1alpha1.MinecraftServer, obs *observed, p r
 	switch {
 	case p.Accepted.RunStrategy == v1alpha1.RunStopped:
 		s.route = RouteOptions{State: RouteStopped, Drain: true}
-		s.ignoreSleep(sleepNotApplicable, "the server is stopped")
+		s.ignoreSleep("the server is stopped")
 	case p.Accepted.RunStrategy == v1alpha1.RunAlways:
 		s.replicas = 1
 		s.route = RouteOptions{State: RouteStarting}
-		s.ignoreSleep(sleepNotApplicable, "runStrategy is Always")
+		s.ignoreSleep("runStrategy is Always")
 	case s.recorded[AnnotationSleeping] == "true":
 		s.asleep()
 	case s.recorded[AnnotationDrainStarted] != "":
@@ -170,9 +163,9 @@ func newRunDecider(srv *v1alpha1.MinecraftServer, obs *observed, p resolve.Resul
 }
 
 // ignoreSleep says why a new sleep request is recorded without effect.
-func (s *runDecider) ignoreSleep(outcome, why string) {
+func (s *runDecider) ignoreSleep(why string) {
 	if s.sleepNew {
-		s.sleepOutcome, s.sleepIgnored = outcome, why
+		s.sleepIgnored = why
 	}
 }
 
@@ -198,14 +191,14 @@ func (s *runDecider) asleep() {
 		if s.obs.route != nil {
 			s.moveBaseline()
 		}
-		s.ignoreSleep(sleepNotApplicable, "the server is waking up")
+		s.ignoreSleep("the server is waking up")
 		return
 	}
 	s.sleeping = true
 	s.annotations[AnnotationSleeping] = "true"
 	s.annotations[annStartRequest] = s.recorded[annStartRequest]
 	s.route = s.sleepingRoute()
-	s.ignoreSleep(sleepNotApplicable, "the server is already asleep")
+	s.ignoreSleep("the server is already asleep")
 	// Joins that came too late to count are acknowledged, so that they
 	// don't wake the server once joins may again.
 	if s.obs.route != nil && (s.srv.Status.Wake == nil || !s.onJoin && s.uncounted) {
@@ -257,7 +250,7 @@ func (s *runDecider) draining(stopGrace time.Duration) {
 			s.after(time.Second)
 		}
 	}
-	s.ignoreSleep(sleepNotApplicable, "the server is already going to sleep")
+	s.ignoreSleep("the server is already going to sleep")
 }
 
 // canWithdrawDrain reports a join or start request that still finds the
@@ -311,13 +304,13 @@ func (r *Reconciler) awake(s *runDecider) {
 func (s *runDecider) sleepOnRequest() bool {
 	switch {
 	case len(s.hostnames) == 0:
-		s.ignoreSleep(sleepNoHostnames, "the server has no hostnames, so a join could not wake it")
+		s.ignoreSleep("the server has no hostnames, so a join could not wake it")
 	case s.obs.route == nil:
 		// The route is applied in this pass.
 		s.annotations[annSleepRequest] = s.recorded[annSleepRequest]
 		s.after(time.Second)
 	case s.capturing && s.startNew:
-		s.ignoreSleep(sleepNotApplicable, "a start request keeps the server up")
+		s.ignoreSleep("a start request keeps the server up")
 	case s.capturing:
 		// The backup's end reconciles the server.
 		s.annotations[annSleepRequest] = s.recorded[annSleepRequest]
@@ -327,7 +320,7 @@ func (s *runDecider) sleepOnRequest() bool {
 		if s.persistWakeFirst {
 			s.annotations[annSleepRequest] = s.recorded[annSleepRequest]
 		} else {
-			s.sleepOutcome = sleepRequested
+			s.sleepRequested = true
 		}
 		return true
 	}

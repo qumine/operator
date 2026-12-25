@@ -337,10 +337,10 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 // sleepEvent tells kubectl users what a new sleep request, just recorded,
 // led to.
 func (r *Reconciler) sleepEvent(srv *v1alpha1.MinecraftServer, run runDecision) {
-	switch run.sleepOutcome {
-	case sleepRequested:
+	switch {
+	case run.sleepRequested:
 		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequested", "Sleep", "going to sleep at the user's request")
-	case sleepNoHostnames, sleepNotApplicable:
+	case run.sleepIgnored != "":
 		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequestIgnored", "Sleep",
 			"spec.sleepRequest is recorded without effect: %s", run.sleepIgnored)
 	}
