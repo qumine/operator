@@ -687,15 +687,6 @@ func TestNativeBedrockPorts(t *testing.T) {
 	}
 }
 
-func TestGeyserUsesManagedFloodgate(t *testing.T) {
-	s := optest.Server()
-	s.Spec.Bedrock = &v1alpha1.Bedrock{}
-	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
-	if got := bedrockPodFor(s, optest.Class(), nil); !slices.Contains(got.env, corev1.EnvVar{Name: "GEYSER_JAVA_AUTH_TYPE", Value: "floodgate"}) {
-		t.Fatalf("missing Floodgate authentication: %v", got.env)
-	}
-}
-
 func TestListenerPublication(t *testing.T) {
 	const java = gatewayv1alpha1.RouteConditionJavaBackendAvailable
 	const bedrock = gatewayv1alpha1.RouteConditionBedrockBackendAvailable
@@ -808,20 +799,36 @@ func TestDedicatedBedrockGateway(t *testing.T) {
 	}
 }
 
-// A readiness probe on the sidecar would take Java players offline with it.
+// Geyser authenticates through the server's own Floodgate, a plugin or a mod,
+// and reads its key. A readiness probe on the sidecar would take Java players
+// offline with it.
 func TestPrivateGeyserKeyWithoutReadinessGate(t *testing.T) {
-	s := withBedrock()
-	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
-	a := optest.Applied()
-	a.Server.ProxyProtocol = runtimev1.ProxyProtocolV2
-	settings := bedrockPodFor(s, bedrockClass(), nil).env
-	sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
-	side := sts.Spec.Template.Spec.Containers[1]
-	if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side.Env)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
-		t.Fatal("sidecar configuration drift")
-	}
-	if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != "plugins/floodgate" || side.VolumeMounts[0].Name != "geyser-tmp" {
-		t.Fatalf("unexpected translator mounts: %+v", side.VolumeMounts)
+	for _, tt := range []struct {
+		software runtimev1.SoftwareType
+		addon    v1alpha1.Addon
+		dir      string
+	}{
+		{runtimev1.SoftwarePaper, v1alpha1.Addon{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}, "plugins/floodgate"},
+		{runtimev1.SoftwareFabric, v1alpha1.Addon{Kind: v1alpha1.AddonMod, Name: "mr-bWrNNfkb"}, "config/floodgate"},
+	} {
+		t.Run(string(tt.software), func(t *testing.T) {
+			s := withBedrock()
+			s.Spec.Addons = []v1alpha1.Addon{tt.addon}
+			a := optest.Applied()
+			a.Runtime.Type = tt.software
+			a.Server.ProxyProtocol = runtimev1.ProxyProtocolV2
+			settings := bedrockPodFor(s, bedrockClass(), nil).env
+			sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
+			side := sts.Spec.Template.Spec.Containers[1]
+			env := envOf(side.Env)
+			if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || env["GEYSER_JAVA_AUTH_TYPE"] != "floodgate" ||
+				env["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
+				t.Fatalf("sidecar configuration drift: %+v", side)
+			}
+			if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != tt.dir || side.VolumeMounts[0].Name != "geyser-tmp" {
+				t.Fatalf("unexpected translator mounts: %+v", side.VolumeMounts)
+			}
+		})
 	}
 }
 
