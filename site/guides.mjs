@@ -81,8 +81,7 @@ export async function loadGuides({ config, parseData, renderMarkdown, store }) {
       .replace(/^## Unreleased\s*(?=^## )/m, '<a id="unreleased"></a>\n\n')
       // Schema regexes can contain ](. Preserve code spans and fenced examples.
       .replace(/```[\s\S]*?```|`[^`\n]*`|\]\(([^)\s]+)\)/g,
-        (match, href) => href ? '](' + link(linkBase, href) + ')' : match)
-      .replace(/^```promql$/gm, '```text'); // Expressive Code has no PromQL grammar.
+        (match, href) => href ? '](' + link(linkBase, href) + ')' : match);
     const data = await parseData({
       id,
       filePath,
