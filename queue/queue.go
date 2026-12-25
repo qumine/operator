@@ -61,7 +61,7 @@ func Admit(ctx context.Context, c client.Client, reader client.Reader, srv *v1al
 	// A backup that paused the server's saves keeps the reservation until
 	// they resumed, also once it ended: the next snapshot would pause the
 	// same process, and the late save-on would resume it mid-snapshot.
-	if i := slices.IndexFunc(backups, func(b v1alpha1.MinecraftBackup) bool { return string(b.UID) == holder }); holder != "" && i >= 0 &&
+	if i := slices.IndexFunc(backups, func(b v1alpha1.MinecraftBackup) bool { return string(b.UID) == holder }); i >= 0 &&
 		PauseOf(lease, &backups[i]).Owed() {
 		return false, fmt.Sprintf("%s %s to resume the server's saves", backupKind, backups[i].Name), nil
 	}
@@ -69,10 +69,7 @@ func Admit(ctx context.Context, c client.Client, reader client.Reader, srv *v1al
 	if err != nil {
 		return false, "", err
 	}
-	turn := -1
-	if holder != "" {
-		turn = slices.IndexFunc(ops, func(op Operation) bool { return string(op.obj.GetUID()) == holder })
-	}
+	turn := slices.IndexFunc(ops, func(op Operation) bool { return string(op.obj.GetUID()) == holder })
 	if turn < 0 && len(ops) > 0 {
 		turn = 0
 	}
