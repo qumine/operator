@@ -19,6 +19,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/backup"
 	"github.com/qumine/operator/proxy"
 	"github.com/qumine/operator/sandbox"
@@ -28,33 +30,33 @@ import (
 // config/rbac.
 //
 // Leader election and events live in the operator's namespace.
-// +kubebuilder:rbac:groups=coordination.k8s.io,namespace=qumine-system,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=coordination.k8s.io,namespace=qumine-system,resources=leases,verbs=get;create;update
 // +kubebuilder:rbac:groups="",namespace=qumine-system,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,namespace=qumine-system,resources=events,verbs=create;patch
 // The agent token key Secret, created on first start.
 // +kubebuilder:rbac:groups="",namespace=qumine-system,resources=secrets,verbs=get;create
 //
 // MinecraftServer:
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftservers,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftservers/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftservers,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftservers/status,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftservers/finalizers,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftserverclasses;minecraftruntimecatalogs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups,verbs=get;list;watch;create;delete
-// +kubebuilder:rbac:groups=gateway.qumine.io,resources=minecraftroutes,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=gateway.qumine.io,resources=minecraftroutes,verbs=get;list;watch;create;patch;delete
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways,verbs=get;list;watch
-// +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps;services;persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=create;patch;delete
 // +kubebuilder:rbac:groups="",namespace=qumine-system,resources=secrets,verbs=get
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;patch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // Servers' operation Leases, read uncached.
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update
 //
 // MinecraftBackup:
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups/status,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackups/finalizers,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
@@ -62,18 +64,18 @@ import (
 // +kubebuilder:rbac:groups=snapshot.storage.k8s.io,resources=volumesnapshots,verbs=get;list;watch;create;delete
 //
 // MinecraftRestore:
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftrestores,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftrestores/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftrestores,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftrestores/status,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftrestores/finalizers,verbs=update
 //
 // MinecraftBackupLocation:
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations/status,verbs=update
 // +kubebuilder:rbac:groups=qumine.io,resources=minecraftbackuplocations/finalizers,verbs=update
 // +kubebuilder:rbac:groups=snapshot.storage.k8s.io,resources=volumesnapshotclasses,verbs=get;list;watch
 //
 // MinecraftServerClass:
-// +kubebuilder:rbac:groups=qumine.io,resources=minecraftserverclasses/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=qumine.io,resources=minecraftserverclasses/status,verbs=update
 //
 // The proxy:
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
@@ -184,8 +186,10 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		if !ok {
 			return errors.New("expected SOFTWARE=URL")
 		}
-		switch kind {
-		case "Vanilla", "Paper", "Purpur", "Folia", "Leaf", "Fabric", "Quilt", "Forge", "NeoForge", "Pumpkin", "Bedrock":
+		switch v1alpha1.SoftwareType(kind) {
+		case v1alpha1.SoftwareVanilla, v1alpha1.SoftwarePaper, v1alpha1.SoftwarePurpur, v1alpha1.SoftwareFolia, v1alpha1.SoftwareLeaf,
+			v1alpha1.SoftwareFabric, v1alpha1.SoftwareQuilt, v1alpha1.SoftwareForge, v1alpha1.SoftwareNeoForge,
+			v1alpha1.SoftwarePumpkin, v1alpha1.SoftwareBedrock:
 		default:
 			return errors.New("unknown download mirror software")
 		}

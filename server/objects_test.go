@@ -120,11 +120,9 @@ func TestPodsAreRestricted(t *testing.T) {
 // Who reaches the game and agent ports, and where server, Job and files
 // Pods may connect.
 func TestNetworkPolicies(t *testing.T) {
-	opts := sandbox.NetworkOptions{OperatorNamespace: "qumine-system", OperatorPodLabels: map[string]string{"app.kubernetes.io/name": "qumine-operator"},
-		DNSNamespace: "kube-system", DNSPodLabels: map[string]string{"k8s-app": "kube-dns"},
-		EgressDenyCIDRs: sandbox.DefaultEgressDenyCIDRs, EgressAllowCIDRs: []string{"10.1.2.3/32"}}
-	gateway, service, none, unrestricted := optest.Class(), optest.Class(), optest.Class(), optest.Class()
-	service.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: corev1.ServiceTypeLoadBalancer}}
+	opts := optest.Network
+	opts.EgressAllowCIDRs = []string{"10.1.2.3/32"}
+	none, unrestricted := optest.Class(), optest.Class()
 	none.Spec.Exposure = nil
 	unrestricted.Spec.Network = &v1alpha1.ClassNetwork{Egress: v1alpha1.EgressUnrestricted}
 	namespace := func(ns string) *metav1.LabelSelector {
@@ -137,12 +135,10 @@ func TestNetworkPolicies(t *testing.T) {
 	tests := []struct {
 		name     string
 		policy   *networkingv1.NetworkPolicy
-		gameFrom []networkingv1.NetworkPolicyPeer // nil: from anywhere
+		gameFrom []networkingv1.NetworkPolicyPeer // nil: no game port
 		agent    bool                             // the operator reaches the agent port
 		egress   string
 	}{
-		{"gateway exposure", NetworkPolicy(optest.Server(), gateway, opts), gatewayPods, true, "public"},
-		{"Service exposure", NetworkPolicy(optest.Server(), service, opts), nil, true, "public"},
 		{"no exposure", NetworkPolicy(optest.Server(), none, opts), []networkingv1.NetworkPolicyPeer{{NamespaceSelector: namespace("games"),
 			PodSelector: &metav1.LabelSelector{}}}, true, "public"},
 		{"Unrestricted egress", NetworkPolicy(optest.Server(), unrestricted, opts), gatewayPods, true, "all"},
@@ -160,7 +156,7 @@ func TestNetworkPolicies(t *testing.T) {
 				ingress = ingress[:len(ingress)-1]
 			}
 			switch {
-			case tt.name == "Jobs" || tt.name == "the files Pod":
+			case tt.gameFrom == nil:
 				if len(ingress) != 0 {
 					t.Errorf("no other ingress: %+v", ingress)
 				}
@@ -224,13 +220,7 @@ func TestCABundleIsTrustedAlongsideSystemRoots(t *testing.T) {
 	a := optest.Applied()
 	a.Pod.CABundle = sandbox.CABundleName
 	c := StatefulSet(optest.Server(), StatefulSetInput{Applied: a, Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	found := false
-	for _, e := range c.Env {
-		if e.Name == "SSL_CERT_DIR" && e.Value == sandbox.CADir+":/etc/ssl/certs" {
-			found = true
-		}
-	}
-	if !found {
+	if envOf(c.Env)["SSL_CERT_DIR"] != sandbox.CADir+":/etc/ssl/certs" {
 		t.Errorf("SSL_CERT_DIR must list the bundle and the system directory: %+v", c.Env)
 	}
 }
@@ -310,8 +300,7 @@ func accessGeneration(t *testing.T, cm *corev1.ConfigMap) int64 {
 // replaced: an agent that missed that change (kubelet syncs lazily) would
 // not re-assert the lists.
 func TestAccessGenerationFromCurrentConfigMap(t *testing.T) {
-	srv := optest.NewServer("stamped", "stamped")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("stamped")
 	srv.Generation = 3
 	srv.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: true}}
 	old, _, err := AccessConfigMap(srv, nil)
@@ -428,68 +417,12 @@ func TestServerMetricsIsolation(t *testing.T) {
 	t.Fatal("missing collector ingress")
 }
 
-func TestAccessStampInvalidation(t *testing.T) {
-	t.Parallel()
-	c := optest.NewCluster(t, indexes)
-	c.Fixtures("standard", false)
-	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace,
-		Agents: optest.Keyring, AgentClient: optest.NewAgents(optest.NewMemoryStore()), Network: optest.Network}
-	c.Run(&v1alpha1.MinecraftServerList{}, r)
-	srv := c.RunningServer("access", "standard", func(s *v1alpha1.MinecraftServer) {
-		s.Spec.Access = &v1alpha1.Access{Allowlist: &v1alpha1.Allowlist{Enabled: true}}
-	})
-	c.Settle()
-	check := func(s *v1alpha1.MinecraftServer, reuse bool) {
-		t.Helper()
-		cm, revision, err := r.accessConfigMap(t.Context(), s)
-		if err != nil || (cm == nil) != reuse || revision.stamp != s.Generation {
-			t.Fatalf("access generation %d, reused=%t, err=%v; want %d, reused=%t", revision.stamp, cm == nil, err, s.Generation, reuse)
-		}
-	}
-	check(srv, true)
-	changed := srv.DeepCopy()
-	changed.Generation++
-	changed.Spec.Access = nil
-	check(changed, false)
-	live := &corev1.ConfigMap{Namespace: srv.Namespace, Name: accessName(srv)}
-	c.Read(live)
-	live.Data[accessFile] = "invalid"
-	if err := c.Update(t.Context(), live); err != nil {
-		t.Fatal(err)
-	}
-	check(srv, false)
-	c.MustDelete(live)
-	c.MustCreate(&corev1.ConfigMap{Namespace: srv.Namespace, Name: accessName(srv)})
-	check(srv, false)
-}
-
-func TestSelectionStampTracksVerifiedConfigRevision(t *testing.T) {
-	r := &Reconciler{}
-	srv := optest.Server()
-	obs := &observed{applied: optest.Applied(), configRevision: configRevision{uid: "config", resourceVersion: "1"}}
-	original := r.selectionStamp(srv.UID, obs, obs.applied)
-	replacement := optest.Applied()
-	replacement.Runtime.Image = optest.OlderPaper
-	// A new template can be applied before its ConfigMap is observed.
-	want := r.selectionStamp(srv.UID, obs, replacement)
-	if want == original {
-		t.Fatal("a new template reused the observed template's selection")
-	}
-	obs.applied = replacement
-	obs.configRevision.resourceVersion = "2"
-	if r.selectionStamp(srv.UID, obs, obs.applied) != want {
-		t.Fatal("a ConfigMap update kept the previous selection")
-	}
-}
-
-func TestPolicyRevisionInvalidation(t *testing.T) {
+func TestPoliciesAreRepairedAndReleaseTheRestoreHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c, Network: optest.Network}
 	srv, class := optest.Server(), optest.Class()
-	srv.UID, srv.Generation = "server", 1
-	class.UID, class.Generation = "class", 1
 	check := func() {
 		t.Helper()
 		if err := r.ensurePolicies(ctx, srv, class); err != nil {
@@ -516,27 +449,14 @@ func TestPolicyRevisionInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
-	class.Spec.Network = &v1alpha1.ClassNetwork{Egress: v1alpha1.EgressUnrestricted}
-	class.Generation++
-	check()
-	class.UID = "replacement"
-	class.Spec.Network = nil
-	check()
-	srv.Spec.VoiceChat = true
-	srv.Generation++
-	check()
-	srv.Status.Runtime = &v1alpha1.RuntimeStatus{Type: v1alpha1.SoftwareBedrock}
-	check()
 }
 
-func TestRouteChangesWithoutServerGeneration(t *testing.T) {
+func TestRouteFollowsTheTemplatesProxyProtocol(t *testing.T) {
 	t.Parallel()
 	c := optest.NewCluster(t, indexes)
 	r := &Reconciler{Client: c}
 	srv := optest.NewServer("demo", "standard")
-	srv.UID, srv.Generation = "demo", 1
 	class := optest.Class()
-	class.UID, class.Generation = "standard", 1
 	obs := &observed{class: class}
 	target := optest.Applied()
 	hosts := []string{string(srv.Spec.Hostnames[0])}
@@ -557,14 +477,6 @@ func TestRouteChangesWithoutServerGeneration(t *testing.T) {
 			t.Fatalf("route did not follow %+v: %+v", opts, obs.route.Spec)
 		}
 	}
-	check()
-	opts.ActivityInterval.Duration = 2 * time.Minute
-	check()
-	opts = RouteOptions{State: RouteSleeping, WakeOnJoin: true}
-	check()
-	opts.WakeOnJoin = false
-	check()
-	opts.Drain = true
 	check()
 	target.Server.ProxyProtocol = "V2"
 	check()

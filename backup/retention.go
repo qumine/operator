@@ -69,7 +69,7 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 	if wait := time.Until(exp.Time); wait > 0 {
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
-	logf.FromContext(ctx).Info("deleting expired backup", "backup", b.Name)
+	logf.FromContext(ctx).Info("deleting expired backup")
 	return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, b))
 }
 
@@ -197,6 +197,7 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 	}
 	if b.Status.Method != v1alpha1.BackupVolumeSnapshot {
 		verify := &batchv1.Job{Namespace: r.OperatorNamespace, Name: verifyJobName(b)}
+		// Best effort: the Job's own deadline and TTL end and delete it.
 		_ = r.Delete(ctx, verify, client.PropagationPolicy(metav1.DeletePropagationBackground))
 	}
 
@@ -228,16 +229,13 @@ func (r *Reconciler) deleteStored(ctx context.Context, b *v1alpha1.MinecraftBack
 		}
 		return nil
 	}
-	if err := store.Delete(ctx, archive.Key); err != nil {
-		return fmt.Errorf("deleting the archive: %w", err)
-	}
-	return nil
+	return store.Delete(ctx, archive.Key)
 }
 
 // Offline snapshots also say CapturedByOperator, but CSI never starts a
-// capture Job. Keep cleanup for older backups without a recorded method.
+// capture Job.
 func usesCaptureJob(b *v1alpha1.MinecraftBackup) bool {
-	return b.Status.CapturedBy == v1alpha1.BackupCapturedByOperator && b.Status.Method != v1alpha1.BackupVolumeSnapshot
+	return b.Status.CapturedBy == v1alpha1.BackupCapturedByOperator && b.Status.Method == v1alpha1.BackupObjectStore
 }
 
 func (r *Reconciler) cleanupCaptureJob(ctx context.Context, b *v1alpha1.MinecraftBackup) error {

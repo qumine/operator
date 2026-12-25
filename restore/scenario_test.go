@@ -9,7 +9,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
@@ -231,11 +230,7 @@ func TestRestoreRejectsFabricWorldOnNeoForge(t *testing.T) {
 		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{DataVersion: 4189, SoftwareType: "Fabric"}}})
 	c.Settle()
 	c.Read(rs)
-	cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded)
-	if rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonIncompatibleSoftware ||
-		!strings.Contains(cond.Message, "saved by Fabric, which NeoForge cannot open; set spec.software to it first") {
-		t.Fatalf("the restore does not fail before replacing data: status = %+v", rs.Status)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonIncompatibleSoftware, "saved by Fabric, which NeoForge cannot open; set spec.software to it first")
 	sts := c.StatefulSet("neo")
 	if !c.Exists(optest.Key("neo-data"), &corev1.PersistentVolumeClaim{}) {
 		t.Fatal("incompatible restore removed the original volume")

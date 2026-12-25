@@ -42,7 +42,15 @@ func TestStandaloneOperator(t *testing.T) {
 	}()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: optest.Scheme, Metrics: metrics.Options{BindAddress: "0"}})
+	k8s, err := client.New(cfg, client.Options{Scheme: optest.Scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operatorCfg, err := optest.InstallOperator(ctx, cfg, "../../config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := ctrl.NewManager(operatorCfg, ctrl.Options{Scheme: optest.Scheme, Metrics: metrics.Options{BindAddress: "0"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +97,7 @@ func TestStandaloneOperator(t *testing.T) {
 	pumpkin.Spec.Hostnames = nil
 	pumpkin.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwarePumpkin, Version: "26.4"}
 	for _, obj := range []client.Object{&corev1.Namespace{Name: srv.Namespace}, catalog, class, srv, direct, bedrock, pumpkin} {
-		if err := mgr.GetClient().Create(ctx, obj); err != nil {
+		if err := k8s.Create(ctx, obj); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,11 +105,11 @@ func TestStandaloneOperator(t *testing.T) {
 		key := client.ObjectKeyFromObject(game)
 		err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 20*time.Second, true, func(ctx context.Context) (bool, error) {
 			var svc corev1.Service
-			if err := mgr.GetAPIReader().Get(ctx, key, &svc); err != nil {
+			if err := k8s.Get(ctx, key, &svc); err != nil {
 				return false, client.IgnoreNotFound(err)
 			}
 			var sts appsv1.StatefulSet
-			if err := mgr.GetAPIReader().Get(ctx, key, &sts); err != nil {
+			if err := k8s.Get(ctx, key, &sts); err != nil {
 				return false, client.IgnoreNotFound(err)
 			}
 			pod := sts.Spec.Template.Spec
@@ -116,7 +124,7 @@ func TestStandaloneOperator(t *testing.T) {
 				// envtest has no cloud controller. Assign the address through
 				// the Service status subresource and wait for reconciliation.
 				svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "192.0.2.18"}}
-				return false, mgr.GetClient().Status().Update(ctx, &svc)
+				return false, k8s.Status().Update(ctx, &svc)
 			}
 			if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 1 {
 				return false, nil
@@ -136,7 +144,7 @@ func TestStandaloneOperator(t *testing.T) {
 				}
 				cmKey := client.ObjectKey{Namespace: key.Namespace, Name: server.ConfigName(game, sts.Spec.Template.Annotations[server.AnnotationConfigHash])}
 				var cm corev1.ConfigMap
-				if err := mgr.GetAPIReader().Get(ctx, cmKey, &cm); err != nil {
+				if err := k8s.Get(ctx, cmKey, &cm); err != nil {
 					return false, err
 				}
 				if !strings.Contains(cm.Data["config.json"], string(bedrock.Spec.BedrockPacks[0].URL)) {

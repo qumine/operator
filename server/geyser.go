@@ -47,7 +47,7 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 		SecurityContext: sandbox.RestrictedContainerSecurity(),
 		VolumeMounts:    []corev1.VolumeMount{{Name: "geyser-tmp", MountPath: "/tmp"}},
 	}
-	if slices.ContainsFunc(env, func(v corev1.EnvVar) bool { return v.Name == "GEYSER_JAVA_AUTH_TYPE" && v.Value == "floodgate" }) {
+	if slices.ContainsFunc(env, func(v corev1.EnvVar) bool { return v.Name == envGeyserAuthType && v.Value == "floodgate" }) {
 		dir := "plugins/floodgate"
 		if a.Runtime.Type.ModLoader() {
 			dir = "config/floodgate"
@@ -55,7 +55,7 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: "data", MountPath: "/floodgate", SubPath: dir, ReadOnly: true})
 	}
 	if a.Server.ProxyProtocol == runtimev1.ProxyProtocolV2 {
-		c.Env = append(c.Env, corev1.EnvVar{Name: "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL", Value: "true"})
+		c.Env = append(c.Env, corev1.EnvVar{Name: envGeyserHAProxy, Value: "true"})
 	}
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "geyser-tmp", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("1Gi"))}})
 	pod.Containers = append(pod.Containers, c)
@@ -64,28 +64,24 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 // sidecarHealth is the last check of a sidecar that game readiness ignores.
 type sidecarHealth struct{ checked, ready bool }
 
-// sidecarAddress is where the named container of the running Pod listens,
-// empty when the Pod has none.
-func sidecarAddress(pod *corev1.Pod, container string, port int) string {
+// sidecarURL is path on the named container of the running Pod, empty when
+// the Pod has none.
+func sidecarURL(pod *corev1.Pod, container string, port int, path string) string {
 	if pod.Status.PodIP == "" || !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == container }) {
 		return ""
 	}
-	return net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(port))
+	return "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(port)) + path
 }
 
-func geyserAddress(pod *corev1.Pod) string {
-	return sidecarAddress(pod, "geyser", runtimev1.BedrockPort)
+// geyserURL is the server card, which a Bedrock client's list asks for.
+func geyserURL(pod *corev1.Pod) string {
+	return sidecarURL(pod, "geyser", runtimev1.BedrockPort, "/v1/join")
 }
 
 var sidecarClient = &http.Client{
 	Timeout:       5 * time.Second,
 	Transport:     &http.Transport{DisableKeepAlives: true},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// checkGeyser asks for the server card, like a Bedrock client's list does.
-func checkGeyser(ctx context.Context, address string) error {
-	return checkHTTP(ctx, "http://"+address+"/v1/join")
 }
 
 func checkHTTP(ctx context.Context, url string) error {
@@ -105,14 +101,14 @@ func checkHTTP(ctx context.Context, url string) error {
 	return nil
 }
 
-// sidecarHealth runs check at address, which is empty without the sidecar.
-func (p *poller) sidecarHealth(ctx context.Context, t pollTarget, address string, check func(context.Context, string) error) sidecarHealth {
-	if address == "" {
+// checkSidecar checks a sidecar of t at url, which is empty without it.
+func (p *poller) checkSidecar(ctx context.Context, t pollTarget, url string) sidecarHealth {
+	if url == "" {
 		return sidecarHealth{}
 	}
-	err := check(ctx, address)
+	err := p.check(ctx, url)
 	if err != nil {
-		logf.FromContext(ctx).V(1).Info("checking a sidecar", "server", t.server, "address", address, "err", err.Error())
+		logf.FromContext(ctx).V(1).Info("checking a sidecar", "server", t.server, "url", url, "err", err.Error())
 	}
 	return sidecarHealth{checked: true, ready: err == nil}
 }

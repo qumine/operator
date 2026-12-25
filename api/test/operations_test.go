@@ -208,7 +208,7 @@ spec:
   source:
     newWorld: {}
 `))
-	expectInvalid(t, mutate(t, pinned, func(o map[string]any) { set(o, "imports-b", "spec", "expectedPackImportClaim") }), "expectedPackImportClaim is immutable")
+	expectInvalid(t, mutate(t, pinned, func(o map[string]any) { set(o, "imports-b", "spec", "expectedPackImportClaim") }), "spec is immutable")
 
 	u := mustCreate(t, object(t, `
 apiVersion: qumine.io/v1alpha1
@@ -230,7 +230,7 @@ spec:
 	if r.Spec.ResetDimension != "nether" {
 		t.Fatal("terrain reset request was pruned")
 	}
-	expectInvalid(t, mutate(t, u, func(o map[string]any) { set(o, "end", "spec", "resetDimension") }), "resetDimension is immutable")
+	expectInvalid(t, mutate(t, u, func(o map[string]any) { set(o, "end", "spec", "resetDimension") }), "spec is immutable")
 	if r.Spec.SafetyBackup == nil || !*r.Spec.SafetyBackup {
 		t.Errorf("safetyBackup should default to true")
 	}

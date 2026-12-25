@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -56,12 +54,8 @@ func addBlueMap(pod *corev1.PodSpec, a *resolve.Applied) {
 	})
 }
 
-func blueMapAddress(pod *corev1.Pod) string {
-	return sidecarAddress(pod, "bluemap", resolve.BlueMapPort)
-}
-
-func checkBlueMap(ctx context.Context, address string) error {
-	return checkHTTP(ctx, "http://"+address+"/settings.json")
+func blueMapURL(pod *corev1.Pod) string {
+	return sidecarURL(pod, "bluemap", resolve.BlueMapPort, "/settings.json")
 }
 
 func (b *statusBuilder) blueMapReady() {
@@ -74,7 +68,7 @@ func (b *statusBuilder) blueMapReady() {
 	switch {
 	case ready.Status != metav1.ConditionTrue:
 		b.setCondition(typ, metav1.ConditionFalse, ready.Reason, ready.Message)
-	case b.obs.pod != nil && blueMapAddress(b.obs.pod) == "":
+	case b.obs.pod != nil && blueMapURL(b.obs.pod) == "":
 		b.setCondition(typ, metav1.ConditionFalse, "RestartRequired", "the running server has no map. It starts with the server's next start")
 	case !b.blueMap.checked:
 		b.setCondition(typ, metav1.ConditionUnknown, "BlueMapCheckPending", "waiting for the first check of the map")

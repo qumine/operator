@@ -26,11 +26,11 @@ import (
 // ready or the server gone, and all of them stop before Start returns.
 type poller struct {
 	agents agentClient
-	// translator and webMap check Geyser and BlueMap at an address.
-	translator, webMap func(ctx context.Context, address string) error
-	tick               func(uid types.UID, session string)
-	targets            chan pollTarget
-	changed            chan event.GenericEvent
+	// check asks a sidecar at url whether it serves.
+	check   func(ctx context.Context, url string) error
+	tick    func(uid types.UID, session string)
+	targets chan pollTarget
+	changed chan event.GenericEvent
 
 	mu     sync.Mutex
 	latest map[types.NamespacedName]agentReading
@@ -58,7 +58,7 @@ type pollTarget struct {
 	uid      types.UID
 	session  string
 	endpoint agent.Endpoint
-	// geyser and blueMap are the addresses of the Pod's sidecars, empty
+	// geyser and blueMap are the URLs that check the Pod's sidecars, empty
 	// without one.
 	geyser, blueMap string
 	gone            bool
@@ -105,12 +105,8 @@ var (
 	playerNamePattern = regexp.MustCompile(`^\.?[A-Za-z0-9_]+$`)
 )
 
-// withAccess is r with the agent's access report rep read at now. The agent
-// is untrusted: entries the API would refuse (a UUID, name or level it does
-// not accept) are left out and counted in invalid, as one would fail the
-// whole status write; additions beyond the API's limit are counted in
-// moreAdded. A correct agent never reports more removals than spec.access
-// lists, so those beyond the limits are cut without a count.
+// withAccess is r with the agent's access report rep read at now. An
+// unchanged report keeps the pointer, so it does not count as a new reading.
 func (r agentReading) withAccess(rep *agentv1.AccessReport, now time.Time) agentReading {
 	a := accessStatus(rep, now)
 	if !sameAccess(r.access, a) {
@@ -119,16 +115,19 @@ func (r agentReading) withAccess(rep *agentv1.AccessReport, now time.Time) agent
 	return r
 }
 
+// accessStatus is rep, read at now, as status.access carries it. The agent
+// is untrusted: entries the API would refuse (a UUID, name or level it does
+// not accept) are left out and counted in invalid, as one would fail the
+// whole status write; additions beyond the API's limit are counted in
+// moreAdded. A correct agent never reports more removals than spec.access
+// lists, so those beyond the limits are cut without a count.
 func accessStatus(rep *agentv1.AccessReport, now time.Time) *v1alpha1.AccessStatus {
 	if rep == nil || rep.Error != "" || rep.Generation < 0 {
 		return nil
 	}
-	a := &v1alpha1.AccessStatus{Generation: rep.Generation,
+	a := &v1alpha1.AccessStatus{Generation: rep.Generation, AllowlistEnabled: rep.AllowlistEnabled,
 		MoreAdded: max(rep.MoreAdded, 0), Invalid: max(rep.Invalid, 0),
 		ObservedTime: metav1.Time{Time: now.UTC().Truncate(time.Second)}}
-	if rep.AllowlistEnabled != nil {
-		a.AllowlistEnabled = new(*rep.AllowlistEnabled)
-	}
 	invalid := 0
 	for _, o := range rep.OperatorsAdded {
 		switch {
@@ -137,9 +136,6 @@ func accessStatus(rep *agentv1.AccessReport, now time.Time) *v1alpha1.AccessStat
 		case len(a.OperatorsAdded) == maxAccessAdded:
 			a.MoreAdded = addCount(a.MoreAdded, 1)
 		default:
-			if a.OperatorsAdded == nil {
-				a.OperatorsAdded = make([]v1alpha1.ServerOperator, 0, min(len(rep.OperatorsAdded), maxAccessAdded))
-			}
 			a.OperatorsAdded = append(a.OperatorsAdded, v1alpha1.ServerOperator{UUID: o.UUID, Name: v1alpha1.PlayerName(o.Name),
 				Level: o.Level, BypassesPlayerLimit: o.BypassesPlayerLimit})
 		}
@@ -165,9 +161,6 @@ func accessPlayers(ps []agentv1.AccessPlayer, limit int, more *int32, invalid in
 				*more = addCount(*more, 1)
 			}
 		default:
-			if out == nil {
-				out = make([]v1alpha1.Player, 0, min(len(ps), limit))
-			}
 			out = append(out, v1alpha1.Player{UUID: p.UUID, Name: v1alpha1.PlayerName(p.Name)})
 		}
 	}
@@ -182,7 +175,7 @@ func validPlayer(uuid, name string) bool {
 func addCount(c int32, n int) int32 { return int32(min(int64(c)+int64(n), int64(1<<31-1))) }
 
 func newPoller(agents agentClient, tick func(uid types.UID, session string)) *poller {
-	return &poller{agents: agents, translator: checkGeyser, webMap: checkBlueMap, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
+	return &poller{agents: agents, check: checkHTTP, tick: tick, targets: make(chan pollTarget), changed: make(chan event.GenericEvent),
 		latest: map[types.NamespacedName]agentReading{}, polled: map[types.NamespacedName]pollTimes{},
 		fences: map[types.NamespacedName]fence{}}
 }
@@ -192,10 +185,8 @@ func (p *poller) NeedLeaderElection() bool { return true }
 
 func (p *poller) Start(ctx context.Context) error {
 	type poll struct {
-		geyser, blueMap string
-		endpoint        agent.Endpoint
-		session         string
-		stop            context.CancelFunc
+		target pollTarget
+		stop   context.CancelFunc
 	}
 	polls := map[types.NamespacedName]poll{}
 	var wg sync.WaitGroup
@@ -209,7 +200,7 @@ func (p *poller) Start(ctx context.Context) error {
 			return nil
 		case t := <-p.targets:
 			cur, ok := polls[t.server]
-			if ok && cur.endpoint == t.endpoint && cur.session == t.session && cur.geyser == t.geyser && cur.blueMap == t.blueMap {
+			if ok && cur.target == t {
 				continue
 			}
 			if ok {
@@ -229,7 +220,7 @@ func (p *poller) Start(ctx context.Context) error {
 				continue
 			}
 			pctx, stop := context.WithCancel(ctx)
-			polls[t.server] = poll{geyser: t.geyser, blueMap: t.blueMap, endpoint: t.endpoint, session: t.session, stop: stop}
+			polls[t.server] = poll{target: t, stop: stop}
 			p.mu.Lock()
 			epoch := p.fences[t.server].epoch
 			p.mu.Unlock()
@@ -283,8 +274,8 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			p.tick(t.uid, t.session)
 			next := last
 			next.voice = voiceReport(s.Voice)
-			next.geyser = p.sidecarHealth(ctx, t, t.geyser, p.translator)
-			next.blueMap = p.sidecarHealth(ctx, t, t.blueMap, p.webMap)
+			next.geyser = p.checkSidecar(ctx, t, t.geyser)
+			next.blueMap = p.checkSidecar(ctx, t, t.blueMap)
 			next.players = v1alpha1.PlayersStatus{Online: max(s.Players.Online, 0), Max: max(s.Players.Max, 0)}
 			next = next.withAccess(s.Access, time.Now())
 			p.times(ctx, t.server, func(pt *pollTimes) {

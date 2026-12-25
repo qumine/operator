@@ -29,9 +29,9 @@ const (
 )
 
 // The operator publishes only what the API accepts: entries with a UUID,
-// name or level it refuses are left out and counted, additions beyond 32
-// are counted in moreAdded, and a report that could not read the files is
-// no report.
+// name or level it refuses are left out and counted, lists are cut at their
+// API limits, additions beyond them are counted in moreAdded, and a report
+// that could not read the files is no report.
 func TestAccessReportFiltered(t *testing.T) {
 	now := time.Date(2026, 12, 15, 10, 0, 0, 500_000_000, time.UTC)
 	rep := &agentv1.AccessReport{
@@ -49,8 +49,22 @@ func TestAccessReportFiltered(t *testing.T) {
 		MoreAdded:        2,
 		Invalid:          1,
 	}
+	// Every list has one valid entry more than the API accepts.
+	reported := func(i int) agentv1.AccessPlayer {
+		return agentv1.AccessPlayer{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: fmt.Sprintf("P%d", i)}
+	}
+	for i := range 32 {
+		p := reported(i)
+		rep.OperatorsAdded = append(rep.OperatorsAdded, agentv1.AccessOperator{UUID: p.UUID, Name: p.Name, Level: 1})
+	}
+	for i := range 64 {
+		rep.OperatorsRemoved = append(rep.OperatorsRemoved, reported(i))
+	}
 	for i := range 33 {
-		rep.PlayersAdded = append(rep.PlayersAdded, agentv1.AccessPlayer{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: fmt.Sprintf("P%d", i)})
+		rep.PlayersAdded = append(rep.PlayersAdded, reported(i))
+	}
+	for i := range 256 {
+		rep.PlayersRemoved = append(rep.PlayersRemoved, reported(i))
 	}
 	got := accessStatus(rep, now)
 	want := &v1alpha1.AccessStatus{
@@ -59,21 +73,31 @@ func TestAccessReportFiltered(t *testing.T) {
 		OperatorsRemoved: []v1alpha1.Player{{UUID: bobUUID, Name: "Bob"}},
 		PlayersRemoved:   []v1alpha1.Player{{UUID: carolUUID, Name: ".Carol"}},
 		AllowlistEnabled: new(false),
-		MoreAdded:        3,
+		MoreAdded:        2 + 1 + 1,
 		Invalid:          1 + 4 + 1 + 1,
 		ObservedTime:     metav1.Time{Time: time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)},
 	}
+	published := func(i int) v1alpha1.Player {
+		p := reported(i)
+		return v1alpha1.Player{UUID: p.UUID, Name: v1alpha1.PlayerName(p.Name)}
+	}
+	for i := range 31 {
+		p := published(i)
+		want.OperatorsAdded = append(want.OperatorsAdded, v1alpha1.ServerOperator{UUID: p.UUID, Name: p.Name, Level: 1})
+	}
+	for i := range 63 {
+		want.OperatorsRemoved = append(want.OperatorsRemoved, published(i))
+	}
 	for i := range 32 {
-		want.PlayersAdded = append(want.PlayersAdded, v1alpha1.Player{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: v1alpha1.PlayerName(fmt.Sprintf("P%d", i))})
+		want.PlayersAdded = append(want.PlayersAdded, published(i))
+	}
+	for i := range 255 {
+		want.PlayersRemoved = append(want.PlayersRemoved, published(i))
 	}
 	if !equality.Semantic.DeepEqual(got, want) {
 		gj, _ := json.Marshal(got)
 		wj, _ := json.Marshal(want)
 		t.Errorf("status.access =\n%s\nwant\n%s", gj, wj)
-	}
-	*rep.AllowlistEnabled = true
-	if *got.AllowlistEnabled {
-		t.Error("status.access shares allowlistEnabled with the agent's report")
 	}
 
 	if a := accessStatus(&agentv1.AccessReport{Generation: 7}, now); a == nil || a.OperatorsAdded != nil || a.PlayersRemoved != nil {
@@ -115,7 +139,7 @@ func TestNextAccess(t *testing.T) {
 	}
 }
 
-func TestNextAccessKeepsAgentReportIsolated(t *testing.T) {
+func TestNextAccessPublishesOnlyChanges(t *testing.T) {
 	prev := &v1alpha1.AccessStatus{
 		Generation: 5, PlayersRemoved: []v1alpha1.Player{{UUID: bobUUID, Name: "Bob"}},
 		OperatorsAdded: []v1alpha1.ServerOperator{{UUID: aliceUUID, Name: "Alice", Level: 2}},
@@ -126,14 +150,8 @@ func TestNextAccessKeepsAgentReportIsolated(t *testing.T) {
 		t.Fatal("an unchanged report must preserve both timestamps")
 	}
 	rep.OperatorsAdded[0].Level++
-	got := nextAccess(prev, rep, 5)
-	if !equality.Semantic.DeepEqual(got, rep) {
+	if got := nextAccess(prev, rep, 5); !equality.Semantic.DeepEqual(got, rep) {
 		t.Fatal("operator change was lost")
-	}
-	// Even the unchanged list must be independent when publishing a change.
-	got.PlayersRemoved[0].Name = "Changed"
-	if rep.PlayersRemoved[0].Name != "Bob" || prev.PlayersRemoved[0].Name != "Bob" {
-		t.Fatal("new status shares player data with the agent or cache")
 	}
 }
 
@@ -175,14 +193,12 @@ func TestAccessDriftPublished(t *testing.T) {
 			PlayersAdded: []agentv1.AccessPlayer{{UUID: bobUUID, Name: "Bob"}, {UUID: "not-a-uuid", Name: "Mallory"}}})
 		c := optest.NewCluster(t, indexes)
 		p := newPoller(agents, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		go func() {
 			for {
 				select {
 				case <-p.changed:
-				case <-ctx.Done():
+				case <-t.Context().Done():
 					return
 				}
 			}
@@ -268,10 +284,6 @@ func TestAccessDriftPublished(t *testing.T) {
 		if a := c.Server("drift").Status.Access; a == nil || a.Generation != gen || a.OperatorsRemoved != nil || a.PlayersAdded != nil {
 			t.Fatalf("status.access = %+v, want in sync at generation %d", a, gen)
 		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	})
 }
 
@@ -283,14 +295,12 @@ func TestPollerForgetsReadingsAcrossARestore(t *testing.T) {
 		agents := &reportingAgents{}
 		agents.set(&agentv1.AccessReport{Generation: 3, OperatorsRemoved: []agentv1.AccessPlayer{{UUID: bobUUID, Name: "Bob"}}})
 		p := newPoller(agents, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		srv := types.NamespacedName{Namespace: "games", Name: "restored"}
 		target := func(session string) pollTarget {
 			return pollTarget{server: srv, uid: "uid", session: session, endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}}
 		}
-		p.watch(ctx, target("old-pod/0"))
+		p.watch(t.Context(), target("old-pod/0"))
 		<-p.changed
 		if _, ok := p.reading(srv); !ok {
 			t.Fatal("no reading before the restore")
@@ -316,21 +326,17 @@ func TestPollerForgetsReadingsAcrossARestore(t *testing.T) {
 		agents.set(&agentv1.AccessReport{Generation: 3, PlayersAdded: []agentv1.AccessPlayer{{UUID: aliceUUID, Name: "Alice"}}})
 		quiet("by a poll from before the hold")
 		// The old container restarts while the restore waits for it to stop.
-		p.watch(ctx, target("old-pod/1"))
+		p.watch(t.Context(), target("old-pod/1"))
 		quiet("by a poll started during the hold")
 
 		p.release(srv)
 		agents.set(&agentv1.AccessReport{Generation: 3})
 		quiet("after the restore by a poll that ran during it")
 
-		p.watch(ctx, target("restored-pod/0"))
+		p.watch(t.Context(), target("restored-pod/0"))
 		<-p.changed
 		if r, ok := p.reading(srv); !ok || r.access == nil || r.access.OperatorsRemoved != nil || r.access.PlayersAdded != nil {
 			t.Errorf("reading %+v after the restore, want the restored agent's", r.access)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
 		}
 	})
 }

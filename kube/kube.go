@@ -10,7 +10,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -20,21 +19,7 @@ import (
 // acting on an object a failed read could not see would rewrite or delete
 // what is there.
 func Get(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object) (bool, error) {
-	return get(ctx, c, key, obj)
-}
-
-// Share the immutable option list so each read avoids a variadic slice allocation.
-var readOnlyGet = []client.GetOption{client.UnsafeDisableDeepCopy}
-
-// GetReadOnly avoids a deep copy when reading from the informer cache.
-// Neither obj nor any nested fields may be mutated. A live reader still
-// reads directly from the API server.
-func GetReadOnly(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object) (bool, error) {
-	return get(ctx, c, key, obj, readOnlyGet...)
-}
-
-func get(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object, opts ...client.GetOption) (bool, error) {
-	err := c.Get(ctx, key, obj, opts...)
+	err := c.Get(ctx, key, obj)
 	if err == nil {
 		return true, nil
 	}
@@ -53,11 +38,6 @@ var authorizerDenial = regexp.MustCompile(` is forbidden: User ".*" cannot `)
 // Forbidden too, but an error; only the message tells them apart.
 func Refused(err error) bool {
 	return apierrors.IsForbidden(err) && !authorizerDenial.MatchString(err.Error())
-}
-
-// MatchingField builds a single-term selector without an intermediate map.
-func MatchingField(field, value string) client.MatchingFieldsSelector {
-	return client.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector(field, value)}
 }
 
 // Index is a field index of the manager's cache.

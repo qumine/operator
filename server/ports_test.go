@@ -61,9 +61,9 @@ func withBedrock() *v1alpha1.MinecraftServer {
 	return srv
 }
 
-func envOf(c corev1.Container) map[string]string {
+func envOf(env []corev1.EnvVar) map[string]string {
 	m := map[string]string{}
-	for _, e := range c.Env {
+	for _, e := range env {
 		m[e.Name] = e.Value
 	}
 	return m
@@ -88,10 +88,10 @@ func TestContainerPorts(t *testing.T) {
 		{Name: "bedrock-rtc", ContainerPort: 19132, Protocol: corev1.ProtocolUDP},
 	}
 	if !reflect.DeepEqual(c.Ports, want[:3]) || !reflect.DeepEqual(side.Ports, want[3:]) {
-		t.Errorf("container ports = %+v, want %+v", c.Ports, want)
+		t.Errorf("container ports = %+v and %+v, want %+v", c.Ports, side.Ports, want)
 	}
-	if envOf(c)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
-		t.Errorf("Geyser's environment is missing: %+v", c.Env)
+	if envOf(c.Env)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side.Env)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side.Env)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
+		t.Errorf("server environment %+v; sidecar %s with %+v and mounts %+v", c.Env, side.Name, side.Env, side.VolumeMounts)
 	}
 	plain := StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
 	if len(plain.Ports) != 2 || len(templateBedrockEnv(StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h"}))) != 0 {
@@ -387,7 +387,7 @@ func TestBedrockPublished(t *testing.T) {
 					"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY": "false"}
 				maps.Copy(want, tt.env)
 			}
-			if got := envOf(corev1.Container{Env: pod.env}); !maps.Equal(got, want) {
+			if got := envOf(pod.env); !maps.Equal(got, want) {
 				t.Errorf("Geyser environment = %v, want %v", got, want)
 			}
 
@@ -498,12 +498,7 @@ func TestPortsServiceNameTaken(t *testing.T) {
 }
 
 func geyserEnv(c *optest.Cluster, name string) map[string]string {
-	sts := c.StatefulSet(name)
-	m := map[string]string{}
-	for _, e := range templateBedrockEnv(sts) {
-		m[e.Name] = e.Value
-	}
-	return m
+	return envOf(templateBedrockEnv(c.StatefulSet(name)))
 }
 
 // With a LoadBalancer Service, a Bedrock server starts once the load
@@ -679,9 +674,7 @@ func TestNativeBedrockPorts(t *testing.T) {
 	}
 	a.Pod.DownloadProxy = "https://mirror.example.net/games"
 	container := StatefulSet(srv, StatefulSetInput{Applied: a, Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	if !slices.ContainsFunc(container.Env, func(e corev1.EnvVar) bool {
-		return e.Name == runtimev1.EnvDownloadProxy && e.Value == a.Pod.DownloadProxy
-	}) {
+	if envOf(container.Env)[runtimev1.EnvDownloadProxy] != a.Pod.DownloadProxy {
 		t.Fatalf("Pod missing download proxy: %v", container.Env)
 	}
 	ports := container.Ports
@@ -691,15 +684,6 @@ func TestNativeBedrockPorts(t *testing.T) {
 	policy := NetworkPolicy(srv, class, sandbox.NetworkOptions{})
 	if game := policy.Spec.Ingress[0].Ports; len(game) != 2 || game[0].Port.IntVal != 19132 || game[1].Port.IntVal != 19132 {
 		t.Fatalf("Bedrock traffic policy: %+v", game)
-	}
-}
-
-func TestGeyserUsesManagedFloodgate(t *testing.T) {
-	s := optest.Server()
-	s.Spec.Bedrock = &v1alpha1.Bedrock{}
-	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
-	if got := bedrockPodFor(s, optest.Class(), nil); !slices.Contains(got.env, corev1.EnvVar{Name: "GEYSER_JAVA_AUTH_TYPE", Value: "floodgate"}) {
-		t.Fatalf("missing Floodgate authentication: %v", got.env)
 	}
 }
 
@@ -815,20 +799,36 @@ func TestDedicatedBedrockGateway(t *testing.T) {
 	}
 }
 
-// A readiness probe on the sidecar would take Java players offline with it.
+// Geyser authenticates through the server's own Floodgate, a plugin or a mod,
+// and reads its key. A readiness probe on the sidecar would take Java players
+// offline with it.
 func TestPrivateGeyserKeyWithoutReadinessGate(t *testing.T) {
-	s := withBedrock()
-	s.Spec.Addons = []v1alpha1.Addon{{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}}
-	a := optest.Applied()
-	a.Server.ProxyProtocol = runtimev1.ProxyProtocolV2
-	settings := bedrockPodFor(s, bedrockClass(), nil).env
-	sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
-	side := sts.Spec.Template.Spec.Containers[1]
-	if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
-		t.Fatal("sidecar configuration drift")
-	}
-	if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != "plugins/floodgate" || side.VolumeMounts[0].Name != "geyser-tmp" {
-		t.Fatalf("unexpected translator mounts: %+v", side.VolumeMounts)
+	for _, tt := range []struct {
+		software runtimev1.SoftwareType
+		addon    v1alpha1.Addon
+		dir      string
+	}{
+		{runtimev1.SoftwarePaper, v1alpha1.Addon{Kind: v1alpha1.AddonPlugin, Name: "geysermc-floodgate"}, "plugins/floodgate"},
+		{runtimev1.SoftwareFabric, v1alpha1.Addon{Kind: v1alpha1.AddonMod, Name: "mr-bWrNNfkb"}, "config/floodgate"},
+	} {
+		t.Run(string(tt.software), func(t *testing.T) {
+			s := withBedrock()
+			s.Spec.Addons = []v1alpha1.Addon{tt.addon}
+			a := optest.Applied()
+			a.Runtime.Type = tt.software
+			a.Server.ProxyProtocol = runtimev1.ProxyProtocolV2
+			settings := bedrockPodFor(s, bedrockClass(), nil).env
+			sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
+			side := sts.Spec.Template.Spec.Containers[1]
+			env := envOf(side.Env)
+			if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || env["GEYSER_JAVA_AUTH_TYPE"] != "floodgate" ||
+				env["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
+				t.Fatalf("sidecar configuration drift: %+v", side)
+			}
+			if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != tt.dir || side.VolumeMounts[0].Name != "geyser-tmp" {
+				t.Fatalf("unexpected translator mounts: %+v", side.VolumeMounts)
+			}
+		})
 	}
 }
 

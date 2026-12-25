@@ -18,6 +18,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/workload"
 )
 
 type Operation struct {
@@ -61,7 +62,7 @@ func Admit(ctx context.Context, c client.Client, reader client.Reader, srv *v1al
 	// A backup that paused the server's saves keeps the reservation until
 	// they resumed, also once it ended: the next snapshot would pause the
 	// same process, and the late save-on would resume it mid-snapshot.
-	if i := slices.IndexFunc(backups, func(b v1alpha1.MinecraftBackup) bool { return string(b.UID) == holder }); holder != "" && i >= 0 &&
+	if i := slices.IndexFunc(backups, func(b v1alpha1.MinecraftBackup) bool { return string(b.UID) == holder }); i >= 0 &&
 		PauseOf(lease, &backups[i]).Owed() {
 		return false, fmt.Sprintf("%s %s to resume the server's saves", backupKind, backups[i].Name), nil
 	}
@@ -69,10 +70,7 @@ func Admit(ctx context.Context, c client.Client, reader client.Reader, srv *v1al
 	if err != nil {
 		return false, "", err
 	}
-	turn := -1
-	if holder != "" {
-		turn = slices.IndexFunc(ops, func(op Operation) bool { return string(op.obj.GetUID()) == holder })
-	}
+	turn := slices.IndexFunc(ops, func(op Operation) bool { return string(op.obj.GetUID()) == holder })
 	if turn < 0 && len(ops) > 0 {
 		turn = 0
 	}
@@ -113,7 +111,7 @@ func safetyBackupOf(self, op client.Object) bool {
 // will be mutated or included in a status write.
 func ServerBackups(ctx context.Context, c client.Client, srv *v1alpha1.MinecraftServer) ([]v1alpha1.MinecraftBackup, error) {
 	var backups v1alpha1.MinecraftBackupList
-	if err := c.List(ctx, &backups, client.InNamespace(srv.Namespace), kube.MatchingField(ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+	if err := c.List(ctx, &backups, client.InNamespace(srv.Namespace), client.MatchingFields{ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
 		return nil, err
 	}
 	return backups.Items, nil
@@ -123,7 +121,7 @@ func ServerBackups(ctx context.Context, c client.Client, srv *v1alpha1.Minecraft
 // order. The underlying objects are read-only.
 func Pending(ctx context.Context, c client.Client, srv *v1alpha1.MinecraftServer, backups []v1alpha1.MinecraftBackup) ([]Operation, error) {
 	var restores v1alpha1.MinecraftRestoreList
-	if err := c.List(ctx, &restores, client.InNamespace(srv.Namespace), kube.MatchingField(ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+	if err := c.List(ctx, &restores, client.InNamespace(srv.Namespace), client.MatchingFields{ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
 		return nil, err
 	}
 	return Operations(backups, restores.Items), nil
@@ -215,6 +213,15 @@ var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftRestore{}, Field: ServerUIDIndex, Extract: func(o client.Object) []string {
 		return []string{string(o.(*v1alpha1.MinecraftRestore).Spec.ServerUID)}
 	}},
+}
+
+// Backup is a backup of srv the operator takes for trigger. It is pinned to
+// srv's UID, so a server recreated under the name never picks it up.
+func Backup(srv *v1alpha1.MinecraftServer, name string, trigger v1alpha1.BackupTrigger) *v1alpha1.MinecraftBackup {
+	return &v1alpha1.MinecraftBackup{
+		Name: name, Namespace: srv.Namespace, Labels: workload.Selector(srv),
+		Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID), Trigger: trigger},
+	}
 }
 
 // AnnotationSafetyBackupOf on a safety backup holds its restore's UID.

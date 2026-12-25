@@ -5,16 +5,14 @@
 | Controller | Does |
 |---|---|
 | `MinecraftServer` | Resolves its class (named, or the one annotated `qumine.io/is-default-class: "true"`); provisions and runs the server; sleep and wake; scheduled and before-update backups; usage and player counts; [conditional final backup and volume deletion](uninstall.md) |
-| `MinecraftBackup` | Pins `spec.serverUID` when it is empty; captures (agent or Job), uploads, verifies and stores backups; expiry; deletes or tags archives |
+| `MinecraftBackup` | Pins `spec.serverUID` when it is empty; captures (agent or Job), uploads, verifies and stores backups; expiry; deletes archives or records their expiry |
 | `MinecraftRestore` | Pins `spec.serverUID` when it is empty; stops the server, takes the requested safety backup, fills a new volume, checks the software, commits by switching volumes |
 | `MinecraftBackupLocation` | `Ready` (bucket reachable, snapshot class exists), finalizer while backups reference it, daily sweep for orphaned archives. The operator keeps a location's bucket open for 5 minutes, so rotated credentials and CA certificates apply within 5 minutes and a spec change at once |
 | `MinecraftServerClass` | `Ready` (catalog and backup location exist) |
 
 ### Controller identity
 
-The controller Deployment opts in to the Kubernetes API token on the `qumine-operator` ServiceAccount. Other Pods using that account inherit `automountServiceAccountToken: false` unless they override it. The controller disables namespace Service environment variables with `enableServiceLinks: false`. Kubernetes API discovery and the explicit `POD_NAME` and `POD_NAMESPACE` fields remain available.
-
-For a fresh install, apply the complete manifests. If you stage an upgrade, roll out the Deployment with the explicit token mount first, then disable automatic mounting on the ServiceAccount. To roll back to an older template, restore the previous ServiceAccount default first. The controller Pod template change does not change game Pod templates or world volumes.
+The controller Deployment opts in to the Kubernetes API token on the `qumine-operator` ServiceAccount. Other Pods using that account inherit `automountServiceAccountToken: false` unless they override it. Reserve this account for the controller. The controller disables namespace Service environment variables with `enableServiceLinks: false`. Kubernetes API discovery and the explicit `POD_NAME` and `POD_NAMESPACE` fields remain available.
 
 ### Objects of a server
 
@@ -25,7 +23,7 @@ For a fresh install, apply the complete manifests. If you stage an upgrade, roll
 | ConfigMap | `<server>-access` | Operators and allowlist, applied live by the agent |
 | Secret | `<server>-agent` | The agent's bearer token, derived from `qumine-operator-key` in the operator's namespace |
 | StatefulSet | `<server>` | Zero or one game Pod. Non-root with read-only root filesystem, dropped capabilities and no API token. |
-| Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#who-writes-what). |
+| Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#exposure-and-ports). |
 | Service | `<server>-ports` | [Published extra ports](updates.md#ports-and-plugin-settings) for a Gateway class. Removed when no longer needed. |
 | NetworkPolicies | `<server>`, `<server>-jobs`, `<server>-files` | Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
 | MinecraftRoute | `<server>` | Gateway exposure only. Tracks messages, drain, wake and activity. Uses the [appropriate listener parents](bedrock.md#publication-conditions) and optional [voice bridge](voice.md). |

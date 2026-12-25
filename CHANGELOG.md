@@ -4,6 +4,9 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- **Breaking:** the flags `--zap-devel`, `--zap-time-encoding` and `--zap-stacktrace-level` are gone, and the operator does not start with them. Remove them from the chart's `extraArgs` before upgrading. `--zap-log-level` and `--zap-encoder` stay. Times are RFC 3339 and errors keep their stack trace, as before.
+- The operator's role no longer has `update` on whole objects or the other write permissions the operator never used. If you maintain your own copy of the role, you can remove the same verbs.
+- Changing `resetDimension` or `expectedPackImportClaim` of a MinecraftRestore is still refused, now with the same `spec is immutable` message as its other fields.
 - When the operator cannot start or its manager stops with an error, it now logs `running the operator` with the reason in `err`. Update any log alert that matches an earlier message, such as `creating manager` or `running manager`.
 
 ## 0.9.0 · 2026-12-24
@@ -125,22 +128,3 @@ Linux amd64 and arm64 controller and verification Jobs use UID 65532 on Chaingua
 ### Upgrade notes
 
 For pre-release deployments, [update CRDs and controller together](docs/upgrades.md). The [original release notes](https://github.com/qumine/operator/blob/v0.1.0/CHANGELOG.md) retain the detailed development history.
-
-<a id="controller-identity"></a>
-<a id="java-server-zips"></a>
-<a id="backup-uploads"></a>
-<a id="game-pod-metrics"></a>
-<a id="restore-jobs"></a>
-<a id="shared-voice"></a>
-<a id="bedrock-and-cross-play"></a>
-<a id="private-runtime-downloads"></a>
-<a id="live-stats"></a>
-<a id="recovery-and-upgrade-protection"></a>
-
-- Keep the ServiceAccount and Deployment together for token mounting. Upgrade Operator before Server 0.1.0 for backup origin checks. Update runtime images before enabling metrics or Geyser. Reserve port 9090 for metrics and remove manually installed Geyser plugins.
-- Review inherited stats and HTTP grants. Update restore images before using terrain reset and retain existing import claims until local ZIP migrations finish.
-- Apply the expanded CRDs before importing a flexible catalog. Use a matching Server image with `check --prepare-runtime`. Omitting `javaRuntimes` keeps the old selection policy.
-- Use a runtime image with `qumine-agent check` for content upgrades. Confirm the exact loader version of existing packs. The backup policy now covers loader, game-version and Bedrock pack changes.
-- Apply the updated server, backup and runtime catalog CRDs and upgrade the operator before importing a catalog with native entries. Existing Java servers continue using their pinned images until updated. New shared images need access to game downloads on first startup.
-- The Helm chart now requires Kubernetes 1.35 or later. Upgrade older clusters before installing or upgrading the chart.
-- Existing installations should update clients to understand Provisioning and apply the expanded MinecraftServer CRD before replacing the controller. [Lifecycle and upgrade order](docs/lifecycle.md#upgrade)

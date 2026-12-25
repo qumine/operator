@@ -17,15 +17,6 @@ import (
 // \u003c (more than any UTF-8 sequence). URLs get '&', escaped the same way.
 const escaped = "<"
 
-// apply writes u with server-side apply, as tools that manage servers do.
-func apply(t *testing.T, u *unstructured.Unstructured, manager string) error {
-	t.Helper()
-	obj := u.DeepCopy()
-	obj.SetResourceVersion("")
-	obj.SetManagedFields(nil)
-	return k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(manager), client.ForceOwnership)
-}
-
 // maxServer returns the valid server with every list and free-text string at
 // its maximum size, written in the costliest characters each field allows.
 func maxServer(t *testing.T, name string) *unstructured.Unstructured {
@@ -137,12 +128,12 @@ func hostname(i int) string {
 // server-side apply, which also runs the O(n^2) uniqueness rules against the
 // CEL cost budget, then writes the largest status the operator produces
 // (condition messages cut to 1024 bytes). The stored object must stay within
-// the 1.35 MB budget the docs give for it, well below etcd's 1.5 MiB request
-// limit: a write above that limit makes the API server drop managedFields
-// silently, and the apply manager loses its fields.
+// 1.35 MB, this test's own margin below etcd's 1.5 MiB request limit: a write
+// above that limit makes the API server drop managedFields silently, and the
+// apply manager loses its fields.
 func TestServerSideApplyWorstCaseFits(t *testing.T) {
 	u := maxServer(t, "srv-ssa-max")
-	if err := apply(t, u, "gitops"); err != nil {
+	if err := k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(u), client.FieldOwner("gitops")); err != nil {
 		t.Fatalf("applying the worst-case server: %v", err)
 	}
 	deleteWhenDone(t, u)
@@ -259,7 +250,7 @@ func TestServerSideApplyWorstCaseFits(t *testing.T) {
 	size := storedSize(t, stored)
 	t.Logf("worst-case object: %d bytes after apply, %d bytes with status", applied, size)
 	if size > 1_350_000 {
-		t.Errorf("worst-case object is %d bytes; the documented budget is 1.35 MB", size)
+		t.Errorf("worst-case object is %d bytes, over the 1.35 MB budget", size)
 	}
 }
 

@@ -285,7 +285,7 @@ func (r *Reconciler) listenerPort(ctx context.Context, ref *gwapiv1.ParentRefere
 		return 0, nil
 	}
 	obj := &gwapiv1.Gateway{}
-	found, err := kube.GetReadOnly(ctx, r.Client, gatewayKey(ref), obj)
+	found, err := kube.Get(ctx, r.Client, gatewayKey(ref), obj)
 	if meta.IsNoMatchError(err) {
 		return 0, nil
 	}
@@ -330,10 +330,7 @@ func (b *statusBuilder) listenerAddresses(bedrock bool, port int32) ([]v1alpha1.
 				conflicts = append(conflicts, string(h))
 				continue
 			}
-			addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
-			if !slices.Contains(addresses, addr) && (!bedrock || len(addresses) < maxBedrockAddresses) {
-				addresses = append(addresses, addr)
-			}
+			addresses = append(addresses, v1alpha1.ServerAddress{Hostname: string(h), Port: port})
 		}
 		return addresses, conflicts, nil
 	}
@@ -351,7 +348,7 @@ func listenerFailure(conditions []metav1.Condition, generation int64, protocol s
 		if c.Status == metav1.ConditionTrue {
 			continue
 		}
-		// ResolvedRefs covers every port. Gateway v0.2 can prove this
+		// ResolvedRefs covers every port. Gateway v0.2 and later can prove this
 		// protocol resolved even when another port failed. Drained masks
 		// reference errors and older gateways only report the aggregate.
 		if typ == string(gwapiv1.RouteConditionResolvedRefs) && c.Status == metav1.ConditionFalse {

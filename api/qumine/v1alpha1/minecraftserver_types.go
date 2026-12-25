@@ -62,10 +62,10 @@ const (
 	AddonMod AddonKind = "Mod"
 )
 
-// MinecraftServer is a single Minecraft: Java Edition server with its own
-// persistent world. Write its spec and read its status; the StatefulSet,
-// volume, ConfigMaps, Services, NetworkPolicies and MinecraftRoute the
-// operator creates for it are implementation details.
+// MinecraftServer is a single Minecraft server, for Java Edition or Bedrock
+// Edition, with its own persistent world. Write its spec and read its
+// status; the StatefulSet, volume, ConfigMaps, Services, NetworkPolicies and
+// MinecraftRoute the operator creates for it are implementation details.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -87,12 +87,14 @@ type MinecraftServer struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// spec is the desired state of the server. runStrategy, idleTimeout,
-	// hostnames, access, backups, messages, stoppedMessage and storage growth apply
-	// live, and withdrawing eula acceptance stops a running server. Other
-	// changes wait for the next start (UpdatePending) or a new
-	// restartRequest, so they never interrupt players. What the server's
-	// actual state cannot take is held back and listed in
-	// status.unappliedFields.
+	// wakePolicy, hostnames, access, backups, serverList, messages,
+	// stoppedMessage and storage growth apply live, and withdrawing eula
+	// acceptance stops a running server. Changing bedrock can restart a
+	// running server. A change to ports opens or closes them at once, but the
+	// server only listens on a new port from its next start. Other changes
+	// wait for the next start (UpdatePending) or a new restartRequest, so
+	// they never interrupt players. What the server's actual state cannot
+	// take is held back and listed in status.unappliedFields.
 	// +required
 	Spec MinecraftServerSpec `json:"spec"`
 
@@ -102,7 +104,7 @@ type MinecraftServer struct {
 }
 
 // MinecraftServerSpec is the desired state of a MinecraftServer.
-// Its size limits are budgeted in test/ssa_test.go.
+// Its size limits are budgeted in api/test/ssa_test.go.
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Plugin' || self.software.type in ['Paper', 'Purpur', 'Leaf', 'Folia'])`,message="plugins require Paper, Purpur, Leaf or Folia"
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Mod' || self.software.type in ['Fabric', 'Quilt', 'Forge', 'NeoForge'])`,message="mods require Fabric, Quilt, Forge or NeoForge"
 // +kubebuilder:validation:XValidation:rule=`!has(self.blueMap) || self.software.type == 'Vanilla'`,message="blueMap is for Vanilla. Install the BlueMap plugin or mod as an addon instead"
@@ -113,7 +115,7 @@ type MinecraftServer struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.bootstrap) || has(oldSelf.bootstrap)`,message="bootstrap can only be set when the server is created. Use a MinecraftRestore to replace the data of an existing server"
 // +kubebuilder:validation:XValidation:rule=`(!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports) || self.ports.all(p, p.port != 19132)`,message="port 19132 is reserved when Bedrock is enabled"
 // +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || (!has(self.bedrock) && !has(self.access) && (!has(self.addons) || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))`,message="native servers manage their own access and cannot use Geyser or Java addons and configs"
-// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || !has(self.jvm) || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
+// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore) || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode != 'Spectator'))`,message="Bedrock supports Survival, Creative and Adventure as default modes and cannot create hardcore worlds"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || size(self.properties)==0`,message="Pumpkin uses pumpkin.toml instead of server.properties"
 // +kubebuilder:validation:XValidation:rule=`!has(self.voiceChat) || !self.voiceChat || (!(self.software.type in ['Bedrock','Pumpkin','Vanilla']) && (!has(self.ports) || self.ports.all(p, p.port != 24454 && p.port != 24455 && p.name != 'voice-reg' && p.name != 'voice-udp')))`,message="shared voice requires plugin or mod software and reserves ports 24454 and 24455"
@@ -349,6 +351,8 @@ type MinecraftServerSpec struct {
 
 	// stoppedMessage replaces the class's messages.stopped while
 	// runStrategy is Stopped, for example to tell players about maintenance.
+	// It is an older field: prefer messages.stopped, which takes precedence
+	// per field.
 	// +optional
 	StoppedMessage *StateMessage `json:"stoppedMessage,omitempty"`
 
@@ -453,8 +457,8 @@ type Software struct {
 	// +required
 	Type SoftwareType `json:"type"`
 
-	// version is an exact Minecraft version. Flexible catalogs can
-	// resolve additional versions within supported Java families.
+	// version is an exact Minecraft version. A catalog with javaRuntimes can
+	// also resolve versions it does not list, for Java software and Pumpkin.
 	// +required
 	Version GameVersion `json:"version"`
 	// loaderVersion selects an exact build. By default a modpack's
@@ -654,7 +658,8 @@ type BedrockPack struct {
 // +kubebuilder:validation:XValidation:rule=`has(self.url) != has(self.file)`,message="choose exactly one modpack url or file"
 // +kubebuilder:validation:XValidation:rule=`!has(self.file) || (has(self.format) && self.format == 'ServerZip')`,message="modpack.file requires format ServerZip"
 type Modpack struct {
-	// format defaults to Modrinth for existing .mrpack configurations.
+	// format of the archive: Modrinth (.mrpack) or ServerZip. Defaults to
+	// Modrinth.
 	// +optional
 	// +kubebuilder:validation:Enum=Modrinth;ServerZip
 	Format string `json:"format,omitempty"`
@@ -685,7 +690,7 @@ type Modpack struct {
 	Exclude []ModpackPattern `json:"exclude,omitempty"`
 }
 
-// The worst-case server (test/ssa_test.go) has no room for patterns of 256
+// The worst-case server (api/test/ssa_test.go) has no room for patterns of 256
 // characters.
 
 // ModpackPattern is a Go path.Match pattern of a path relative to the data
@@ -941,12 +946,15 @@ type BackupPolicy struct {
 
 	// requireBeforeUpdate holds an upgrade of an initialized world when
 	// the class cannot take its backup. It takes precedence over beforeUpdate.
-	// Independent installations without a backup store can leave this unset.
+	// Defaults to false.
 	// +optional
 	RequireBeforeUpdate bool `json:"requireBeforeUpdate,omitempty"`
 
-	// finalBackup takes a backup when the server is deleted. It is kept for
-	// the class's backups.finalBackupRetention. Defaults to true.
+	// finalBackup takes a backup when the server is deleted, and keeps the
+	// data volume until that backup is complete. Without a backup location in
+	// the class, or before the data was initialized, the volume is deleted
+	// without a backup. Deleting the namespace can also skip it. The backup
+	// is kept for the class's backups.finalBackupRetention. Defaults to true.
 	// +optional
 	// +kubebuilder:default=true
 	FinalBackup *bool `json:"finalBackup,omitempty"`

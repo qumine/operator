@@ -34,7 +34,7 @@ Back up Bedrock offline. Include the activation files in the world and the agent
 
 ## Connecting through Gateway
 
-For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead. Update the MinecraftServerClass CRD and Operator before using the new field. Both listeners must allow routes from the world’s namespace.
+For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead, which needs Operator v0.3.0 or later with its CRDs. Both listeners must allow routes from the world’s namespace.
 
 ```yaml
 # MinecraftServerClass.spec
@@ -63,10 +63,6 @@ For native Bedrock and cross-play, set these optional fields alongside the liste
 
 Check `BedrockPublished` before sharing the address. By default a join can wake an eligible sleeping server. A server-list refresh wakes it only with `OnDiscovery`. If the first join returns 503, try again after startup.
 
-### Translator network settings
-  - The sidecar gets Geyser's network settings as environment overrides: `GEYSER_BEDROCK_PORT=19132`, `GEYSER_BEDROCK_SIGNALING_MODE=builtin` (never Mojang's NXS service, which registers with an outside service) and `GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false`. Behind a gateway, Geyser trusts the forwarded client address (`GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=0.0.0.0/0,::/0`, `GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS=true`), safe only because the NetworkPolicy admits 19132 from the gateway's Pods alone, and the gateway rewrites the advertised candidates. Behind a LoadBalancer Service, Geyser advertises the load balancer's first IP address (`GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES`); a server that does not run yet waits for it.
-  - Changing the translator environment updates the Pod template. A pending content change can delay this until the corresponding backend and authentication configuration can roll together.
-
 ## Publication conditions
 
 **Run one [Bedrock Gateway replica](https://gateway.qumine.io/docs/bedrock/#replicas).** Deliver TCP signaling and UDP media on the same address and port to that replica. The chart uses Recreate for Bedrock, so upgrades interrupt sessions. Service affinity cannot guarantee cross-protocol delivery. Java-only deployments can scale separately.
@@ -81,6 +77,6 @@ Check `kubectl -n default get minecraftserver public-world -o yaml` and the corr
 
 For each listener, the Operator needs a known port and the matching QuMine Gateway parent. Check for current `Accepted=True`, `Programmed=True` and `ResolvedRefs=True`. Conflicting names are excluded from `status.addresses` and `status.bedrockAddresses`. Verify a real join after `Ready=True`.
 
-`ResolvedRefs` covers all ports. When it is current and false, Gateway v0.2 can still confirm that a particular port resolves. Look for `Ready` or `NoReadyEndpoints` on the matching parent’s current `JavaBackendAvailable` or `BedrockBackendAvailable` condition. For example, a broken voice port can leave both game addresses available even with no ready endpoints. A sleeping world keeps its addresses when `ResolvedRefs=True`. Gateway reports `Drained` before checking ports, so a drained route needs `ResolvedRefs=True`, as do older Gateways.
+`ResolvedRefs` covers all ports. When it is current and false, Gateway v0.2 or later can still confirm that a particular port resolves. Look for `Ready` or `NoReadyEndpoints` on the matching parent’s current `JavaBackendAvailable` or `BedrockBackendAvailable` condition. For example, a broken voice port can leave both game addresses available even with no ready endpoints. A sleeping world keeps its addresses when `ResolvedRefs=True`. Gateway reports `Drained` before checking ports, so a drained route needs `ResolvedRefs=True`, as do older Gateways.
 
-Private and NodePort exposure do not publish Bedrock. LoadBalancer publication needs a usable address. Geyser requires an IP. For hostname-only native deployments set `server-public-ip`. Check `NoAddress`, `NoBedrockListener`, `NoHostnames` and `HostnameConflict` before sharing DNS.
+Private and NodePort exposure do not publish Bedrock. LoadBalancer publication needs a usable address. Geyser requires an IP. Geyser advertises the load balancer's first IP address, and a server that is not running waits for the load balancer's address before it starts. Behind Gateway, Geyser trusts the forwarded client address, so the cluster must enforce NetworkPolicy. For hostname-only native deployments set `server-public-ip`. Check `NoAddress`, `NoBedrockListener`, `NoHostnames` and `HostnameConflict` before sharing DNS.

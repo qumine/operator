@@ -25,9 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -36,14 +34,29 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/workload"
 )
 
-type allow struct{ denied map[string]bool }
+// reviews is a client that accepts any bearer token, records the access
+// reviews and allows all but the denied ones, listed as "verb resource".
+type reviews struct {
+	client.Client
+	asked  []string
+	denied map[string]bool
+}
 
-func (a allow) Authorize(_ *http.Request, verb, resource, sub string) error {
-	if a.denied[verb+" "+resource+"/"+sub] {
-		return &httpError{http.StatusForbidden, "denied"}
+func (c *reviews) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	switch r := obj.(type) {
+	case *authnv1.TokenReview:
+		r.Status.Authenticated = true
+	case *authzv1.SubjectAccessReview:
+		a := r.Spec.ResourceAttributes
+		review := a.Verb + " " + a.Resource + "/" + a.Subresource
+		c.asked = append(c.asked, review)
+		r.Status.Allowed = !c.denied[review]
+	default:
+		return c.Client.Create(ctx, obj, opts...)
 	}
 	return nil
 }
@@ -70,13 +83,6 @@ func (a *recordingAgent) Proxy(_ context.Context, ep agent.Endpoint, method, pat
 		Body: io.NopCloser(strings.NewReader("ok"))}, nil
 }
 
-func testScheme() *runtime.Scheme {
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = v1alpha1.AddToScheme(scheme)
-	return scheme
-}
-
 type presigner struct{}
 
 func (presigner) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
@@ -91,7 +97,7 @@ func setup(t *testing.T, objs ...client.Object) (*httptest.Server, *recordingAge
 
 func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *recordingAgent, client.Client) {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
 	ts, ag := serve(t, c, c)
 	return ts, ag, c
 }
@@ -101,9 +107,8 @@ func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*h
 func serve(t *testing.T, cache client.Client, live client.Reader) (*httptest.Server, *recordingAgent) {
 	t.Helper()
 	ag := &recordingAgent{}
-	s := &Server{Client: cache, APIReader: live, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag,
-		Stores:     func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) { return presigner{}, nil },
-		authorizer: allow{denied: map[string]bool{"delete minecraftservers/files": true}}}
+	s := &Server{Client: &reviews{Client: cache}, APIReader: live, Agents: optest.Keyring, AgentClient: ag,
+		Stores: func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) { return presigner{}, nil }}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts, ag
@@ -139,10 +144,15 @@ func readResponse(resp *http.Response) (testResponse, error) {
 
 func do(t *testing.T, method, u, body string) testResponse {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, u, strings.NewReader(body))
+	// Well short of the 90 seconds the proxy waits for a files Pod, which a
+	// broken guard would start and which never gets ready here.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, u, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Authorization", "Bearer t")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -171,9 +181,6 @@ func TestConsoleAndFiles(t *testing.T) {
 	if resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/srv/files/plugins/x.yml", ""); resp.StatusCode != http.StatusOK ||
 		resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("files: %s, X-Content-Type-Options %q", resp.Status, resp.Header.Get("X-Content-Type-Options"))
-	}
-	if resp := do(t, http.MethodDelete, ts.URL+"/v1/namespaces/t/servers/srv/files/world", ""); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("a denied request must be refused, got %s", resp.Status)
 	}
 	want := []string{"console 10.1.2.3:8080 " + cmd, "GET 10.1.2.3:8080 /v1/files/plugins/x.yml"}
 	if strings.Join(ag.calls, "|") != strings.Join(want, "|") {
@@ -224,9 +231,9 @@ func TestAgentRefusals(t *testing.T) {
 			}))
 			t.Cleanup(ag.Close)
 			srv := server("srv")
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
-			s := &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
-				AgentClient: agentAt{agent.NewClient(), strings.TrimPrefix(ag.URL, "http://")}, authorizer: allow{}}
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
+			s := &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring,
+				AgentClient: agentAt{agent.NewClient(), strings.TrimPrefix(ag.URL, "http://")}}
 			ts := httptest.NewServer(s.Handler())
 			t.Cleanup(ts.Close)
 			reqs := [][3]string{{"POST", "console", `{"command":"say hi"}`}, {"GET", "files/world/level.dat", ""}}
@@ -245,10 +252,10 @@ func TestAgentRefusals(t *testing.T) {
 	}
 }
 
-// The default authorizer reviews the bearer token, then asks the API server
-// whether its user may act on the request's subresource, before anything
-// reaches an agent.
-func TestKubernetesAuthorizer(t *testing.T) {
+// The proxy reviews the bearer token, then asks the API server whether its
+// user may act on the request's subresource, before anything reaches an
+// agent.
+func TestAuthorization(t *testing.T) {
 	srv := server("srv")
 	tests := []struct {
 		name          string
@@ -266,7 +273,7 @@ func TestKubernetesAuthorizer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var reviewed []string
 			var sar authzv1.SubjectAccessReviewSpec
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).WithInterceptorFuncs(interceptor.Funcs{
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).WithInterceptorFuncs(interceptor.Funcs{
 				Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
 					switch r := obj.(type) {
 					case *authnv1.TokenReview:
@@ -282,7 +289,7 @@ func TestKubernetesAuthorizer(t *testing.T) {
 				},
 			}).Build()
 			ag := &recordingAgent{}
-			s := &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")), AgentClient: ag}
+			s := &Server{Client: c, APIReader: c, Agents: optest.Keyring, AgentClient: ag}
 			ts := httptest.NewServer(s.Handler())
 			defer ts.Close()
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/namespaces/t/servers/srv/console", strings.NewReader(`{"command":"op alice"}`))
@@ -315,6 +322,49 @@ func TestKubernetesAuthorizer(t *testing.T) {
 				t.Error("an unauthenticated request must not reach the access review")
 			}
 		})
+	}
+}
+
+// Every route needs its verbs on its subresource, a rename both of them. A
+// denial comes before any lookup, so it does not tell whether the server or
+// backup exists, and nothing reaches an agent, a port or an object store.
+func TestDeniedRequests(t *testing.T) {
+	port := listen(t, func(http.ResponseWriter, *http.Request) {})
+	srv := webServer(mapPort(port.port))
+	existing := []client.Object{srv, localPod(srv), completedBackup(), &v1alpha1.MinecraftBackupLocation{Name: "default"}}
+	for _, tt := range []struct{ method, path, denied string }{
+		{http.MethodPost, "servers/srv/console", "create minecraftservers/console"},
+		{http.MethodGet, "servers/srv/logs", "get minecraftservers/logs"},
+		{http.MethodGet, "servers/srv/stats", "get minecraftservers/stats"},
+		{http.MethodGet, "servers/srv/files/world", "get minecraftservers/files"},
+		{http.MethodPut, "servers/srv/files/world", "update minecraftservers/files"},
+		{http.MethodDelete, "servers/srv/files/world", "delete minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=mkdir", "update minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=rename&to=old", "update minecraftservers/files"},
+		{http.MethodPost, "servers/srv/files/world?op=rename&to=old", "delete minecraftservers/files"},
+		{http.MethodGet, "servers/srv/http/map/", "get minecraftservers/http"},
+		{http.MethodGet, "backups/b1/download", "get minecraftbackups/download"},
+	} {
+		t.Run(tt.method+" "+tt.path+" without "+tt.denied, func(t *testing.T) {
+			for _, objs := range [][]client.Object{existing, nil} {
+				ag := &recordingAgent{}
+				s := statsServer(t, ag, map[string]bool{tt.denied: true}, objs...)
+				s.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Presigner, error) {
+					t.Error("a denied request opened the object store")
+					return presigner{}, nil
+				}
+				req := httptest.NewRequestWithContext(t.Context(), tt.method, "/v1/namespaces/t/"+tt.path, strings.NewReader(`{"command":"stop"}`))
+				req.Header.Set("Authorization", "Bearer t")
+				rec := httptest.NewRecorder()
+				s.Handler().ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden || len(ag.calls) != 0 {
+					t.Errorf("with %d objects: %d %s, agent calls %v; want 403 and none", len(objs), rec.Code, rec.Body, ag.calls)
+				}
+			}
+		})
+	}
+	if n := len(port.requests()); n > 0 {
+		t.Errorf("the server's port saw %d denied requests", n)
 	}
 }
 
@@ -378,23 +428,13 @@ func TestFilesNeedTheServersVolume(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			live := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tt.objs...).Build()
+			live := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(tt.objs...).Build()
 			cache := live
 			if tt.cached != nil {
-				cache = fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tt.cached...).Build()
+				cache = fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(tt.cached...).Build()
 			}
 			ts, ag := serve(t, cache, live)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
+			resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", "")
 			if resp.StatusCode != tt.want || len(ag.calls) != 0 {
 				t.Errorf("status %s, agent calls %v; want %d and none", resp.Status, ag.calls, tt.want)
 			}
@@ -416,8 +456,8 @@ func TestReadyFilesPodStillChecksLiveRestore(t *testing.T) {
 	rs := &v1alpha1.MinecraftRestore{Namespace: srv.Namespace, Name: "restore",
 		Spec:   v1alpha1.MinecraftRestoreSpec{ServerUID: v1alpha1.UID(srv.UID), ServerName: v1alpha1.ServerName(srv.Name)},
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
-	cache := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, sts, files).Build()
-	live := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, sts, files, rs).Build()
+	cache := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, sts, files).Build()
+	live := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, sts, files, rs).Build()
 	ts, ag := serve(t, cache, live)
 	resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/cold/files/world", "")
 	if resp.StatusCode != http.StatusConflict || len(ag.calls) != 0 {
@@ -601,7 +641,7 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.closed) }); return nil }
 func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 
-// serveOnPipe serves s as main.go does and returns the client's connection.
+// serveOnPipe serves s as cmd/operator does and returns the client's connection.
 func serveOnPipe(t *testing.T, s *Server) net.Conn {
 	srvConn, cliConn := net.Pipe()
 	l := &pipeListener{conns: make(chan net.Conn, 1), closed: make(chan struct{})}
@@ -642,11 +682,10 @@ func (a *streamingAgent) Proxy(ctx context.Context, _ agent.Endpoint, _, _ strin
 // and a log stream take as long as they need.
 func TestRequestBodyDeadline(t *testing.T) {
 	srv := server("srv")
-	keys := agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef"))
 	t.Run("a trickled body without a token", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).Build()
-			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: keys, AgentClient: &recordingAgent{}})
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).Build()
+			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: optest.Keyring, AgentClient: &recordingAgent{}})
 			_, _ = io.WriteString(conn, "POST /v1/namespaces/t/servers/srv/console HTTP/1.1\r\nHost: proxy\r\nContent-Length: 100000\r\n\r\n{")
 			r := bufio.NewReader(conn)
 			resp, err := http.ReadResponse(r, nil)
@@ -663,11 +702,11 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 	t.Run("a slow authorized upload", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
 			ag := &streamingAgent{ctxs: make(chan context.Context, 1), body: http.NoBody}
-			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: keys, AgentClient: ag, authorizer: allow{}})
+			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring, AgentClient: ag})
 			upload := strings.Repeat("x", 1000)
-			_, _ = io.WriteString(conn, "PUT /v1/namespaces/t/servers/srv/files/world.zip HTTP/1.1\r\nHost: proxy\r\nContent-Length: 1000\r\n\r\n"+upload[:500])
+			_, _ = io.WriteString(conn, "PUT /v1/namespaces/t/servers/srv/files/world.zip HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer t\r\nContent-Length: 1000\r\n\r\n"+upload[:500])
 			time.Sleep(time.Minute)
 			_, _ = io.WriteString(conn, upload[500:])
 			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -682,11 +721,11 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 	t.Run("a long log stream", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(srv, runningPod(srv)).Build()
+			c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
 			logs, w := io.Pipe()
 			ag := &streamingAgent{ctxs: make(chan context.Context, 1), body: logs}
-			conn := serveOnPipe(t, &Server{Client: c, APIReader: c, Agents: keys, AgentClient: ag, authorizer: allow{}})
-			_, _ = io.WriteString(conn, "GET /v1/namespaces/t/servers/srv/logs HTTP/1.1\r\nHost: proxy\r\n\r\n")
+			conn := serveOnPipe(t, &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring, AgentClient: ag})
+			_, _ = io.WriteString(conn, "GET /v1/namespaces/t/servers/srv/logs HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer t\r\n\r\n")
 			ctx := <-ag.ctxs
 			time.Sleep(time.Minute)
 			if err := ctx.Err(); err != nil {
@@ -697,13 +736,16 @@ func TestRequestBodyDeadline(t *testing.T) {
 	})
 }
 
-func TestDownload(t *testing.T) {
-	b := &v1alpha1.MinecraftBackup{Name: "b1", Namespace: "t",
+func completedBackup() *v1alpha1.MinecraftBackup {
+	return &v1alpha1.MinecraftBackup{Name: "b1", Namespace: "t",
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, LocationName: "default",
 			ObjectStore: &v1alpha1.BackupObjectStatus{Key: "t/s/b"}}}
+}
+
+func TestDownload(t *testing.T) {
 	pending := &v1alpha1.MinecraftBackup{Name: "b2", Namespace: "t"}
 	loc := &v1alpha1.MinecraftBackupLocation{Name: "default"}
-	ts, _ := setup(t, b, pending, loc)
+	ts, _ := setup(t, completedBackup(), pending, loc)
 	resp := do(t, http.MethodGet, ts.URL+"/v1/namespaces/t/backups/b1/download", "")
 	var out downloadResponse
 	if err := json.Unmarshal(resp.Body, &out); err != nil || out.URL != "https://s3.example.com/t/s/b" {

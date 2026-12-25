@@ -142,7 +142,7 @@ func serve(o options, log *slog.Logger) error {
 func networkOptions(o options) (sandbox.NetworkOptions, error) {
 	network, err := sandbox.ParseNetwork(o.operatorNamespace, o.operatorLabels, o.dnsNamespace, o.dnsLabels, o.egressDeny, o.egressAllow)
 	if err != nil {
-		return network, fmt.Errorf("invalid network flags: %w", err)
+		return network, err
 	}
 	if len(validation.IsValidPortNum(o.dnsPort)) != 0 {
 		return network, fmt.Errorf("invalid --dns-port %d", o.dnsPort)

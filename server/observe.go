@@ -14,7 +14,6 @@ import (
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
@@ -39,7 +38,6 @@ type observed struct {
 	// What the StatefulSet's Pod template references.
 	applied           *resolve.Applied
 	appliedHash       string
-	configRevision    configRevision
 	appliedGeneration int64
 	appliedClass      *v1alpha1.AppliedClassStatus
 	// staleTemplate means the live StatefulSet is gone or names another
@@ -66,16 +64,11 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 
 	obs.class, obs.classProblem = class, problem
 	if class != nil {
-		cat := &v1alpha1.MinecraftRuntimeCatalog{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, cat)
-		if err != nil {
+		if obs.catalog, err = cached[v1alpha1.MinecraftRuntimeCatalog](ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}); err != nil {
 			return nil, err
 		}
-		if found {
-			obs.catalog = cat
-		}
 	}
-	vol, err := workload.ObserveVolumes(ctx, r.Client, srv)
+	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
 	if err != nil {
 		return nil, err
 	}
@@ -84,29 +77,18 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 		return nil, err
 	}
 	if r.gatewayProblem == "" {
-		route := &gatewayv1alpha1.MinecraftRoute{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}, route)
-		if err != nil {
+		if obs.route, err = cached[gatewayv1alpha1.MinecraftRoute](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}); err != nil {
 			return nil, err
 		}
-		if found {
-			obs.route = route
-		}
 	}
-	svc := &corev1.Service{}
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}, svc)
+	if obs.svc, err = cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}); err != nil {
+		return nil, err
+	}
+	portsSvc, err := cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)})
 	if err != nil {
 		return nil, err
 	}
-	if found {
-		obs.svc = svc
-	}
-	portsSvc := &corev1.Service{}
-	found, err = kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)}, portsSvc)
-	if err != nil {
-		return nil, err
-	}
-	if found && metav1.IsControlledBy(portsSvc, srv) {
+	if portsSvc != nil && metav1.IsControlledBy(portsSvc, srv) {
 		obs.portsSvc = portsSvc
 	}
 
@@ -121,13 +103,25 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 	return obs, nil
 }
 
+// cached reads an object from the manager's cache, nil when there is none.
+func cached[T any, P interface {
+	*T
+	client.Object
+}](ctx context.Context, c client.Reader, key types.NamespacedName) (P, error) {
+	obj := P(new(T))
+	if found, err := kube.Get(ctx, c, key, obj); err != nil || !found {
+		return nil, err
+	}
+	return obj, nil
+}
+
 // observeTemplate reads what the StatefulSet's Pod template runs.
 func (r *Reconciler) observeTemplate(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed) error {
 	a := obs.sts.Annotations
 	obs.appliedGeneration, _ = strconv.ParseInt(a[AnnotationAppliedGeneration], 10, 64)
 	obs.appliedClass = decodeAnnotation[v1alpha1.AppliedClassStatus](a[AnnotationAppliedClass])
 	var err error
-	if obs.applied, obs.appliedHash, err = readAppliedConfig(ctx, r.Client, srv, obs.sts, &obs.configRevision); err != nil || obs.applied != nil {
+	if obs.applied, obs.appliedHash, err = AppliedConfig(ctx, r.Client, srv, obs.sts); err != nil || obs.applied != nil {
 		return err
 	}
 	// The cache can lag behind the ConfigMap just applied, and an
@@ -176,16 +170,12 @@ const configurationUnknown = "the configuration it last applied is missing or wa
 // Namespace editors can edit the ConfigMap; the hash is an integrity check
 // against that, not a security boundary.
 func AppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet) (*resolve.Applied, string, error) {
-	return readAppliedConfig(ctx, c, srv, sts, nil)
-}
-
-func readAppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet, revision *configRevision) (*resolve.Applied, string, error) {
 	hash := sts.Spec.Template.Annotations[AnnotationConfigHash]
 	if hash == "" {
 		return nil, "", nil
 	}
 	cm := &corev1.ConfigMap{}
-	found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: ConfigName(srv, hash)}, cm)
+	found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: ConfigName(srv, hash)}, cm)
 	if err != nil || !found {
 		return nil, "", err
 	}
@@ -196,21 +186,8 @@ func readAppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.Minec
 		return nil, "", nil
 	}
 	var applied resolve.Applied
-	// The requested count is only a capacity hint. The stored version may
-	// differ, for example when a managed addon replaced a legacy plugin.
-	if n := len(srv.Spec.Addons); n > 0 && srv.Status.AppliedGeneration == srv.Generation {
-		applied.Server.Addons = make([]runtimev1.Addon, 0, n)
-	}
 	if json.Unmarshal(raw, &applied) != nil {
 		return nil, "", nil
-	}
-	// Unmarshal replaces an explicit [] with a new empty slice. Only an
-	// omitted field leaves the empty preallocated slice untouched.
-	if len(applied.Server.Addons) == 0 && cap(applied.Server.Addons) > 0 {
-		applied.Server.Addons = nil
-	}
-	if revision != nil {
-		*revision = configRevision{uid: cm.UID, resourceVersion: cm.ResourceVersion}
 	}
 	return &applied, hash, nil
 }

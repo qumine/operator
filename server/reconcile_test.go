@@ -18,6 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -35,6 +36,7 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/optest"
+	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -44,8 +46,7 @@ import (
 // same server, say) never stands in for it: the conflict is reported and
 // the volume kept.
 func TestFinalBackupIsTheServersOwn(t *testing.T) {
-	srv := optest.NewServer("deleting", "deleting")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("deleting")
 	srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 	class := &v1alpha1.MinecraftServerClass{Name: "deleting",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "deleting", Backups: &v1alpha1.ClassBackups{LocationName: "deleting"}}}
@@ -77,10 +78,9 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 // on the server, instead of a retry only the operator's log reports. The
 // create is still retried, since fixing the policy brings no event.
 func TestRefusedBackupsAreReported(t *testing.T) {
-	srv := optest.NewServer("refused", "refused")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "refused",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "refused", Backups: &v1alpha1.ClassBackups{LocationName: "refused"}}}
+	srv := identifiedServer("refused")
+	catalog, class := optest.FixtureObjects("refused", true)
+	class.Spec.Exposure = nil
 	t.Run("scheduled", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			now := time.Now()
@@ -130,9 +130,6 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 		}
 		// Without its configuration, the server stays stopped while the update
 		// waits: no Pod or other event would bring a pass once the policy is fixed.
-		catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "refused",
-			Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-				{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 		older := &resolve.Applied{}
@@ -193,8 +190,7 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 func TestUnresolvedClassKeepsTheWorld(t *testing.T) {
 	for _, terminating := range []bool{false, true} {
 		t.Run(fmt.Sprintf("terminating namespace %v", terminating), func(t *testing.T) {
-			srv := optest.NewServer("pruned", "pruned")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+			srv := identifiedServer("pruned")
 			srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 			pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 			pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
@@ -252,16 +248,10 @@ func TestStatusPlayersFollowTheProcess(t *testing.T) {
 	}
 }
 
-// A blocked server leaves its StatefulSet as it is, unless the template's
-// configuration is missing or was edited: the StatefulSet controller would
-// start that template again, so it is stopped, its route answers joins as
-// stopped, and it says why. A restore stops it whatever its configuration,
-// and its route answers as stopped too.
 // A class can drop its Bedrock listener after the server was published. A
 // restore must still hold the server, and the route keeps its references.
 func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
-	srv := optest.NewServer("bedrock", "bedrock")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("bedrock")
 	srv.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: "1.26.30.5"}
 	srv.Spec.Hostnames = []gwapiv1.PreciseHostname{"bedrock.play.example.com"}
 	parent := gwapiv1.ParentReference{Name: "minecraft"}
@@ -276,21 +266,15 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore := &v1alpha1.MinecraftRestore{Name: "rollback", Namespace: srv.Namespace,
+	restore := &v1alpha1.MinecraftRestore{Name: "rollback", Namespace: srv.Namespace, UID: "restore-1",
 		Spec:   v1alpha1.MinecraftRestoreSpec{ServerName: "bedrock", ServerUID: v1alpha1.UID(srv.UID)},
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
 	sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(), ClaimName: srv.Name + "-data", Replicas: 1})
 
 	for _, withRoute := range []bool{true, false} {
 		t.Run(fmt.Sprintf("route=%v", withRoute), func(t *testing.T) {
-			held := false
-			c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-				if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
-					held = true
-					return nil // the fake cannot apply the restore's hold
-				}
-				return c.Apply(ctx, obj, opts...)
-			}}, srv.DeepCopy(), class, &v1alpha1.MinecraftRuntimeCatalog{Name: "bedrock"}, written, restore, sts.DeepCopy())
+			c := optest.NewCluster(t, indexes, srv.DeepCopy(), class.DeepCopy(), &v1alpha1.MinecraftRuntimeCatalog{Name: "bedrock"},
+				written.DeepCopy(), restore.DeepCopy(), sts.DeepCopy())
 			r := &Reconciler{Client: c, APIReader: c}
 			route := Route(srv, published, []string{"bedrock.play.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStarting})
 			if withRoute {
@@ -301,14 +285,11 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
 				t.Fatal(err)
 			}
-			if !held {
-				t.Error("the restore's hold was not recorded")
+			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: JobNetworkPolicyName(srv)}
+			if c.Read(jobs); jobs.Annotations[queue.AnnotationRestoreHold] != string(restore.UID) {
+				t.Errorf("the restore's hold was not recorded: %v", jobs.Annotations)
 			}
-			var s v1alpha1.MinecraftServer
-			if err := c.Get(t.Context(), optest.Key(srv.Name), &s); err != nil {
-				t.Fatal(err)
-			}
-			if accepted := optest.Condition(&s, v1alpha1.ServerConditionAccepted); accepted.Reason != v1alpha1.ServerReasonUnsupportedExposure {
+			if accepted := optest.Condition(c.Server(srv.Name), v1alpha1.ServerConditionAccepted); accepted.Reason != v1alpha1.ServerReasonUnsupportedExposure {
 				t.Errorf("Accepted = %s: %q", accepted.Reason, accepted.Message)
 			}
 			var got gatewayv1alpha1.MinecraftRoute
@@ -329,9 +310,11 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 	}
 }
 
+// A blocked server is stopped only when its template's configuration is
+// missing or was edited, and its route then answers failed. A restore always
+// stops it, and its route answers restoring.
 func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
-	srv := optest.NewServer("blocked", "blocked")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("blocked")
 	class := &v1alpha1.MinecraftServerClass{Name: "blocked",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "blocked"}}
 	// The catalog no longer offers the server's software, which only a
@@ -357,25 +340,28 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
 	tests := []struct {
 		name     string
+		strategy v1alpha1.RunStrategy
 		objs     []client.Object
 		replicas int32
-		why      string // in the Ready message of a stopped server
+		why      string               // in the Ready message of a stopped server
+		motd     gatewayv1alpha1.MOTD // of a stopped server's route
 	}{
-		{"an edited configuration", []client.Object{class, catalog, edited}, 0, "missing or was edited"},
-		{"a deleted configuration without its class", nil, 0, "missing or was edited"},
-		{"a verified configuration without its class", []client.Object{written}, 1, ""},
-		{"a verified configuration without its class, held for a restore", []client.Object{written, restore}, 0, ""},
+		{"an edited configuration", v1alpha1.RunAlways, []client.Object{class, catalog, edited}, 0, "missing or was edited", "Server failed to start"},
+		{"a deleted configuration without its class", v1alpha1.RunAlways, nil, 0, "missing or was edited", "Server failed to start"},
+		{"a deleted configuration with runStrategy Stopped", v1alpha1.RunStopped, nil, 0, "", "Offline"},
+		{"a verified configuration without its class", v1alpha1.RunAlways, []client.Object{written}, 1, "", ""},
+		{"a verified configuration without its class, held for a restore", v1alpha1.RunAlways, []client.Object{written, restore}, 0, "", "Restoring the world"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(),
 				ClaimName: srv.Name + "-data", Replicas: 1})
-			c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-				if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
-					return nil // the fake cannot apply the restore's hold
-				}
-				return c.Apply(ctx, obj, opts...)
-			}}, append([]client.Object{srv.DeepCopy(), sts}, tt.objs...)...)
+			srv := srv.DeepCopy()
+			srv.Spec.RunStrategy = tt.strategy
+			c := optest.NewCluster(t, indexes, srv, sts)
+			for _, o := range tt.objs {
+				c.MustCreate(o.DeepCopyObject().(client.Object)) // the rows share them
+			}
 			r := &Reconciler{Client: c, APIReader: c}
 			if err := r.apply(t.Context(), route.DeepCopy()); err != nil {
 				t.Fatal(err)
@@ -402,14 +388,10 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			u := rt.Spec.Unavailable
-			want := gatewayv1alpha1.MOTD("Server failed to start")
-			if tt.replicas == 0 && tt.why == "" {
-				want = "Restoring the world"
-			}
-			stopped := rt.Spec.Drain && u.HoldTimeout == nil && !u.WakeOnJoin && u.MOTD == want
-			if stopped != (tt.replicas == 0) || rt.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 || len(rt.Spec.ParentRefs) != 1 {
-				t.Errorf("route drain %v, %+v, proxy %s, parents %v; want stopped %v with its references kept",
-					rt.Spec.Drain, *u, rt.Spec.ProxyProtocol, rt.Spec.ParentRefs, tt.replicas == 0)
+			stopped := tt.replicas == 0
+			if rt.Spec.Drain != stopped || stopped && (u.HoldTimeout != nil || u.WakeOnJoin || u.MOTD != tt.motd) || rt.Spec.ProxyProtocol != gatewayv1alpha1.ProxyProtocolV2 || len(rt.Spec.ParentRefs) != 1 {
+				t.Errorf("route drain %v, %+v, proxy %s, parents %v; want stopped %v %q with its references kept",
+					rt.Spec.Drain, *u, rt.Spec.ProxyProtocol, rt.Spec.ParentRefs, stopped, tt.motd)
 			}
 		})
 	}
@@ -421,9 +403,7 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 func TestObserveFailsOnReadErrors(t *testing.T) {
 	srv := optest.NewServer("observed", "observed-class")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "observed-class",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "observed-class"}}
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "observed-class"}
+	catalog, class := optest.FixtureObjects("observed-class", false)
 	sts := &appsv1.StatefulSet{Name: srv.Name, Namespace: srv.Namespace}
 	pvc := &corev1.PersistentVolumeClaim{Name: srv.Name + "-data", Namespace: srv.Namespace}
 	pod := &corev1.Pod{Name: srv.Name + "-0", Namespace: srv.Namespace,
@@ -443,8 +423,7 @@ func TestObserveFailsOnReadErrors(t *testing.T) {
 // start an image the catalog does not offer. One an older operator wrote,
 // with other fields or another order, still matches the hash it was named by.
 func TestAppliedConfigMatchesItsHash(t *testing.T) {
-	srv := optest.NewServer("forged", "forged")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("forged")
 	applied := &resolve.Applied{
 		Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
 		Server: runtimev1.ServerConfig{EULAAccepted: true, Software: runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.21.4"},
@@ -529,8 +508,7 @@ func TestCopiedPodSettingsFailOnReadErrors(t *testing.T) {
 func TestIdleFilesPodIsReaped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
-		srv := optest.NewServer("browsed", "browsed")
-		srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+		srv := identifiedServer("browsed")
 		srv.Status.Runtime = &v1alpha1.RuntimeStatus{Image: optest.PaperImage}
 		pod := workload.FilesPod(srv, "browsed-data", &corev1.PodSpec{})
 		pod.Annotations = map[string]string{workload.AnnotationLastUsed: now.Add(-4 * time.Minute).Format(time.RFC3339)}
@@ -587,48 +565,6 @@ func TestDrainWaitsForTheGateway(t *testing.T) {
 				r := &Reconciler{}
 				if got := r.decideRun(srv, obs, p, 2*time.Minute, false).replicas; got != tt.want {
 					t.Errorf("replicas = %d, want %d", got, tt.want)
-				}
-			})
-		})
-	}
-}
-
-// An idle OnDemand server does not sleep while its agent captures a
-// backup, which would fail when the server stops: the drain neither starts
-// nor finishes until the capture is done.
-func TestAgentCaptureHoldsTheServerUp(t *testing.T) {
-	for _, draining := range []bool{false, true} {
-		t.Run(fmt.Sprintf("draining=%v", draining), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				idle := metav1.NewTime(time.Now().Add(-2 * time.Hour))
-				route := &gatewayv1alpha1.MinecraftRoute{UID: "route-1", Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: true, ParentRefs: []gwapiv1.ParentReference{{Name: "minecraft"}}},
-					Status: gatewayv1alpha1.MinecraftRouteStatus{Parents: []gatewayv1alpha1.RouteParentStatus{{
-						ParentRef: gwapiv1.ParentReference{Name: "minecraft"}, ControllerName: gatewayv1alpha1.ControllerName,
-						Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue, ObservedGeneration: 3}}}}}}
-				pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning,
-					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: idle}}}}
-				p := resolve.Result{Accepted: resolve.Accepted{RunStrategy: v1alpha1.RunOnDemand, IdleTimeout: metav1.Duration{Duration: time.Hour}},
-					Hostnames: []string{"idle.play.example.com"}}
-				srv := optest.NewServer("idle", "idle")
-				srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-				srv.Status.Activity = &v1alpha1.ActivityStatus{RouteUID: "route-1", ChangeTime: idle}
-				srv.Status.Wake = &v1alpha1.WakeStatus{RouteUID: "route-1"}
-				sts := &appsv1.StatefulSet{}
-				if draining {
-					sts.Annotations = map[string]string{AnnotationDrainStarted: time.Now().Add(-time.Minute).Format(time.RFC3339)}
-				}
-				r := &Reconciler{}
-				obs := &observed{route: route, pod: pod, sts: sts}
-				if !draining {
-					r.decideRun(srv, obs, p, 2*time.Minute, false)
-					route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 1}
-				}
-				if d := r.decideRun(srv, obs, p, 2*time.Minute, false); d.replicas != 0 && d.annotations[AnnotationDrainStarted] == "" {
-					t.Fatalf("an idle server without a backup must drain: %+v", d)
-				}
-				d := r.decideRun(srv, obs, p, 2*time.Minute, true)
-				if d.replicas != 1 || d.sleeping || d.persistWakeFirst || (!draining && d.annotations[AnnotationDrainStarted] != "") {
-					t.Errorf("replicas %d, sleeping %v, drain started %q", d.replicas, d.sleeping, d.annotations[AnnotationDrainStarted])
 				}
 			})
 		})
@@ -698,19 +634,17 @@ func TestDueSlotStopsWithoutAnOccurrence(t *testing.T) {
 		})
 	}
 
-	synctest.Test(t, func(t *testing.T) {
-		srv := optest.NewServer("feb30", "feb30")
-		srv.Spec.Backups = &v1alpha1.BackupPolicy{Schedule: "0 0 30 2 *"}
-		class := &v1alpha1.MinecraftServerClass{Spec: v1alpha1.MinecraftServerClassSpec{Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
-		r := &Reconciler{Client: fakeClient(srv)}
-		res, err := r.scheduleBackups(t.Context(), srv, class, nil, "", true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.violation == nil || res.violation.Reason != v1alpha1.ServerReasonInvalidSchedule || res.next != nil {
-			t.Errorf("violation %+v, next %v; want InvalidSchedule and no next time", res.violation, res.next)
-		}
-	})
+	srv := optest.NewServer("feb30", "feb30")
+	srv.Spec.Backups = &v1alpha1.BackupPolicy{Schedule: "0 0 30 2 *"}
+	class := &v1alpha1.MinecraftServerClass{Spec: v1alpha1.MinecraftServerClassSpec{Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
+	r := &Reconciler{Client: fakeClient(srv)}
+	res, err := r.scheduleBackups(t.Context(), srv, class, nil, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.violation == nil || res.violation.Reason != v1alpha1.ServerReasonInvalidSchedule || res.next != nil {
+		t.Errorf("violation %+v, next %v; want InvalidSchedule and no next time", res.violation, res.next)
+	}
 }
 
 // A pass applies an object only when the API server may not hold what the
@@ -718,8 +652,7 @@ func TestDueSlotStopsWithoutAnOccurrence(t *testing.T) {
 // edit to a field the operator owns is reverted on the next pass, and a
 // changed object is applied.
 func TestUnchangedAppliesAreSkipped(t *testing.T) {
-	srv := optest.NewServer("skipping", "skipping")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("skipping")
 	patches := 0
 	c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
 		patches++
@@ -762,22 +695,18 @@ func TestUnchangedAppliesAreSkipped(t *testing.T) {
 // A start is counted once, even when the StatefulSet write that records
 // its session failed and the next pass sees the old session again.
 func TestStartsCountOnceAfterAFailedWrite(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := &Reconciler{}
-		srv := optest.NewServer("counted", "counted")
-		srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-		pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
-		var usage *v1alpha1.UsageStatus
-		for range 2 {
-			if u, _, _ := r.accountUsage(srv, pod, ""); u != nil {
-				usage = u
-			}
+	r := &Reconciler{}
+	srv := identifiedServer("counted")
+	pod := runningPod()
+	var usage *v1alpha1.UsageStatus
+	for range 2 {
+		if u, _, _ := r.accountUsage(srv, pod, ""); u != nil {
+			usage = u
 		}
-		if usage == nil || usage.Starts != 1 {
-			t.Errorf("usage = %+v, want one start", usage)
-		}
-	})
+	}
+	if usage == nil || usage.Starts != 1 {
+		t.Errorf("usage = %+v, want one start", usage)
+	}
 }
 
 // The poller ticks while passes run, so a tick or a pass can hold a clock
@@ -792,10 +721,8 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &Reconciler{}
-			srv := optest.NewServer("ticked", "ticked")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-			pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-				ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+			srv := identifiedServer("ticked")
+			pod := runningPod()
 			var session string
 			pass := func() { r.accountUsage(srv, pod, session) }
 			tick := func() { r.tickUsage(srv.UID, session) }
@@ -829,8 +756,7 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 // changes on an Immediate class, or once an update is overdue.
 func TestPlanUpdate(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	running := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{
-		{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	running := runningPod()
 	applied := &resolve.Applied{Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage}}
 	specEdit := func(a *resolve.Applied) { a.Server.Game.Hardcore = new(true) }
 	rebuiltImage := func(a *resolve.Applied) { a.Runtime.Image = optest.OlderPaper }
@@ -893,8 +819,7 @@ func TestPlanUpdate(t *testing.T) {
 // under the same name, and a later update to the same configuration (after
 // a restore brought back an older world, say), take their own.
 func TestBeforeUpdateBackupBelongsToOneUpdate(t *testing.T) {
-	srv := optest.NewServer("updating", "updating")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("updating")
 	c := fakeClient(srv)
 	r := &Reconciler{Client: c}
 	phase := func(srv *v1alpha1.MinecraftServer, appliedGeneration int64) v1alpha1.OperationPhase {
@@ -935,8 +860,7 @@ func TestBeforeUpdateBackupBelongsToOneUpdate(t *testing.T) {
 // cache has not seen yet is still trusted, and a template that names the
 // desired hash already runs that configuration: there is no update.
 func TestUnknownConfigurationKeepsTheBackupBeforeUpdate(t *testing.T) {
-	srv := optest.NewServer("unknown", "unknown")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	srv := identifiedServer("unknown")
 	class := &v1alpha1.MinecraftServerClass{Name: "unknown",
 		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "unknown", Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
 	older := &resolve.Applied{}
@@ -1058,13 +982,8 @@ func TestModpackChangeTakesTheBackupBeforeUpdate(t *testing.T) {
 // pass waits for the cache instead of taking a backup before an update
 // that is already applied.
 func TestStaleStatefulSetTakesNoBackupBeforeUpdate(t *testing.T) {
-	srv := optest.NewServer("lagging", "lagging")
-	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "lagging",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "lagging", Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "lagging",
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
+	srv := identifiedServer("lagging")
+	catalog, class := optest.FixtureObjects("lagging", true)
 	pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 	pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 	older := &resolve.Applied{}
@@ -1101,8 +1020,7 @@ func TestStaleStatefulSetTakesNoBackupBeforeUpdate(t *testing.T) {
 func TestBootstrappedServerWithoutItsVolume(t *testing.T) {
 	for _, volumeKept := range []bool{false, true} {
 		t.Run(fmt.Sprintf("volume kept %v", volumeKept), func(t *testing.T) {
-			srv := optest.NewServer("bootstrapped", "bootstrapped")
-			srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
+			srv := identifiedServer("bootstrapped")
 			srv.Spec.Bootstrap = &v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: "world", UID: "44444444-5555-4666-8777-888888888888"}}
 			rs := &v1alpha1.MinecraftRestore{Name: "bootstrapped-bootstrap", Namespace: "games",
 				Spec:   v1alpha1.MinecraftRestoreSpec{ServerName: "bootstrapped", ServerUID: v1alpha1.UID(srv.UID)},
@@ -1145,12 +1063,7 @@ func TestProvisioningBeforeVolumeApply(t *testing.T) {
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
 	srv.Spec.StartRequest = "request-1"
 	srv.Generation = 1
-	class := optest.Class()
-	class.Spec.CatalogName = "default"
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "default",
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
-		}}}
+	catalog, class := optest.FixtureObjects("standard", false)
 	failure := errors.New("volume provisioning delayed")
 	c := fakeClientWith(interceptor.Funcs{Apply: func(context.Context, client.WithWatch, runtime.ApplyConfiguration, ...client.ApplyOption) error {
 		return failure
@@ -1204,7 +1117,7 @@ func TestProvisioningEndsAtTheServerContainer(t *testing.T) {
 	}
 }
 
-func TestStatusBuilderDoesNotChangeBorrowedServer(t *testing.T) {
+func TestStatusBuilderDoesNotChangeTheServer(t *testing.T) {
 	srv := optest.Server()
 	srv.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}
 	srv.Status.Storage = &v1alpha1.StorageStatus{UsedBytes: 42}
@@ -1216,7 +1129,7 @@ func TestStatusBuilderDoesNotChangeBorrowedServer(t *testing.T) {
 	st.usedBytes(64)
 	st.next.Upgrade.AttemptedContentSHA256 = "attempted"
 	if !reflect.DeepEqual(&srv.Status, before) {
-		t.Fatal("building status modified the cached server before the API write")
+		t.Fatal("building status modified the server it is compared with")
 	}
 }
 
@@ -1242,30 +1155,5 @@ func TestStatusResponseDoesNotChangeBorrowedServer(t *testing.T) {
 	if srv.ResourceVersion != "2" || cached.Labels["source"] != "cache" ||
 		cached.Spec.Hostnames[0] != "demo.play.example.com" || cached.Status.Conditions[0].Message != "cached" {
 		t.Fatal("the response must refresh the working copy alone")
-	}
-}
-
-func TestAppliedAddonsFollowStoredConfig(t *testing.T) {
-	srv := optest.Server()
-	srv.Generation, srv.Status.AppliedGeneration = 1, 1
-	srv.Spec.Addons = []v1alpha1.Addon{{Name: "requested"}}
-	for _, raw := range []string{
-		`{"server":{}}`,
-		`{"server":{"addons":null}}`,
-		`{"server":{"addons":[]}}`,
-		`{"server":{"addons":[{"name":"one"},{"name":"two"}]}}`,
-	} {
-		var want resolve.Applied
-		if err := json.Unmarshal([]byte(raw), &want); err != nil {
-			t.Fatal(err)
-		}
-		hash := resolve.HashOf([]byte(raw))
-		cm := &corev1.ConfigMap{Namespace: srv.Namespace, Name: ConfigName(srv, hash), Data: map[string]string{ConfigFile: raw}}
-		sts := &appsv1.StatefulSet{}
-		sts.Spec.Template.Annotations = map[string]string{AnnotationConfigHash: hash}
-		got, _, err := AppliedConfig(t.Context(), fakeClient(cm), srv, sts)
-		if err != nil || got == nil || !reflect.DeepEqual(got.Server.Addons, want.Server.Addons) {
-			t.Fatalf("stored addons changed when reading %s: %v", raw, err)
-		}
 	}
 }

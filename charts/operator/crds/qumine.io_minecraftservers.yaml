@@ -50,10 +50,10 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          MinecraftServer is a single Minecraft: Java Edition server with its own
-          persistent world. Write its spec and read its status; the StatefulSet,
-          volume, ConfigMaps, Services, NetworkPolicies and MinecraftRoute the
-          operator creates for it are implementation details.
+          MinecraftServer is a single Minecraft server, for Java Edition or Bedrock
+          Edition, with its own persistent world. Write its spec and read its
+          status; the StatefulSet, volume, ConfigMaps, Services, NetworkPolicies and
+          MinecraftRoute the operator creates for it are implementation details.
         properties:
           apiVersion:
             description: |-
@@ -75,12 +75,14 @@ spec:
           spec:
             description: |-
               spec is the desired state of the server. runStrategy, idleTimeout,
-              hostnames, access, backups, messages, stoppedMessage and storage growth apply
-              live, and withdrawing eula acceptance stops a running server. Other
-              changes wait for the next start (UpdatePending) or a new
-              restartRequest, so they never interrupt players. What the server's
-              actual state cannot take is held back and listed in
-              status.unappliedFields.
+              wakePolicy, hostnames, access, backups, serverList, messages,
+              stoppedMessage and storage growth apply live, and withdrawing eula
+              acceptance stops a running server. Changing bedrock can restart a
+              running server. A change to ports opens or closes them at once, but the
+              server only listens on a new port from its next start. Other changes
+              wait for the next start (UpdatePending) or a new restartRequest, so
+              they never interrupt players. What the server's actual state cannot
+              take is held back and listed in status.unappliedFields.
             properties:
               access:
                 description: |-
@@ -269,8 +271,11 @@ spec:
                   finalBackup:
                     default: true
                     description: |-
-                      finalBackup takes a backup when the server is deleted. It is kept for
-                      the class's backups.finalBackupRetention. Defaults to true.
+                      finalBackup takes a backup when the server is deleted, and keeps the
+                      data volume until that backup is complete. Without a backup location in
+                      the class, or before the data was initialized, the volume is deleted
+                      without a backup. Deleting the namespace can also skip it. The backup
+                      is kept for the class's backups.finalBackupRetention. Defaults to true.
                     type: boolean
                   keep:
                     default: 7
@@ -286,7 +291,7 @@ spec:
                     description: |-
                       requireBeforeUpdate holds an upgrade of an initialized world when
                       the class cannot take its backup. It takes precedence over beforeUpdate.
-                      Independent installations without a backup store can leave this unset.
+                      Defaults to false.
                     type: boolean
                   schedule:
                     description: |-
@@ -863,8 +868,9 @@ spec:
                     type: object
                   stopped:
                     description: |-
-                      stopped is shown while a server's runStrategy is Stopped, unless the
-                      server sets its own spec.stoppedMessage.
+                      stopped is shown while a server's runStrategy is Stopped. A server's
+                      spec.messages.stopped overrides the class's text per field. Its older
+                      spec.stoppedMessage replaces the class's whole message.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -948,8 +954,9 @@ spec:
                     - message: file must be a single filename
                       rule: self != '.' && self != '..'
                   format:
-                    description: format defaults to Modrinth for existing .mrpack
-                      configurations.
+                    description: |-
+                      format of the archive: Modrinth (.mrpack) or ServerZip. Defaults to
+                      Modrinth.
                     enum:
                     - Modrinth
                     - ServerZip
@@ -1320,8 +1327,8 @@ spec:
                     type: string
                   version:
                     description: |-
-                      version is an exact Minecraft version. Flexible catalogs can
-                      resolve additional versions within supported Java families.
+                      version is an exact Minecraft version. A catalog with javaRuntimes can
+                      also resolve versions it does not list, for Java software and Pumpkin.
                     maxLength: 64
                     minLength: 1
                     pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
@@ -1353,6 +1360,8 @@ spec:
                 description: |-
                   stoppedMessage replaces the class's messages.stopped while
                   runStrategy is Stopped, for example to tell players about maintenance.
+                  It is an older field: prefer messages.stopped, which takes precedence
+                  per field.
                 properties:
                   disconnectMessage:
                     description: disconnectMessage is shown to a player who tries
@@ -1468,10 +1477,10 @@ spec:
                 && !has(self.access) && (!has(self.addons) || size(self.addons)==0)
                 && (!has(self.configs) || size(self.configs)==0))'
             - message: Bedrock and Pumpkin have no JVM settings to override
-              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || !has(self.jvm)
-                || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75)
-                && self.jvm.garbageCollector == ''G1'' && (!has(self.jvm.systemProperties)
-                || size(self.jvm.systemProperties) == 0))'
+              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || ((!has(self.jvm.heapPercentage)
+                || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector ==
+                ''G1'' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties)
+                == 0))'
             - message: Bedrock supports Survival, Creative and Adventure as default
                 modes and cannot create hardcore worlds
               rule: self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore)
@@ -1715,8 +1724,8 @@ spec:
                       type: string
                     port:
                       description: |-
-                        port players enter after the hostname. Clients omit it when it is
-                        25565.
+                        port players enter after the hostname. Java players can leave out
+                        25565. Bedrock uses the port for both TCP and UDP, normally 19132.
                       format: int32
                       maximum: 65535
                       minimum: 1
@@ -1790,8 +1799,8 @@ spec:
                       type: string
                     port:
                       description: |-
-                        port players enter after the hostname. Clients omit it when it is
-                        25565.
+                        port players enter after the hostname. Java players can leave out
+                        25565. Bedrock uses the port for both TCP and UDP, normally 19132.
                       format: int32
                       maximum: 65535
                       minimum: 1
@@ -2239,8 +2248,10 @@ spec:
                   claimName:
                     description: |-
                       claimName is the PersistentVolumeClaim of the data volume. It has no
-                      owner reference: the operator deletes it after the final backup is
-                      verified.
+                      owner reference, but the operator deletes it when the server is
+                      deleted. A final backup is taken first only if
+                      spec.backups.finalBackup is on, the class has a backup location and
+                      the data was initialized. Deleting the namespace can skip it.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$

@@ -2,7 +2,7 @@
 
 ## When changes take effect
 
-Change `runStrategy`, `idleTimeout`, hostnames, access, backup policy and stopped messages live. Volume growth requires storage support. Shrinking is held back. Withdrawing EULA acceptance stops the game. Changing Geyser settings or its advertised address can restart the Pod.
+Change `runStrategy`, `idleTimeout`, `wakePolicy`, `serverList`, hostnames, access, backup policy and [lifecycle messages](gateway.md#customize-lifecycle-messages) live. Volume growth requires storage support. Shrinking is held back. Withdrawing EULA acceptance stops the game. Changing Geyser settings or its advertised address can restart the Pod.
 
 For software and content, inspect [candidate checks](software.md#content-upgrades) and `UpdatePending`. A running world normally keeps its Pod template until the next start or [restart request](lifecycle.md#control-a-world). Class platform update policy can request an earlier rollout. Keep previous manifests and backups for [versioned recovery](recovery.md).
 

@@ -136,7 +136,6 @@ func stopPodWhenScaledDown(t *testing.T, name string) {
 }
 
 func TestBackupOfRunningServer(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	name, cls := unique("live"), unique("live-class")
 	fixtures(t, cls, true)
@@ -190,7 +189,6 @@ func TestBackupOfRunningServer(t *testing.T) {
 // normal Folia requeue (30s) is longer than the test deadline (20s).
 // TestFoliaBackupWaitsForTheStoppedVolume covers the later offline capture.
 func TestBackupWatchesItsPod(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	name, cls := unique("watched"), unique("watched-class")
 	fixtures(t, cls, true)
@@ -223,7 +221,6 @@ func TestBackupWatchesItsPod(t *testing.T) {
 }
 
 func TestRestoreFromBackup(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("restore"), unique("restore-class")
 	fixtures(t, cls, true)
 	// Start with a known difference between the world and the access spec.
@@ -334,10 +331,6 @@ func TestRestoreFromBackup(t *testing.T) {
 		return nil
 	})
 
-	// Under foreground cascading deletion the garbage collector deletes the
-	// StatefulSet, and with it the volume annotation, while the finalizer
-	// holds the server. The final backup must still capture the restored
-	// volume, and the volume must stay until it completed.
 	// A completed manual backup has no scheduled requeue. Only its
 	// server's deletion should wake it and bound its retention.
 	manual := optest.Key(b.Name)
@@ -371,6 +364,10 @@ func TestRestoreFromBackup(t *testing.T) {
 		}
 		return nil
 	})
+	// Under foreground cascading deletion the garbage collector deletes the
+	// StatefulSet, and with it the volume annotation, while the finalizer
+	// holds the server. The final backup must still capture the restored
+	// volume, and the volume must stay until it completed.
 	if err := k8s.Delete(ctx, &appsv1.StatefulSet{Namespace: "games", Name: name}); err != nil {
 		t.Fatal(err)
 	}

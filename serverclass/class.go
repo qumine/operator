@@ -28,7 +28,7 @@ func ResolveCached(ctx context.Context, c client.Reader, srv *v1alpha1.Minecraft
 	if srv.Spec.ClassName != "" {
 		return Resolve(ctx, c, srv)
 	}
-	return resolveDefault(ctx, c, defaultClasses)
+	return resolveDefault(ctx, c, client.MatchingFields{defaultIndex: "true"})
 }
 
 // Resolve returns the named or default class, or nil and the reason it
@@ -91,14 +91,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	before := class.Status.DeepCopy()
 	class.Status.ObservedGeneration = class.Generation
 	status, reason, msg := metav1.ConditionTrue, "Ready", "the catalog and backup location exist"
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, &v1alpha1.MinecraftRuntimeCatalog{})
+	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, &v1alpha1.MinecraftRuntimeCatalog{})
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if !found {
 		status, reason, msg = metav1.ConditionFalse, v1alpha1.ClassReasonCatalogNotFound, fmt.Sprintf("MinecraftRuntimeCatalog %q does not exist", class.Spec.CatalogName)
 	} else if b := class.Spec.Backups; b != nil {
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(b.LocationName)}, &v1alpha1.MinecraftBackupLocation{})
+		found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(b.LocationName)}, &v1alpha1.MinecraftBackupLocation{})
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -141,8 +141,6 @@ const (
 	locationIndex = "spec.backups.locationName"
 	defaultIndex  = "metadata.annotations." + v1alpha1.AnnotationDefaultClass
 )
-
-var defaultClasses = kube.MatchingField(defaultIndex, "true")
 
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftServerClass{}, Field: defaultIndex, Extract: func(o client.Object) []string {

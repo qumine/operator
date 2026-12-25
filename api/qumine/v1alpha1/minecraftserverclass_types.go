@@ -119,13 +119,17 @@ type MinecraftServerClassSpec struct {
 	Backups *ClassBackups `json:"backups,omitempty"`
 
 	// network configures the NetworkPolicy of server Pods. Ingress is always
-	// restricted to the game port, the Bedrock port and spec.ports, and the
-	// agent port (from the operator). The game and Bedrock ports are open to
-	// the gateway's Pods with gateway exposure, to everyone with Service
+	// restricted to these ports. The game and Bedrock ports are open to the
+	// Pods of their gateway with gateway exposure, to everyone with Service
 	// exposure, and to Pods in the server's namespace (such as a proxy)
 	// without exposure. spec.ports are open to everyone when published and
-	// to the server's namespace otherwise; ports with appProtocol http also
-	// to the operator.
+	// to the server's namespace otherwise. Ports with appProtocol http, and
+	// port 8100 with spec.blueMap, are open to the server's namespace and the
+	// operator only. With gateway exposure, spec.voiceChat opens port 24455
+	// (TCP and UDP) to the gateway's Pods. If the operator is installed with
+	// serverMetricsNamespace, TCP port 9090 is open to Pods in that namespace
+	// labelled qumine.io/scrape=true. The operator also reaches the agent
+	// port 8080 and, with spec.bedrock, the Bedrock port over TCP.
 	// +optional
 	// +kubebuilder:default={}
 	Network *ClassNetwork `json:"network,omitempty"`
@@ -196,7 +200,7 @@ type ExposureGateway struct {
 	// gateway.networking.k8s.io/gateway-name=<Gateway name> reach the game
 	// port.
 	// +required
-	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__) && size(self.__namespace__) > 0`,message="parentRef must set namespace"
+	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__)`,message="parentRef must set namespace"
 	// +kubebuilder:validation:XValidation:rule=`self.group == 'gateway.networking.k8s.io' && self.kind == 'Gateway'`,message="parentRef must reference a Gateway"
 	// +kubebuilder:validation:XValidation:rule=`has(self.sectionName)`,message="parentRef must select a listener with sectionName"
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="parentRef must select its listener by sectionName, not port"
@@ -206,7 +210,7 @@ type ExposureGateway struct {
 	// name and sectionName, optionally on a separate Gateway. Set this
 	// or bedrockSectionName. Native Bedrock attaches only to this listener.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__) && size(self.__namespace__) > 0`,message="bedrockParentRef must set namespace"
+	// +kubebuilder:validation:XValidation:rule=`has(self.__namespace__)`,message="bedrockParentRef must set namespace"
 	// +kubebuilder:validation:XValidation:rule=`self.group == 'gateway.networking.k8s.io' && self.kind == 'Gateway'`,message="bedrockParentRef must reference a Gateway"
 	// +kubebuilder:validation:XValidation:rule=`has(self.sectionName)`,message="bedrockParentRef must select a listener with sectionName"
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="bedrockParentRef must select its listener by sectionName, not port"
@@ -413,8 +417,9 @@ type ClassMessages struct {
 	// +optional
 	Starting *StateMessage `json:"starting,omitempty"`
 
-	// stopped is shown while a server's runStrategy is Stopped, unless the
-	// server sets its own spec.stoppedMessage.
+	// stopped is shown while a server's runStrategy is Stopped. A server's
+	// spec.messages.stopped overrides the class's text per field. Its older
+	// spec.stoppedMessage replaces the class's whole message.
 	// +optional
 	Stopped *StateMessage `json:"stopped,omitempty"`
 }

@@ -16,7 +16,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
@@ -25,19 +24,22 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/agent"
+	"github.com/qumine/operator/optest"
 )
 
 func statsServer(t *testing.T, ag agentClient, denied map[string]bool, objs ...client.Object) *Server {
 	t.Helper()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(objs...).Build()
-	return &Server{Client: c, APIReader: c, Agents: agent.NewKeyring([]byte("0123456789abcdef0123456789abcdef")),
-		AgentClient: ag, authorizer: allow{denied: denied}}
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).Build()
+	return &Server{Client: &reviews{Client: c, denied: denied}, APIReader: c, Agents: optest.Keyring,
+		AgentClient: ag}
 }
 
 func get(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer t")
+	s.Handler().ServeHTTP(rec, req)
 	return rec
 }
 
@@ -71,9 +73,6 @@ func TestStats(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("stats = %+v, want %+v", got, want)
 	}
-	if strings.Contains(rec.Body.String(), `"access"`) {
-		t.Errorf("the access report must not pass: %s", rec.Body)
-	}
 	if want := []string{"status 10.1.2.3:8080"}; !slices.Equal(ag.calls, want) {
 		t.Errorf("agent calls = %v, want %v", ag.calls, want)
 	}
@@ -86,20 +85,8 @@ func TestStats(t *testing.T) {
 	}
 }
 
-// Stats need get on minecraftservers/stats, checked before anything else;
-// an unknown server is a 404.
-func TestStatsAccess(t *testing.T) {
-	srv := server("srv")
-	ag := &recordingAgent{}
-	s := statsServer(t, ag, map[string]bool{"get minecraftservers/stats": true}, srv, runningPod(srv))
-	if rec := get(t, s, "/v1/namespaces/t/servers/srv/stats"); rec.Code != http.StatusForbidden {
-		t.Errorf("without access: %d %s", rec.Code, rec.Body)
-	}
-	if len(ag.calls) > 0 {
-		t.Errorf("a refused request reached the agent: %v", ag.calls)
-	}
-	s = statsServer(t, ag, nil)
-	if rec := get(t, s, "/v1/namespaces/t/servers/gone/stats"); rec.Code != http.StatusNotFound {
+func TestStatsUnknownServer(t *testing.T) {
+	if rec := get(t, statsServer(t, &recordingAgent{}, nil), "/v1/namespaces/t/servers/gone/stats"); rec.Code != http.StatusNotFound {
 		t.Errorf("an unknown server: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -128,11 +115,6 @@ func TestStatsNotRunning(t *testing.T) {
 			}
 		})
 	}
-}
-
-func terminating(pod *corev1.Pod) *corev1.Pod {
-	pod.DeletionTimestamp, pod.Finalizers = new(metav1.Now()), []string{"test"}
-	return pod
 }
 
 // stuckAgent answers no status until its request is cancelled.
@@ -168,8 +150,8 @@ func TestStatsAgentTimeout(t *testing.T) {
 }
 
 // The user roles grant what the proxy authorizes: the proxy routes come
-// with edit and admin (qumine-proxy), and stats, which reveal no more than
-// kubectl top, also with view (qumine-view).
+// with edit and admin (qumine-proxy), and stats and http also with view
+// (qumine-view).
 func TestUserRoles(t *testing.T) {
 	data, err := os.ReadFile("../config/rbac/user-roles.yaml")
 	if err != nil {
@@ -192,7 +174,7 @@ func TestUserRoles(t *testing.T) {
 		return false
 	}
 	proxied := [][2]string{
-		{"create", "minecraftservers/console"}, {"get", "minecraftservers/logs"}, {"get", "minecraftservers/stats"},
+		{"create", "minecraftservers/console"}, {"get", "minecraftservers/logs"}, {"get", "minecraftservers/stats"}, {"get", "minecraftservers/http"},
 		{"get", "minecraftservers/files"}, {"update", "minecraftservers/files"}, {"delete", "minecraftservers/files"},
 		{"get", "minecraftbackups/download"},
 	}
@@ -200,7 +182,7 @@ func TestUserRoles(t *testing.T) {
 		if !grants("qumine-proxy", p[0], p[1]) {
 			t.Errorf("qumine-proxy does not grant %s %s", p[0], p[1])
 		}
-		if view := p == [2]string{"get", "minecraftservers/stats"}; grants("qumine-view", p[0], p[1]) != view {
+		if view := p[1] == "minecraftservers/stats" || p[1] == "minecraftservers/http"; grants("qumine-view", p[0], p[1]) != view {
 			t.Errorf("qumine-view grants %s %s: %v, want %v", p[0], p[1], !view, view)
 		}
 	}

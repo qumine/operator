@@ -1,7 +1,8 @@
 # The backup-trigger policy's binding names the policy and, as its
 # parameter, the operator's ServiceAccount. These carry an overlay's
-# namePrefix, nameSuffix and namespace into both. A ServiceAccount reference
-# would skip the binding, which is cluster-scoped, when the overlay sets no
+# namePrefix, nameSuffix and namespace into the parameter. Kustomize 5.5 and
+# later update the policy's name themselves. A ServiceAccount reference would
+# skip the binding, which is cluster-scoped, when the overlay sets no
 # namespace.
 namePrefix:
 - kind: ValidatingAdmissionPolicyBinding
@@ -11,15 +12,6 @@ nameSuffix:
 - kind: ValidatingAdmissionPolicyBinding
   group: admissionregistration.k8s.io
   path: spec/paramRef/name
-# Kustomize 5.5 and later know the policyName reference; kubectl before 1.32
-# bundles older ones.
-nameReference:
-- kind: ValidatingAdmissionPolicy
-  group: admissionregistration.k8s.io
-  fieldSpecs:
-  - kind: ValidatingAdmissionPolicyBinding
-    group: admissionregistration.k8s.io
-    path: spec/policyName
 namespace:
 - kind: ValidatingAdmissionPolicyBinding
   group: admissionregistration.k8s.io

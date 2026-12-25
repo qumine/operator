@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -266,10 +267,7 @@ func RequestedContentSHA256(spec *v1alpha1.MinecraftServerSpec) string {
 func ContentSHA256(cfg runtimev1.ServerConfig) string {
 	addons := slices.Clone(cfg.Addons)
 	slices.SortFunc(addons, func(a, b runtimev1.Addon) int {
-		if a.Kind == b.Kind {
-			return strings.Compare(a.Name, b.Name)
-		}
-		return strings.Compare(string(a.Kind)+"/"+a.Name, string(b.Kind)+"/"+b.Name)
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
 	})
 	raw, _ := json.Marshal(struct {
 		Software runtimev1.Software      `json:"software"`

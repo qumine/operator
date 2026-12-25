@@ -5,17 +5,19 @@ import (
 	"testing"
 	"time"
 
-	agentv1 "github.com/qumine/operator/api/agent/v1"
-	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
-	"github.com/qumine/operator/workload"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	agentv1 "github.com/qumine/operator/api/agent/v1"
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
+	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/sandbox"
-	corev1 "k8s.io/api/core/v1"
-	gw "sigs.k8s.io/gateway-api/apis/v1"
+	"github.com/qumine/operator/workload"
 )
 
 // A shared port belongs only on the headless Service and is restricted
@@ -23,7 +25,7 @@ import (
 func TestVoiceNetwork(t *testing.T) {
 	srv, c := optest.Server(), optest.Class()
 	srv.Spec.VoiceChat = true
-	c.Spec.Exposure.Gateway.ParentRef.SectionName = new(gw.SectionName("java"))
+	c.Spec.Exposure.Gateway.ParentRef.SectionName = new(gwapiv1.SectionName("java"))
 	route := Route(srv, c, []string{"a.example"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{})
 	if route.Spec.VoiceChatPort != 24455 || len(route.Spec.ParentRefs) != 2 || *route.Spec.ParentRefs[1].SectionName != "voice" {
 		t.Fatalf("route %+v", route.Spec)
@@ -37,20 +39,14 @@ func TestVoiceNetwork(t *testing.T) {
 		if !slices.ContainsFunc(service.Spec.Ports, func(p corev1.ServicePort) bool { return p.Port == 24455 && p.Protocol == proto }) {
 			t.Fatal(proto)
 		}
-		found := false
-		for _, port := range rule.Ports {
-			if port.Port.IntVal == 24455 && *port.Protocol == proto {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(rule.Ports, func(p networkingv1.NetworkPolicyPort) bool { return p.Port.IntVal == 24455 && *p.Protocol == proto }) {
 			t.Fatal("missing private voice rule", proto)
 		}
 	}
 	applied := optest.Applied()
 	applied.Pod.VoiceChat = true
 	container := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: "abc123", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	if !slices.ContainsFunc(container.Env, func(v corev1.EnvVar) bool { return v.Name == "QUMINE_VOICE_RELAY" && v.Value == "true" }) {
+	if envOf(container.Env)["QUMINE_VOICE_RELAY"] != "true" {
 		t.Fatal("probe disabled")
 	}
 }
@@ -65,13 +61,8 @@ func TestVoiceChatReady(t *testing.T) {
 	p := parentStatus("chat", true)
 	p.Conditions = append(p.Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionVoiceBackendAvailable, Status: metav1.ConditionTrue, Reason: "Ready"})
 	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("java", true), p}
-	pod := &corev1.Pod{Status: corev1.PodStatus{
-		Phase:      corev1.PodRunning,
-		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-		ContainerStatuses: []corev1.ContainerStatus{{
-			Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-		}},
-	}}
+	pod := runningPod()
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	obs := &observed{class: c, route: route, pod: pod}
 	now := time.Now()
 	reading := agentReading{session: workload.Session(pod), readAt: now, voice: voiceReport(&agentv1.VoiceStatus{Probe: true, Gateways: 1})}

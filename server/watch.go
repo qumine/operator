@@ -180,7 +180,7 @@ func (r *Reconciler) serversByClass(ctx context.Context, classes []v1alpha1.Mine
 	var reqs []reconcile.Request
 	enqueue := func(name string) {
 		var list v1alpha1.MinecraftServerList
-		// Both watch mappings read names only. Never mutate informer objects.
+		// The watch mappings read names only. Never mutate informer objects.
 		if err := r.List(ctx, &list, client.MatchingFields{classNameIndex: name}, client.UnsafeDisableDeepCopy); err != nil {
 			logf.FromContext(ctx).Error(err, "listing servers of class", "class", name)
 			return

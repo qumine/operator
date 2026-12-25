@@ -25,6 +25,7 @@ import (
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
@@ -64,7 +65,8 @@ var backupGVK = v1alpha1.SchemeGroupVersion.WithKind("MinecraftBackup")
 
 type Reconciler struct {
 	client.Client
-	// APIReader reads Jobs the cache does not hold.
+	// APIReader reads, uncached, Leases and Jobs the cache does not hold, and
+	// the Pods and StatefulSet a capture must not see stale.
 	APIReader         client.Reader
 	Agents            *agent.Keyring
 	AgentClient       agentClient
@@ -129,10 +131,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res 
 	if b.Status.Phase == "" || b.Status.Phase == v1alpha1.OperationPending {
 		return r.start(ctx, &b, srv, class, loc)
 	}
-	if loc.Spec.Method == v1alpha1.BackupVolumeSnapshot {
-		return r.runSnapshot(ctx, &b, srv, loc)
-	}
-	return r.runObjectStore(ctx, &b)
+	return r.runSnapshot(ctx, &b, srv, loc)
 }
 
 // subject reads the server and class a backup is taken of, and fails the
@@ -210,7 +209,7 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		}
 		if uploadID == "" {
 			if uploadID, err = store.StartUpload(ctx, staging); err != nil {
-				return ctrl.Result{}, fmt.Errorf("starting the upload: %w", err)
+				return ctrl.Result{}, err
 			}
 		}
 	}
@@ -332,13 +331,11 @@ var errCaptureLive = errors.New("a Pod of the capture Job still runs")
 // still read the volume once its Job is deleted: until an uncached read
 // shows none runs, b stays Running, holding its server stopped and its turn.
 func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reason, msg string) error {
-	if b.Status.Phase == v1alpha1.OperationRunning {
-		before := b.Status.DeepCopy()
-		kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
-		if !equality.Semantic.DeepEqual(before, &b.Status) {
-			if err := r.Status().Update(ctx, b); err != nil {
-				return err
-			}
+	before := b.Status.DeepCopy()
+	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
+	if b.Status.Phase == v1alpha1.OperationRunning && !equality.Semantic.DeepEqual(before, &b.Status) {
+		if err := r.Status().Update(ctx, b); err != nil {
+			return err
 		}
 	}
 	if b.Status.Phase == v1alpha1.OperationRunning && usesCaptureJob(b) {
@@ -363,7 +360,6 @@ func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reas
 	b.Status.Phase = v1alpha1.OperationFailed
 	b.Status.CompletionTime = new(metav1.Now())
 	b.Status.ObservedGeneration = b.Generation
-	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse, reason, msg)
 	exp, err := r.expiration(ctx, b)
 	if err != nil {
 		return err
@@ -375,11 +371,8 @@ func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reas
 // offlineBackupType is srv's software when it lacks Java save-and-flush
 // support, so its live data cannot be captured consistently, else "".
 func offlineBackupType(srv *v1alpha1.MinecraftServer) v1alpha1.SoftwareType {
-	t := srv.Spec.Software.Type
-	if rt := srv.Status.Runtime; rt != nil && rt.Type != "" {
-		t = rt.Type
-	}
-	if t == v1alpha1.SoftwareFolia || t == v1alpha1.SoftwareBedrock || t == v1alpha1.SoftwarePumpkin {
+	t := resolve.SoftwareType(srv)
+	if runtimev1.SoftwareType(t).Native() || t == v1alpha1.SoftwareFolia {
 		return t
 	}
 	return ""

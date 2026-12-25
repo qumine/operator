@@ -14,6 +14,7 @@ These are binary defaults. The manifest deployment uses them with leader electio
 | `--download-proxy` | empty | `downloadProxy` sets the default cache for game downloads. Empty means direct. |
 | `--catalog-mirror-service` | empty | `catalogMirrorService` selects a bundled-artifact mirror as `name.namespace`. |
 | `--download-mirror` | no entries | `downloadMirrors` overrides per type. Repeat once per distribution, e.g. `Paper=https://cache.example.net` or `Forge=` for direct. |
+| `--kubeconfig` | empty | Kubeconfig file to use outside a cluster. Empty means `$KUBECONFIG`, the Pod's ServiceAccount, then `~/.kube/config`. |
 | `--version` | false | Print version and exit |
 
 Use credential-free HTTP(S) bases without queries or fragments. See [mirror precedence](helm.md#runtime-mirrors).
@@ -58,10 +59,7 @@ The operator updates the NetworkPolicy of existing servers without restarting th
 
 | Flag | Default | Options |
 | --- | --- | --- |
-| `--zap-devel` | false | Development defaults to console output, debug level and stacks from warning. |
 | `--zap-encoder` | json | `json` or `console` |
 | `--zap-log-level` | info | `debug`, `info`, `error`, `panic` or positive verbosity |
-| `--zap-stacktrace-level` | error | `info`, `error` or `panic` |
-| `--zap-time-encoding` | RFC 3339 | `epoch`, `millis`, `nanos`, `iso8601`, `rfc3339` or `rfc3339nano` |
 
 Use `--help` for binary usage. The internal `verify` Job command takes no arguments.

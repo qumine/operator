@@ -28,7 +28,7 @@ spec:
   software: {type: Paper, version: "26.3"}
 ```
 
-A server needs a resolvable class. Omit `className` only with exactly one [cluster default](../docs/classes.md) annotated `qumine.io/is-default-class: "true"`. Defaults include Always, 15m idle timeout, 10Gi storage, 2Gi memory, 1 CPU and 2Gi ephemeral storage. With the updated CRD and a compatible runtime, [adaptive Java heap sizing](../docs/software.md#java-heap-sizing) uses the container memory limit.
+A server needs a resolvable class. Omit `className` only with exactly one [cluster default](../docs/classes.md) annotated `qumine.io/is-default-class: "true"`. Defaults include Always, 15m idle timeout, 10Gi storage, 2Gi memory, 1 CPU and 2Gi ephemeral storage. The Java heap [adapts to the container memory limit](../docs/software.md#java-heap-sizing) unless you set a percentage. Older runtime images use 75%.
 
 **Stopping preserves data. Deleting this server can delete its PVC without a final backup.** The original `local` class has no storage for backups. For an initialized world with class storage and final capture enabled, deletion normally waits for success. Namespace deletion can bypass capture. [Retire worlds before uninstalling](../docs/uninstall.md).
 
@@ -44,15 +44,18 @@ The [lifecycle guide](../docs/lifecycle.md) describes `status.phase`, including 
 |---|---|---|
 | You (kubectl, GitOps, a UI) | `MinecraftServer`, `MinecraftBackup`, `MinecraftRestore` status | their spec |
 | Cluster admin | | classes, catalogs, backup locations |
-| Operator | servers, classes, catalogs, backup locations, Gateways, route status, agent status (polled) | StatefulSet (0/1 replicas), PVC, ConfigMaps, Services, NetworkPolicies, `MinecraftRoute` spec, backup/restore/verification Jobs, all `qumine.io` status |
+| Operator | servers, classes, catalogs, backup locations, Gateways, route status, agent status (polled) | StatefulSet (0/1 replicas), PVC, ConfigMaps, Secrets, Services, NetworkPolicies, operation Leases, files Pod, VolumeSnapshots, `MinecraftRoute` spec, Jobs for backups, restores, verification and content checks, its own `MinecraftBackup` and `MinecraftRestore` objects, all `qumine.io` status. See [objects of a server](../docs/controllers.md#objects-of-a-server) |
 | Gateway | `MinecraftRoute`, `Gateway`, `Service`, `EndpointSlice` | route status (`parents` with per-parent `conflictedHostnames`, `wakeRequests`, `activity`) |
 | Agent (in the server Pod) | its mounted config | nothing in Kubernetes; the Pod has no service account token |
 
 The gateway does not import `qumine.io`; the operator is the only component that knows both groups.
 
-**Exposure.** A class exposes its servers in one of two ways:
+## Exposure and ports
+
+A class exposes its servers in one of two ways:
+
 - **`exposure.gateway`:** every server's hostnames go on a QuMine gateway, so all servers share one address. This is required for `OnDemand` sleep and wake and for the PROXY protocol.
-  - The Gateway uses GatewayClass `controllerName: gateway.qumine.io/minecraft` and listeners of `protocol: gateway.qumine.io/Minecraft`, plus one of `gateway.qumine.io/Bedrock` for Bedrock players (`bedrockSectionName`, see [Bedrock routing](../docs/bedrock.md)).
+  - The Gateway uses GatewayClass `controllerName: gateway.qumine.io/minecraft` and listeners of `protocol: gateway.qumine.io/Minecraft`, plus one of `gateway.qumine.io/Bedrock` for Bedrock players. Select that listener with `bedrockSectionName`, or with `bedrockParentRef` when it is on a separate Gateway. See [Bedrock routing](../docs/bedrock.md#connecting-through-gateway).
   - Gateway data-plane Pods carry `gateway.networking.k8s.io/gateway-name: <Gateway name>`, which the operator's NetworkPolicy relies on.
   - To limit which namespaces may attach routes, use the listener's `allowedRoutes`.
 - **`exposure.service`** gives each world its own Service. Load balancers sharing a game port need separate addresses. NodePort allocates a public Java port. Without exposure use the namespace network or a port forward. Expect `Routable=False` with `NotExposed`.
@@ -89,5 +92,5 @@ Kubernetes 1.35+ enforces CRD OpenAPI and CEL checks. A ValidatingAdmissionPolic
 - A server can have up to 128 individual addons. A modpack uses the separate `modpack` field.
 - Use a Modrinth `.mrpack` or a self-contained server ZIP. Client-only exports and installer-based packs are unsupported.
 - The API does not accept free-form JVM arguments, per-server container images or offline-mode servers.
-- A class can select one primary Gateway listener and one Bedrock listener (`bedrockSectionName`).
+- A class can select one primary Gateway listener, one Bedrock listener (`bedrockSectionName`, or `bedrockParentRef` on a separate Gateway) and one voice listener (`voiceSectionName`, default `voice`).
 - Backup schedules use UTC.

@@ -10,12 +10,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata" // time zones are validated without relying on the host
 
@@ -27,13 +25,14 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 )
 
-// The CRDs default these fields; the constants cover objects written before
-// a default existed.
+// The CRDs have no default for maxPlayers and timeZone. The others repeat the
+// CRD defaults, so that an object that did not pass through the API server,
+// or an installed CRD without the default, resolves the same.
 const (
 	defaultMaxPlayers      = 20
 	defaultIdleTimeout     = 15 * time.Minute
-	DefaultStopGracePeriod = 2 * time.Minute
-	DefaultStartupTimeout  = 10 * time.Minute
+	defaultStopGracePeriod = 2 * time.Minute
+	defaultStartupTimeout  = 10 * time.Minute
 	defaultTimeZone        = "UTC"
 )
 
@@ -55,38 +54,19 @@ type Applied struct {
 // Hash identifies an Applied. Its bytes must never change between operator
 // versions: a new hash restarts servers on Immediate classes.
 func (a *Applied) Hash() string {
-	name, _ := a.HashAndDigest()
-	return name
-}
-
-// HashAndDigest also returns the complete digest for comparing desired
-// templates. The short name alone is not a unique content identifier.
-func (a *Applied) HashAndDigest() (string, [sha256.Size]byte) {
-	// Stream the original json.Marshal representation, including HTML
-	// escaping and map order, without allocating a second full copy.
-	h := sha256.New()
-	if err := jsonv2.MarshalWrite(h, a, json.DefaultOptionsV1()); err != nil {
+	raw, err := json.Marshal(a)
+	if err != nil {
 		panic(fmt.Sprintf("marshalling applied configuration: %v", err))
 	}
-	var sum [sha256.Size]byte
-	h.Sum(sum[:0])
-	return shortHash(sum), sum
+	return HashOf(raw)
 }
 
 // HashOf is the Hash of an Applied stored as JSON, HTML-escaped or not, by
 // any operator version, whatever fields that version had.
 func HashOf(stored []byte) string {
-	// HTMLEscape also escapes U+2028 and U+2029, both starting with 0xe2.
-	if bytes.IndexByte(stored, '<') < 0 && bytes.IndexByte(stored, '>') < 0 &&
-		bytes.IndexByte(stored, '&') < 0 && bytes.IndexByte(stored, 0xe2) < 0 {
-		return shortHash(sha256.Sum256(stored))
-	}
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, stored)
-	return shortHash(sha256.Sum256(escaped.Bytes()))
-}
-
-func shortHash(sum [sha256.Size]byte) string {
+	sum := sha256.Sum256(escaped.Bytes())
 	return hex.EncodeToString(sum[:5])
 }
 
@@ -211,11 +191,7 @@ type Result struct {
 func Compute(in Input) Result {
 	srv, class := in.Server, in.Class
 	if class == nil {
-		msg := in.ClassProblem
-		if msg == "" {
-			msg = fmt.Sprintf("MinecraftServerClass %q does not exist", srv.Spec.ClassName)
-		}
-		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonClassNotFound, Message: msg}}
+		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonClassNotFound, Message: in.ClassProblem}}
 	}
 	if in.GatewayProblem != "" && Gateway(class) != nil {
 		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonGatewayUnavailable, Message: in.GatewayProblem}}
@@ -364,6 +340,15 @@ func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) Pod
 	return pod
 }
 
+// SoftwareType is what srv runs: its runtime's type, which stays while an
+// incompatible change is held back, or the spec's before the first start.
+func SoftwareType(srv *v1alpha1.MinecraftServer) v1alpha1.SoftwareType {
+	if rt := srv.Status.Runtime; rt != nil && rt.Type != "" {
+		return rt.Type
+	}
+	return srv.Spec.Software.Type
+}
+
 func (r *Result) hold(v Violation) { r.Violations = append(r.Violations, v) }
 
 func Gateway(class *v1alpha1.MinecraftServerClass) *v1alpha1.ExposureGateway {
@@ -462,17 +447,10 @@ func jvm(in Input) runtimev1.JVM {
 	return j
 }
 
-// Keep successful IANA lookups for the lifetime of the embedded tzdata.
-// Invalid names are user input and never enter the cache.
-var validZones sync.Map
-
 func timeZone(in Input, r *Result) string {
 	tz := in.Server.Spec.TimeZone
 	if tz == "" || tz == defaultTimeZone {
 		return defaultTimeZone
-	}
-	if _, ok := validZones.Load(tz); ok {
-		return tz
 	}
 	// LoadLocation also accepts "Local" and file paths on some systems;
 	// the API pattern already rules out paths.
@@ -481,7 +459,6 @@ func timeZone(in Input, r *Result) string {
 			Message: fmt.Sprintf("unknown time zone %q", tz), EffectiveValue: defaultTimeZone})
 		return defaultTimeZone
 	}
-	validZones.Store(tz, struct{}{})
 	return tz
 }
 
@@ -517,11 +494,27 @@ func configsOf(files []v1alpha1.ConfigFile) []runtimev1.ConfigFile {
 	return out
 }
 
+// StopGracePeriod bounds how long a server of class may take to stop.
+func StopGracePeriod(class *v1alpha1.MinecraftServerClass) time.Duration {
+	if lc := class.Spec.Lifecycle; lc != nil && lc.StopGracePeriod != nil {
+		return lc.StopGracePeriod.Duration
+	}
+	return defaultStopGracePeriod
+}
+
+// StartupTimeout bounds how long a server of class may take to become ready.
+func StartupTimeout(class *v1alpha1.MinecraftServerClass) time.Duration {
+	if lc := class.Spec.Lifecycle; lc != nil && lc.StartupTimeout != nil {
+		return lc.StartupTimeout.Duration
+	}
+	return defaultStartupTimeout
+}
+
 func podSettings(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, pullSecret string) PodSettings {
 	p := PodSettings{
 		Memory: defaultMemory, CPU: defaultCPU, EphemeralStorage: defaultEphemeralStorage,
-		StopGracePeriodSeconds: int64(DefaultStopGracePeriod.Seconds()),
-		StartupTimeoutSeconds:  int64(DefaultStartupTimeout.Seconds()),
+		StopGracePeriodSeconds: int64(StopGracePeriod(class).Seconds()),
+		StartupTimeoutSeconds:  int64(StartupTimeout(class).Seconds()),
 		ImagePullSecret:        pullSecret,
 	}
 	if res := srv.Spec.Resources; res != nil {
@@ -543,14 +536,6 @@ func podSettings(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 		}
 		if pl.PriorityClassName != nil {
 			p.PriorityClassName = string(*pl.PriorityClassName)
-		}
-	}
-	if lc := class.Spec.Lifecycle; lc != nil {
-		if lc.StopGracePeriod != nil {
-			p.StopGracePeriodSeconds = int64(lc.StopGracePeriod.Seconds())
-		}
-		if lc.StartupTimeout != nil {
-			p.StartupTimeoutSeconds = int64(lc.StartupTimeout.Seconds())
 		}
 	}
 	return p

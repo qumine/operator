@@ -28,7 +28,7 @@ Under `MinecraftServerClass.spec.exposure.gateway`, choose either `bedrockSectio
 ## Configuration
 
 - [Helm values and defaults](https://operator.qumine.io/docs/values/) · [Controller flags](flags.md) · [Kubernetes manifests](manifests.md)
-- [Runtime selection and pack upgrades](software.md) · [Java heap sizing](software.md#java-heap-sizing) · [Bedrock and cross-play](bedrock.md) · [BlueMap](bluemap.md)
+- <a id="flexible-java-catalogs"></a>[Runtime selection and pack upgrades](software.md) · [Java heap sizing](software.md#java-heap-sizing) · [Bedrock and cross-play](bedrock.md) · [BlueMap](bluemap.md)
 - [Controllers and storage](controllers.md) · [Management proxy](proxy.md) · [Backup storage](backups.md) · [Schedules](schedules.md) · [Updates and ports](updates.md)
 - [Server lifecycle](lifecycle.md) · [Live stats](stats.md) · [Troubleshooting](troubleshooting.md)
 
@@ -47,17 +47,3 @@ Under `MinecraftServerClass.spec.exposure.gateway`, choose either `bedrockSectio
 - **VolumeSnapshot backups** depend on your CSI driver. End-to-end coverage is limited to a single node with csi-driver-host-path. [Test recovery](backups.md#csi-snapshots-instead) before relying on snapshots.
 - **Deletion** can remove initialized PVCs without a final backup when storage is absent, capture is disabled or the namespace terminates. With storage, failed final backups, conflicting names and unresolved classes can block cleanup. [Check the finalizers and preserve a separate copy](uninstall.md).
 - **Service exposure on single-node load balancers.** k3s ServiceLB (also OrbStack's) binds each LoadBalancer's port on the node, so only one Service can hold 25565 there: a second server's load balancer (or one next to the gateway's) stays pending. Use the gateway, `type: NodePort`, or a load balancer that assigns an address per Service (MetalLB, a cloud).
-
-## Topic index
-
-- <a id="controllers"></a>[Controllers](controllers.md#controllers)
-- <a id="controller-identity"></a>[Controller identity](controllers.md#controller-identity)
-- <a id="objects-of-a-server"></a>[Objects of a server](controllers.md#objects-of-a-server)
-- <a id="runtime-selection"></a>[Runtime selection](software.md#runtime-selection)
-- <a id="flexible-java-catalogs"></a>[Flexible Java catalogs](software.md#flexible-java-catalogs)
-- <a id="server-zip-imports"></a>[Server ZIP imports](software.md#server-zip-imports)
-- <a id="content-upgrades"></a>[Content upgrades](software.md#content-upgrades)
-- <a id="bedrock-players-on-java"></a>[Bedrock players on Java](bedrock.md#bedrock-players-on-java)
-- <a id="native-bedrock"></a>[Native Bedrock](bedrock.md#native-bedrock)
-- <a id="contracts-implemented"></a>[Contracts implemented](controllers.md#contracts-implemented)
-- <a id="controller-configuration"></a>[Controller configuration](flags.md)

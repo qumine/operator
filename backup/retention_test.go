@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -44,38 +43,36 @@ func TestExpiration(t *testing.T) {
 		{name: "retainUntil", trigger: v1alpha1.BackupManual, retainUntil: 2 * time.Hour, want: 2 * time.Hour},
 		{name: "the earlier of retainUntil and the retention", trigger: v1alpha1.BackupBeforeUpdate, retainUntil: 72 * time.Hour, want: 48 * time.Hour},
 		{name: "the class's final retention", trigger: v1alpha1.BackupFinal, want: 240 * time.Hour},
-		{name: "a failed backup is kept a week", trigger: v1alpha1.BackupManual, failed: true, want: failedRetention},
+		{name: "a failed backup is kept a week", trigger: v1alpha1.BackupManual, failed: true, want: 7 * 24 * time.Hour},
 		{name: "an orphaned backup is kept for the final retention", trigger: v1alpha1.BackupManual, orphaned: time.Hour, want: 241 * time.Hour},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				completed := time.Now().Add(-time.Hour)
-				r := &Reconciler{Client: fakeClient(class)}
-				b := &v1alpha1.MinecraftBackup{Annotations: map[string]string{annClass: class.Name},
-					Spec:   v1alpha1.MinecraftBackupSpec{Trigger: tt.trigger},
-					Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, CompletionTime: &metav1.Time{Time: completed}}}
-				if tt.failed {
-					b.Status.Phase = v1alpha1.OperationFailed
-				}
-				if tt.retainUntil > 0 {
-					b.Spec.RetainUntil = &metav1.Time{Time: completed.Add(tt.retainUntil)}
-				}
-				if tt.orphaned > 0 {
-					b.Annotations[AnnotationOrphanedAt] = completed.Add(tt.orphaned).Format(time.RFC3339)
-				}
-				got, err := r.expiration(t.Context(), b)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var want *metav1.Time
-				if tt.want > 0 {
-					want = &metav1.Time{Time: completed.Add(tt.want)}
-				}
-				if !got.Equal(want) {
-					t.Errorf("expiration = %v, want %v", got, want)
-				}
-			})
+			completed := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+			r := &Reconciler{Client: fakeClient(class)}
+			b := &v1alpha1.MinecraftBackup{Annotations: map[string]string{annClass: class.Name},
+				Spec:   v1alpha1.MinecraftBackupSpec{Trigger: tt.trigger},
+				Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, CompletionTime: &metav1.Time{Time: completed}}}
+			if tt.failed {
+				b.Status.Phase = v1alpha1.OperationFailed
+			}
+			if tt.retainUntil > 0 {
+				b.Spec.RetainUntil = &metav1.Time{Time: completed.Add(tt.retainUntil)}
+			}
+			if tt.orphaned > 0 {
+				b.Annotations[AnnotationOrphanedAt] = completed.Add(tt.orphaned).Format(time.RFC3339)
+			}
+			got, err := r.expiration(t.Context(), b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want *metav1.Time
+			if tt.want > 0 {
+				want = &metav1.Time{Time: completed.Add(tt.want)}
+			}
+			if !got.Equal(want) {
+				t.Errorf("expiration = %v, want %v", got, want)
+			}
 		})
 	}
 }
@@ -200,10 +197,8 @@ func TestJobCleanupFailuresAreRetried(t *testing.T) {
 func TestDeletingARunningCapture(t *testing.T) {
 	b, objs := backupObjects()
 	srv := objs[0].(*v1alpha1.MinecraftServer)
-	objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
-	b.Annotations = map[string]string{annClass: "publishing"}
-	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-		CapturedBy: v1alpha1.BackupCapturedByOperator, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+	objs = withoutPod(objs)
+	runObjectStore(b, v1alpha1.BackupCapturedByOperator)
 	next := &v1alpha1.MinecraftBackup{Name: "publishing-next", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
 		Spec: v1alpha1.MinecraftBackupSpec{ServerName: "publishing", ServerUID: v1alpha1.UID(srv.UID)}}
 	job := &batchv1.Job{Name: CaptureJobName(b), Namespace: "games", Labels: map[string]string{kube.LabelOperation: string(b.UID)}}
@@ -230,9 +225,7 @@ func TestDeletingARunningCapture(t *testing.T) {
 			t.Error("the next backup got its turn before the capture was cleaned up")
 		}
 		r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, r, b)
 		for _, obj := range []client.Object{job.DeepCopy(), secret.DeepCopy()} {
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
 				t.Errorf("%T %s was kept: %v", obj, obj.GetName(), err)
@@ -244,9 +237,7 @@ func TestDeletingARunningCapture(t *testing.T) {
 		if err := c.Delete(t.Context(), capturePod.DeepCopy()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, r, b)
 		if !turn(t, c) {
 			t.Error("the next backup waits although the capture is gone")
 		}

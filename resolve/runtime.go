@@ -29,23 +29,17 @@ func softwareOf(sw v1alpha1.Software) runtimev1.Software {
 }
 
 func propertiesOf(props []v1alpha1.ServerProperty) []runtimev1.Property {
-	if len(props) == 0 {
-		return nil
-	}
-	out := make([]runtimev1.Property, len(props))
-	for i, p := range props {
-		out[i] = runtimev1.Property{Name: p.Name, Value: p.Value}
+	var out []runtimev1.Property
+	for _, p := range props {
+		out = append(out, runtimev1.Property{Name: p.Name, Value: p.Value})
 	}
 	return out
 }
 
 func addonsOf(addons []v1alpha1.Addon) []runtimev1.Addon {
-	if len(addons) == 0 {
-		return nil
-	}
-	out := make([]runtimev1.Addon, len(addons))
-	for i, a := range addons {
-		out[i] = runtimev1.Addon{Name: a.Name, Kind: runtimev1.AddonKind(a.Kind), URL: string(a.URL), Checksum: string(a.Checksum)}
+	var out []runtimev1.Addon
+	for _, a := range addons {
+		out = append(out, runtimev1.Addon{Name: a.Name, Kind: runtimev1.AddonKind(a.Kind), URL: string(a.URL), Checksum: string(a.Checksum)})
 	}
 	return out
 }
@@ -78,12 +72,9 @@ func SameModpack(a, b *runtimev1.Modpack) bool {
 }
 
 func systemPropertiesOf(props []v1alpha1.SystemProperty) []runtimev1.SystemProperty {
-	if len(props) == 0 {
-		return nil
-	}
-	out := make([]runtimev1.SystemProperty, len(props))
-	for i, p := range props {
-		out[i] = runtimev1.SystemProperty{Name: p.Name, Value: p.Value}
+	var out []runtimev1.SystemProperty
+	for _, p := range props {
+		out = append(out, runtimev1.SystemProperty{Name: p.Name, Value: p.Value})
 	}
 	return out
 }

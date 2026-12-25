@@ -14,7 +14,6 @@ import (
 
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
-	"github.com/qumine/operator/workload"
 )
 
 var errNotSafetyBackup = errors.New("not the safety backup of this restore")
@@ -57,12 +56,8 @@ func (r *Reconciler) safetyBackup(ctx context.Context, rs *v1alpha1.MinecraftRes
 		}
 		return b, nil
 	}
-	b = &v1alpha1.MinecraftBackup{
-		Name: key.Name, Namespace: key.Namespace,
-		Labels:      workload.Selector(srv),
-		Annotations: map[string]string{queue.AnnotationSafetyBackupOf: string(rs.UID)},
-		Spec:        v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupBeforeRestore},
-	}
+	b = queue.Backup(srv, key.Name, v1alpha1.BackupBeforeRestore)
+	b.Annotations = map[string]string{queue.AnnotationSafetyBackupOf: string(rs.UID)}
 	return b, r.Create(ctx, b)
 }
 

@@ -43,14 +43,60 @@ import (
 // filledClaimUID is the UID of the volume restoreObjects' Job filled.
 const filledClaimUID = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
 
+// filledJob is rs's Job, and its Pod, that filled that volume with a world
+// saved by software.
+func filledJob(rs *v1alpha1.MinecraftRestore, software string, dataVersion int32) (*batchv1.Job, *corev1.Pod) {
+	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
+		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: software, DataVersion: dataVersion}}})
+	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	return restoreJob, pod
+}
+
 func reconcileRestore(t *testing.T, c client.Client, rs *v1alpha1.MinecraftRestore) {
 	t.Helper()
-	r := &Reconciler{Client: c, APIReader: c}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
+	drive(t, c, c, rs, 1)
+}
+
+// drive runs passes of rs with a cache that shows cached and an API that
+// shows fresh, then reads rs.
+func drive(t *testing.T, cached, fresh client.Client, rs *v1alpha1.MinecraftRestore, passes int) {
+	t.Helper()
+	r := &Reconciler{Client: cached, APIReader: fresh}
+	for range passes {
+		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cached.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
+}
+
+// failedFor checks that rs failed for reason, with a condition whose message
+// contains message.
+func failedFor(t *testing.T, rs *v1alpha1.MinecraftRestore, reason, message string) {
+	t.Helper()
+	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
+		c == nil || c.Reason != reason || !strings.Contains(c.Message, message) {
+		t.Errorf("phase %s %+v, want Failed: %s, saying %q", rs.Status.Phase, rs.Status.Conditions, reason, message)
+	}
+}
+
+// activeVolume is the volume the server's StatefulSet runs on.
+func activeVolume(t *testing.T, c client.Client) string {
+	t.Helper()
+	var sts appsv1.StatefulSet
+	if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
 		t.Fatal(err)
+	}
+	return sts.Annotations[workload.AnnotationVolume]
+}
+
+// keepsItsVolume checks that the server still runs on its original volume.
+func keepsItsVolume(t *testing.T, c client.Client) {
+	t.Helper()
+	if v, kept := activeVolume(t, c), optest.VolumeExists(t, c, "committing-data"); v != "committing-data" || !kept {
+		t.Errorf("active volume %q, original kept %v", v, kept)
 	}
 }
 
@@ -75,15 +121,13 @@ func restoreObjects(t *testing.T) (*v1alpha1.MinecraftServer, *v1alpha1.Minecraf
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 		return pvc
 	}
-	restoreJob, jobPod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4189}}})
+	restoreJob, jobPod := filledJob(rs, "Paper", 4189)
 	class := &v1alpha1.MinecraftServerClass{Name: "committing", Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "committing"}}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "committing",
 		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
 	restored := volume("committing-data-11111111")
 	restored.UID = filledClaimUID
 	restored.Labels[kube.LabelOperation] = string(rs.UID)
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
 	return srv, rs, []client.Object{srv, rs, class, catalog, volume("committing-data"), restored, restoreJob, jobPod, restoreHold(srv, rs.UID)}
 }
 
@@ -100,11 +144,8 @@ func restoreHold(srv *v1alpha1.MinecraftServer, uid types.UID) *networkingv1.Net
 // when the cache still shows the StatefulSet before the switch.
 func TestRestoreRollbackReadsTheCommitPoint(t *testing.T) {
 	srv, rs, objs := restoreObjects(t)
-	sts := func(volume string) *appsv1.StatefulSet {
-		return optest.ServerStatefulSet(srv, volume)
-	}
-	cached := fakeClient(append(objs, sts(""))...)
-	fresh := fakeClient(append(objs, sts("committing-data-11111111"))...)
+	cached := fakeClient(append(objs, optest.ServerStatefulSet(srv, ""))...)
+	fresh := fakeClient(append(objs, optest.ServerStatefulSet(srv, "committing-data-11111111"))...)
 	if err := cached.Delete(t.Context(), rs); err != nil {
 		t.Fatal(err)
 	}
@@ -117,10 +158,11 @@ func TestRestoreRollbackReadsTheCommitPoint(t *testing.T) {
 	}
 }
 
-// A restore writes only into a volume the operator created for it: a claim
-// its metadata names, or a new one standing in for the filled volume, is
-// never filled, recorded or switched in, which would overwrite the server's
-// data or replace it by an empty volume. Nor is one its Job failed to fill.
+// A restore writes only into a volume the operator created for it. A volume
+// of its name that is not, or a new one standing in for the filled volume,
+// is never filled, recorded or switched in, which would replace the
+// server's data by other data or an empty volume. Nor is one its Job failed
+// to fill.
 func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 	objects := func(t *testing.T, withJob bool, mutate func(rs *v1alpha1.MinecraftRestore, restored *corev1.PersistentVolumeClaim) []client.Object) (*v1alpha1.MinecraftRestore, client.Client) {
 		srv, rs, objs := restoreObjects(t)
@@ -138,41 +180,20 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 		objs = append(objs, optest.ServerStatefulSet(srv, "committing-data"))
 		return rs, fakeClient(append(objs, mutate(rs, restored)...)...)
 	}
-	drive := func(t *testing.T, c client.Client, rs *v1alpha1.MinecraftRestore) {
-		t.Helper()
-		r := &Reconciler{Client: c, APIReader: c}
-		for range 3 {
-			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
-			t.Fatal(err)
-		}
-	}
 	// untouched checks that the server still runs on its volume and that no
 	// Job of the restore mounts it.
 	untouched := func(t *testing.T, c client.Client, rs *v1alpha1.MinecraftRestore) {
 		t.Helper()
-		var sts appsv1.StatefulSet
-		if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
-			t.Fatal(err)
-		}
-		if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-		}
+		keepsItsVolume(t, c)
 		var restoreJob batchv1.Job
 		if err := c.Get(t.Context(), optest.Key(JobName(rs)), &restoreJob); err == nil && restoreJob.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName == "committing-data" {
 			t.Error("the restore Job writes into the server's volume")
 		}
 	}
 
-	t.Run("a forged claim annotation", func(t *testing.T) {
-		rs, c := objects(t, false, func(rs *v1alpha1.MinecraftRestore, _ *corev1.PersistentVolumeClaim) []client.Object {
-			rs.Annotations = map[string]string{"qumine.io/restore-claim": "committing-data"}
-			return nil
-		})
-		drive(t, c, rs)
+	t.Run("a volume the restore creates", func(t *testing.T) {
+		rs, c := objects(t, false, func(*v1alpha1.MinecraftRestore, *corev1.PersistentVolumeClaim) []client.Object { return nil })
+		drive(t, c, c, rs, 3)
 		untouched(t, c, rs)
 		var restoreJob batchv1.Job
 		if err := c.Get(t.Context(), optest.Key(JobName(rs)), &restoreJob); err != nil {
@@ -189,7 +210,7 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 			delete(restored.Labels, kube.LabelOperation)
 			return []client.Object{restored}
 		})
-		drive(t, c, rs)
+		drive(t, c, c, rs, 3)
 		untouched(t, c, rs)
 		if rs.Status.Phase != v1alpha1.OperationFailed || !optest.VolumeExists(t, c, "committing-data-11111111") {
 			t.Errorf("phase %s, the other volume kept %v", rs.Status.Phase, optest.VolumeExists(t, c, "committing-data-11111111"))
@@ -201,7 +222,7 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 			restored.Annotations = nil
 			return []client.Object{restored}
 		})
-		drive(t, c, rs)
+		drive(t, c, c, rs, 3)
 		untouched(t, c, rs)
 		if rs.Status.Phase != v1alpha1.OperationFailed {
 			t.Errorf("phase %s: %+v", rs.Status.Phase, rs.Status.Conditions)
@@ -214,7 +235,7 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 			restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
 			return []client.Object{restored, restoreJob, pod}
 		})
-		drive(t, c, rs)
+		drive(t, c, c, rs, 3)
 		untouched(t, c, rs)
 		if rs.Status.Phase != v1alpha1.OperationFailed {
 			t.Errorf("phase %s: %+v", rs.Status.Phase, rs.Status.Conditions)
@@ -222,7 +243,7 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 	})
 	t.Run("a volume deleted after its Job filled it", func(t *testing.T) {
 		rs, c := objects(t, true, func(*v1alpha1.MinecraftRestore, *corev1.PersistentVolumeClaim) []client.Object { return nil })
-		drive(t, c, rs)
+		drive(t, c, c, rs, 3)
 		untouched(t, c, rs)
 		if rs.Status.Phase != v1alpha1.OperationFailed {
 			t.Errorf("phase %s: %+v", rs.Status.Phase, rs.Status.Conditions)
@@ -292,9 +313,7 @@ func TestRestoreReplacementNeedsTheStatefulSet(t *testing.T) {
 // the next pass must not take for a volume deleted during the restore.
 func TestFailedRestoreKeepsItsReason(t *testing.T) {
 	srv, rs, objs := restoreObjects(t)
-	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Fabric", DataVersion: 4189}}})
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	restoreJob, pod := filledJob(rs, "Fabric", 4189)
 	objs = optest.WithoutJob(objs)
 	for _, o := range objs {
 		if o.GetName() == "committing-data-11111111" {
@@ -319,39 +338,26 @@ func TestFailedRestoreKeepsItsReason(t *testing.T) {
 	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 		t.Fatal(err)
 	}
-	if cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); !conflicted ||
-		rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonIncompatibleSoftware {
-		t.Errorf("phase %s %+v, want Failed with IncompatibleSoftware", rs.Status.Phase, rs.Status.Conditions)
+	if !conflicted {
+		t.Error("no Failed write conflicted")
 	}
+	failedFor(t, rs, v1alpha1.RestoreReasonIncompatibleSoftware, "")
 }
 
-// The newest world format known decides what may open a world: a capture
-// of a stopped volume records the volume's world, not a runtime applied
-// while it stayed stopped, and a restore checks the world found in the
-// archive even when the backup recorded an older one.
+// A restore checks the world found in the archive, even when the backup
+// recorded an older one.
 func TestNewestWorldFormatDecides(t *testing.T) {
-	t.Run("a restore from a backup that recorded an older world", func(t *testing.T) {
-		srv, rs, objs := restoreObjects(t)
-		b := &v1alpha1.MinecraftBackup{Name: "committing-held", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
-			Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "committing", ServerUID: v1alpha1.UID(srv.UID)},
-			Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, Method: v1alpha1.BackupObjectStore, Runtime: srv.Status.Runtime}}
-		rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
-		restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-			Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
-		restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
-		sts := optest.ServerStatefulSet(srv, "committing-data")
-		c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
-		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
-			t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
-		}
-		if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-			t.Fatal(err)
-		}
-		if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-		}
-	})
+	srv, rs, objs := restoreObjects(t)
+	b := &v1alpha1.MinecraftBackup{Name: "committing-held", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
+		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "committing", ServerUID: v1alpha1.UID(srv.UID)},
+		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, Method: v1alpha1.BackupObjectStore, Runtime: srv.Status.Runtime}}
+	rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
+	restoreJob, pod := filledJob(rs, "Paper", 4200)
+	sts := optest.ServerStatefulSet(srv, "committing-data")
+	c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
+	reconcileRestore(t, c, rs)
+	failedFor(t, rs, v1alpha1.RestoreReasonDowngradeRejected, "")
+	keepsItsVolume(t, c)
 }
 
 // A restore checks its world against the runtime the server starts on it,
@@ -368,9 +374,7 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 				v1alpha1.RuntimeImage{Type: v1alpha1.SoftwarePaper, Version: "1.21.5", Image: optest.OlderPaper, DataVersion: 4300, Deprecated: true})
 		}
 	}
-	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	restoreJob, pod := filledJob(rs, "Paper", 4200)
 	applied := &resolve.Applied{
 		Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: srv.Status.Runtime.Image, DataVersion: srv.Status.Runtime.DataVersion},
 		Server:  runtimev1.ServerConfig{Software: runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.21.4"}}}
@@ -382,22 +386,9 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 	sts.Spec.Template.Annotations = map[string]string{server.AnnotationConfigHash: applied.Hash()}
 	objs = append(optest.WithoutJob(objs), restoreJob, pod, sts)
 	c := fakeClient(objs...)
-	r := &Reconciler{Client: c, APIReader: fakeClient(append(objs, cm)...)}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
-		t.Fatal(err)
-	}
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
-		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
-	}
-	if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-		t.Fatal(err)
-	}
-	if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-		t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-	}
+	drive(t, c, fakeClient(append(objs, cm)...), rs, 1)
+	failedFor(t, rs, v1alpha1.RestoreReasonDowngradeRejected, "")
+	keepsItsVolume(t, c)
 }
 
 // A restore works only under the server controller's hold for it, or its
@@ -405,18 +396,6 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 // server, and commits only while uncached reads show nothing on the
 // server's volumes: a Pod would keep using the one that is then deleted.
 func TestRestoreWaitsForTheServersHold(t *testing.T) {
-	drive := func(t *testing.T, cached, fresh client.Client, rs *v1alpha1.MinecraftRestore) {
-		t.Helper()
-		r := &Reconciler{Client: cached, APIReader: fresh}
-		for range 3 {
-			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := cached.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, hold := range []types.UID{"", "99999999-2222-4333-8444-555555555555"} {
 		t.Run(fmt.Sprintf("hold for %q", hold), func(t *testing.T) {
 			srv, rs, objs := restoreObjects(t)
@@ -429,7 +408,7 @@ func TestRestoreWaitsForTheServersHold(t *testing.T) {
 				objs = append(objs, restoreHold(srv, hold))
 			}
 			c := fakeClient(objs...)
-			drive(t, c, c, rs)
+			drive(t, c, c, rs, 3)
 			if err := c.Get(t.Context(), optest.Key(JobName(rs)), &batchv1.Job{}); !apierrors.IsNotFound(err) || optest.VolumeExists(t, c, "committing-data-11111111") {
 				t.Errorf("the restore worked before its hold: Job %v, volume %v", err, optest.VolumeExists(t, c, "committing-data-11111111"))
 			}
@@ -458,12 +437,10 @@ func TestRestoreWaitsForTheServersHold(t *testing.T) {
 			objs = append(objs, sts)
 			cached := fakeClient(append(slices.Clone(objs), tt.cached...)...)
 			fresh := fakeClient(append(objs, tt.fresh...)...)
-			drive(t, cached, fresh, rs)
-			if err := cached.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-				t.Fatal(err)
-			}
-			if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, cached, "committing-data") || rs.Status.Phase != v1alpha1.OperationRunning {
-				t.Errorf("active volume %q, original kept %v, phase %s", v, optest.VolumeExists(t, cached, "committing-data"), rs.Status.Phase)
+			drive(t, cached, fresh, rs, 3)
+			keepsItsVolume(t, cached)
+			if rs.Status.Phase != v1alpha1.OperationRunning {
+				t.Errorf("phase %s %+v, want Running", rs.Status.Phase, rs.Status.Conditions)
 			}
 		})
 	}
@@ -472,7 +449,7 @@ func TestRestoreWaitsForTheServersHold(t *testing.T) {
 		objs = append(optest.WithoutJob(objs), optest.ServerStatefulSet(srv, "committing-data"))
 		cached := fakeClient(slices.Clone(objs)...)
 		fresh := fakeClient(append(objs, running)...)
-		drive(t, cached, fresh, rs)
+		drive(t, cached, fresh, rs, 3)
 		if err := cached.Get(t.Context(), optest.Key(JobName(rs)), &batchv1.Job{}); !apierrors.IsNotFound(err) {
 			t.Errorf("the restore Job started next to the server's Pod: %v", err)
 		}
@@ -524,10 +501,7 @@ func TestDeletingServerFailsItsRestore(t *testing.T) {
 	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 		t.Fatal(err)
 	}
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-		c == nil || c.Reason != v1alpha1.RestoreReasonServerNotFound {
-		t.Errorf("restore phase %s %+v, want Failed: ServerNotFound", rs.Status.Phase, rs.Status.Conditions)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonServerNotFound, "")
 	b := optest.GetBackupFrom(t, c, final)
 	if b.Status.Phase != v1alpha1.OperationRunning || !optest.VolumeExists(t, c, "committing-data") {
 		t.Errorf("final backup phase %s %+v, volume kept %v; want it to capture the server's volume", b.Status.Phase, b.Status.Conditions,
@@ -546,9 +520,7 @@ func TestRestoreWithoutTheBackupsLocationDiscardsItsVolume(t *testing.T) {
 	rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
 	c := fakeClient(append(optest.WithoutJob(objs), b, optest.ServerStatefulSet(srv, ""))...)
 	reconcileRestore(t, c, rs)
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonNoBackupLocation {
-		t.Fatalf("restore status = %+v", rs.Status)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonNoBackupLocation, "")
 	if optest.VolumeExists(t, c, "committing-data-11111111") || !optest.VolumeExists(t, c, "committing-data") {
 		t.Errorf("restore volume kept %v, original kept %v", optest.VolumeExists(t, c, "committing-data-11111111"), optest.VolumeExists(t, c, "committing-data"))
 	}
@@ -566,9 +538,7 @@ func TestFirstVolumeRestores(t *testing.T) {
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Name, pvc.UID = claim, filledClaimUID
 		pvc.Labels[kube.LabelOperation] = string(rs.UID)
-		restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-			Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4189}}})
-		restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+		restoreJob, pod := filledJob(rs, "Paper", 4189)
 		if !succeeded {
 			restoreJob.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
 		}
@@ -617,10 +587,9 @@ func TestFirstVolumeRestores(t *testing.T) {
 			t.Fatal(err)
 		}
 		reconcileRestore(t, c, rs)
-		cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded)
-		if rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonServerNotFound ||
-			!optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("phase %s %+v, its default volume kept %v; want ServerNotFound", rs.Status.Phase, rs.Status.Conditions, optest.VolumeExists(t, c, "committing-data"))
+		failedFor(t, rs, v1alpha1.RestoreReasonServerNotFound, "")
+		if !optest.VolumeExists(t, c, "committing-data") {
+			t.Error("the server's default volume was deleted")
 		}
 	})
 }
@@ -649,13 +618,6 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 			mutate(pvc)
 		}
 		return rs, snapshotClient(append(objs, b, sts, pvc, snap)...)
-	}
-	activeVolume := func(t *testing.T, c client.Client) string {
-		var sts appsv1.StatefulSet
-		if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
-			t.Fatal(err)
-		}
-		return sts.Annotations[workload.AnnotationVolume]
 	}
 
 	t.Run("bound", func(t *testing.T) {
@@ -689,12 +651,10 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 	t.Run("replaced", func(t *testing.T) {
 		rs, c := objects(t, optest.VolumeSnapshot("committing-snap", "66666666-7777-4888-8999-000000000000", ""), nil)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
-			t.Errorf("restore status = %+v", rs.Status)
-		}
-		if activeVolume(t, c) != "committing-data" || !optest.VolumeExists(t, c, "committing-data") || optest.VolumeExists(t, c, "committing-data-11111111") {
-			t.Errorf("active %s, original kept %v, restore volume kept %v", activeVolume(t, c),
-				optest.VolumeExists(t, c, "committing-data"), optest.VolumeExists(t, c, "committing-data-11111111"))
+		failedFor(t, rs, v1alpha1.RestoreReasonBackupUIDMismatch, "")
+		keepsItsVolume(t, c)
+		if optest.VolumeExists(t, c, "committing-data-11111111") {
+			t.Error("the restore volume was kept")
 		}
 	})
 	// CSI provisions the volume from the snapshot's name, at any time until
@@ -727,19 +687,9 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 				}
 				return nil
 			}})
-		r := &Reconciler{Client: cached, APIReader: base}
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := base.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
-			t.Fatal(err)
-		}
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
-			t.Errorf("restore status = %+v", rs.Status)
-		}
-		if activeVolume(t, base) != "committing-data" || !optest.VolumeExists(t, base, "committing-data") {
-			t.Errorf("active %s, original kept %v", activeVolume(t, base), optest.VolumeExists(t, base, "committing-data"))
-		}
+		drive(t, cached, base, rs, 1)
+		failedFor(t, rs, v1alpha1.RestoreReasonBackupUIDMismatch, "")
+		keepsItsVolume(t, base)
 	})
 	t.Run("a bound volume standing in for the restore's", func(t *testing.T) {
 		rs, c := objects(t, optest.VolumeSnapshot("committing-snap", snapUID, ""), func(pvc *corev1.PersistentVolumeClaim) {
@@ -747,8 +697,9 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 			pvc.Status.Phase = corev1.ClaimBound
 		})
 		reconcileRestore(t, c, rs)
-		if rs.Status.Phase != v1alpha1.OperationFailed || activeVolume(t, c) != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("phase %s %+v, active %s, original kept %v", rs.Status.Phase, rs.Status.Conditions, activeVolume(t, c), optest.VolumeExists(t, c, "committing-data"))
+		keepsItsVolume(t, c)
+		if rs.Status.Phase != v1alpha1.OperationFailed {
+			t.Errorf("phase %s %+v, want Failed", rs.Status.Phase, rs.Status.Conditions)
 		}
 	})
 }
@@ -780,18 +731,12 @@ func TestRestoreVolumeSize(t *testing.T) {
 	t.Run("larger than the server's volume", func(t *testing.T) {
 		rs, c := objects(t, false, v1alpha1.BackupVolumeSnapshot)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-			c == nil || !strings.Contains(c.Message, "100Gi") {
-			t.Errorf("phase %s %+v; want Failed, saying the snapshot needs 100Gi", rs.Status.Phase, rs.Status.Conditions)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonDownloadFailed, "100Gi")
 	})
 	t.Run("an archive", func(t *testing.T) {
 		rs, c := objects(t, false, v1alpha1.BackupObjectStore)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-			c == nil || !strings.Contains(c.Message, "12Gi") {
-			t.Errorf("phase %s %+v; want Failed, saying the 6Gi archive needs 12Gi", rs.Status.Phase, rs.Status.Conditions)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonDownloadFailed, "12Gi")
 	})
 	t.Run("a running restore", func(t *testing.T) {
 		rs, c := objects(t, true, v1alpha1.BackupVolumeSnapshot)
@@ -860,11 +805,7 @@ func TestRefusedSafetyBackupFailsTheRestore(t *testing.T) {
 	rs.Spec.SafetyBackup = new(true)
 	c := fakeClientWith(optest.RefusedBackups(), append(optest.WithoutJob(objs), optest.ServerStatefulSet(srv, "committing-data"))...)
 	reconcileRestore(t, c, rs)
-	cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded)
-	if rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonSafetyBackupFailed ||
-		!strings.Contains(cond.Message, "only the QuMine operator") {
-		t.Errorf("phase %s, condition %+v", rs.Status.Phase, cond)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonSafetyBackupFailed, "only the QuMine operator")
 }
 
 // Only the operator creates BeforeRestore backups (the api's admission
@@ -936,16 +877,14 @@ func TestJobCleanupFailuresAreRetried(t *testing.T) {
 		}
 		return c.Delete(ctx, obj, opts...)
 	}}
-	t.Run("restore", func(t *testing.T) {
-		srv, rs, objs := restoreObjects(t)
-		secret := &corev1.Secret{Namespace: "games", Name: JobName(rs)}
-		c := fakeClientWith(forbidden, append(objs, optest.ServerStatefulSet(srv, "committing-data-11111111"), secret)...)
-		r := &Reconciler{Client: c, APIReader: c}
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); !apierrors.IsForbidden(err) {
-			t.Errorf("reconcile = %v, want the failed deletion", err)
-		}
-		if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil || rs.Status.Phase == v1alpha1.OperationCompleted {
-			t.Errorf("the restore completed with its request Secret left: %v", err)
-		}
-	})
+	srv, rs, objs := restoreObjects(t)
+	secret := &corev1.Secret{Namespace: "games", Name: JobName(rs)}
+	c := fakeClientWith(forbidden, append(objs, optest.ServerStatefulSet(srv, "committing-data-11111111"), secret)...)
+	r := &Reconciler{Client: c, APIReader: c}
+	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); !apierrors.IsForbidden(err) {
+		t.Errorf("reconcile = %v, want the failed deletion", err)
+	}
+	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil || rs.Status.Phase == v1alpha1.OperationCompleted {
+		t.Errorf("the restore completed with its request Secret left: %v", err)
+	}
 }

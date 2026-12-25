@@ -326,17 +326,19 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 	}
 }
 
+// packImportVolume names the volume that a revoked import is recognized by.
+const packImportVolume = "pack-import"
+
 // Only the game or check container sees the class-approved import volume.
 // Set readOnly on the PVC source too, so the volume is published read-only.
 func addPackImport(spec *corev1.PodSpec, claim string) {
 	if claim == "" {
 		return
 	}
-	const name = "pack-import"
-	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name,
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: packImportVolume,
 		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim, ReadOnly: true}})
 	c := &spec.Containers[0]
-	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: runtimev1.PackImports, ReadOnly: true})
+	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: packImportVolume, MountPath: runtimev1.PackImports, ReadOnly: true})
 }
 
 // containerPorts are the game and agent ports, the applied configuration's

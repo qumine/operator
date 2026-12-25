@@ -53,9 +53,7 @@ func LoadOrCreateKey(ctx context.Context, c client.Client, namespace string) ([]
 		return nil, err
 	}
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
+	rand.Read(key)
 	s = corev1.Secret{
 		Namespace: namespace, Name: KeySecretName,
 		Data: map[string][]byte{keyField: key},

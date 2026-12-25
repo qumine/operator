@@ -92,12 +92,8 @@ func TestBackupPublicationSurvivesAFailedStatusWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
+	b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 	if b.Status.Phase != v1alpha1.OperationCompleted {
 		t.Errorf("phase %s: %+v", b.Status.Phase, b.Status.Conditions)
 	}
@@ -141,9 +137,7 @@ func TestLostUploadCompletionPublishes(t *testing.T) {
 	r.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Bucket, error) {
 		return lostCompletion{mem}, nil
 	}
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	if b := optest.GetBackupFrom(t, c, optest.Key(b.Name)); b.Status.Phase != v1alpha1.OperationCompleted {
 		t.Errorf("phase %s %+v, want Completed", b.Status.Phase, b.Status.Conditions)
 	}
@@ -163,12 +157,8 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 	}
 	fa := optest.NewAgents(mem)
 	fa.Backups[string(b.UID)] = agentv1.BackupOperation{ID: string(b.UID), Phase: agentv1.PhaseRunning}
-	if _, err := backupReconciler(c, mem, fa).reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, backupReconciler(c, mem, fa), b)
+	b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 	if b.Annotations[annAgentStarted] == "" {
 		t.Errorf("annotations %v, want %s recorded", b.Annotations, annAgentStarted)
 	}
@@ -179,21 +169,17 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 // backup does not block its deletion.
 func TestJobCaptureWithoutRuntimeStatus(t *testing.T) {
 	b, objs := backupObjects()
-	objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+	objs = withoutPod(objs)
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "publishing", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{
 		Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
-	b.Annotations = map[string]string{annClass: "publishing"}
-	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-		CapturedBy: v1alpha1.BackupCapturedByOperator, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+	runObjectStore(b, v1alpha1.BackupCapturedByOperator)
 	c := fakeClient(append(objs, catalog, b)...)
 	mem := optest.NewMemoryStore()
 	if _, err := mem.StartUpload(t.Context(), ".staging/"+string(b.UID)+"/archive"); err != nil {
 		t.Fatal(err)
 	}
 	r := backupReconciler(c, mem, optest.NewAgents(mem))
-	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-		t.Fatal(err)
-	}
+	runPass(t, r, b)
 	var job batchv1.Job
 	if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &job); err != nil || job.Spec.Template.Spec.Containers[0].Image != optest.PaperImage {
 		_ = c.Get(t.Context(), optest.Key(b.Name), b)
@@ -217,7 +203,7 @@ func TestJobCaptureWithoutRuntimeStatus(t *testing.T) {
 func TestCaptureWaitsForTheVolume(t *testing.T) {
 	stopped := func(method v1alpha1.BackupMethod) (*v1alpha1.MinecraftBackup, *v1alpha1.MinecraftServer, []client.Object) {
 		b, objs := backupObjects()
-		objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+		objs = withoutPod(objs)
 		srv := objs[0].(*v1alpha1.MinecraftServer)
 		srv.Status.Runtime = &v1alpha1.RuntimeStatus{Image: optest.PaperImage}
 		for _, o := range objs {
@@ -295,9 +281,7 @@ func TestCaptureWaitsForTheVolume(t *testing.T) {
 				capture := captures[method]
 				started := func() bool {
 					t.Helper()
-					if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-						t.Fatal(err)
-					}
+					runPass(t, r, b)
 					err := cached.Get(t.Context(), optest.Key(capture.GetName()), capture)
 					if err != nil && !apierrors.IsNotFound(err) {
 						t.Fatal(err)
@@ -324,15 +308,12 @@ func TestCaptureFollowsTheLiveServerPod(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b, objs := backupObjects()
 			if running {
-				b.Annotations = map[string]string{annClass: "publishing"}
-				b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing",
-					Method: v1alpha1.BackupObjectStore, CapturedBy: v1alpha1.BackupCapturedByAgent,
-					ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+				runObjectStore(b, v1alpha1.BackupCapturedByAgent)
 			}
 			srv := objs[0].(*v1alpha1.MinecraftServer)
 			objs = append(objs, b, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil), optest.ServerStatefulSet(srv, ""))
 			live := fakeClient(objs...)
-			cached := fakeClient(slices.DeleteFunc(slices.Clone(objs), func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })...)
+			cached := fakeClient(withoutPod(objs)...)
 			mem := optest.NewMemoryStore()
 			if _, err := mem.StartUpload(t.Context(), ".staging/"+string(b.UID)+"/archive"); err != nil {
 				t.Fatal(err)
@@ -346,9 +327,7 @@ func TestCaptureFollowsTheLiveServerPod(t *testing.T) {
 				return c.Get(ctx, key, obj, opts...)
 			}}
 			r.Client, r.APIReader = interceptor.NewClient(cached.(client.WithWatch), noSecrets), interceptor.NewClient(live.(client.WithWatch), noSecrets)
-			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-				t.Fatal(err)
-			}
+			runPass(t, r, b)
 			if running {
 				var secret corev1.Secret
 				if err := cached.Get(t.Context(), optest.Key(workload.AgentTokenName(srv)), &secret); err != nil {
@@ -376,16 +355,14 @@ func TestFailingACapture(t *testing.T) {
 	t.Run("a capture Pod that still runs", func(t *testing.T) {
 		b, objs := backupObjects()
 		srv := objs[0].(*v1alpha1.MinecraftServer)
-		objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+		objs = withoutPod(objs)
 		var loc *v1alpha1.MinecraftBackupLocation
 		for _, o := range objs {
 			if l, ok := o.(*v1alpha1.MinecraftBackupLocation); ok {
 				loc = l
 			}
 		}
-		b.Annotations = map[string]string{annClass: "publishing"}
-		b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-			CapturedBy: v1alpha1.BackupCapturedByOperator, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+		runObjectStore(b, v1alpha1.BackupCapturedByOperator)
 		next := &v1alpha1.MinecraftBackup{Name: "publishing-next", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
 			Spec: v1alpha1.MinecraftBackupSpec{ServerName: "publishing", ServerUID: v1alpha1.UID(srv.UID)}}
 		job := &batchv1.Job{Name: CaptureJobName(b), Namespace: "games", Labels: map[string]string{kube.LabelOperation: string(b.UID)}}
@@ -398,12 +375,8 @@ func TestFailingACapture(t *testing.T) {
 		r := backupReconciler(c, mem, optest.NewAgents(mem))
 		pass := func() {
 			t.Helper()
-			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-				t.Fatal(err)
-			}
+			runPass(t, r, b)
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 		}
 		turn := func() bool {
 			t.Helper()
@@ -445,20 +418,14 @@ func TestFailingACapture(t *testing.T) {
 	t.Run("an agent that stops", func(t *testing.T) {
 		b, objs := backupObjects()
 		objs[1].(*corev1.Pod).Status.Conditions[0].Status = corev1.ConditionFalse
-		b.Annotations = map[string]string{annClass: "publishing"}
-		b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-			CapturedBy: v1alpha1.BackupCapturedByAgent, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+		runObjectStore(b, v1alpha1.BackupCapturedByAgent)
 		c := fakeClient(append(objs, b, workload.PersistentVolumeClaim(objs[0].(*v1alpha1.MinecraftServer), resource.MustParse("10Gi"), nil))...)
 		mem := optest.NewMemoryStore()
 		if _, err := mem.StartUpload(t.Context(), ".staging/"+string(b.UID)+"/archive"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := backupReconciler(c, mem, optest.NewAgents(mem)).reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, backupReconciler(c, mem, optest.NewAgents(mem)), b)
+		b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 		if b.Status.Phase != v1alpha1.OperationFailed || mem.OpenUploads() != 0 {
 			t.Errorf("phase %s, %d uploads left open", b.Status.Phase, mem.OpenUploads())
 		}
@@ -467,11 +434,9 @@ func TestFailingACapture(t *testing.T) {
 	// for.
 	t.Run("a Job that wrote no result", func(t *testing.T) {
 		b, objs := backupObjects()
-		objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+		objs = withoutPod(objs)
 		objs[0].(*v1alpha1.MinecraftServer).Status.Runtime = &v1alpha1.RuntimeStatus{Image: optest.PaperImage}
-		b.Annotations = map[string]string{annClass: "publishing"}
-		b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-			CapturedBy: v1alpha1.BackupCapturedByOperator, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+		runObjectStore(b, v1alpha1.BackupCapturedByOperator)
 		job, jobPod := optest.FinishedJob("games", CaptureJobName(b), string(b.UID), nil)
 		jobPod.Status.ContainerStatuses[0].State.Terminated.Message = ""
 		c := fakeClient(append(objs, b, job, jobPod)...)
@@ -483,12 +448,8 @@ func TestFailingACapture(t *testing.T) {
 		if err := mem.PutPart(id, 1, []byte("half a world")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := backupReconciler(c, mem, optest.NewAgents(mem)).reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-			t.Fatal(err)
-		}
+		runPass(t, backupReconciler(c, mem, optest.NewAgents(mem)), b)
+		b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 		if _, err := mem.Stat(t.Context(), ".staging/"+string(b.UID)+"/archive"); b.Status.Phase != v1alpha1.OperationFailed ||
 			mem.OpenUploads() != 0 || !errors.Is(err, objectstore.ErrNotFound) {
 			t.Errorf("phase %s, %d uploads left open, staged archive %v", b.Status.Phase, mem.OpenUploads(), err)
@@ -520,34 +481,26 @@ func TestBackupOfAVolumeOverTheUploadLimit(t *testing.T) {
 			srv.Spec.Storage = &v1alpha1.Storage{Size: new(resource.MustParse(tt.size))}
 			capturedBy := v1alpha1.BackupCapturedByAgent
 			if !tt.agent {
-				objs = slices.DeleteFunc(objs, func(o client.Object) bool { _, pod := o.(*corev1.Pod); return pod })
+				objs = withoutPod(objs)
 				srv.Status.Runtime = &v1alpha1.RuntimeStatus{Image: optest.PaperImage}
 				capturedBy = v1alpha1.BackupCapturedByOperator
 			}
-			b.Annotations = map[string]string{annClass: "publishing"}
-			b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
-				CapturedBy: capturedBy, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+			runObjectStore(b, capturedBy)
 			c := fakeClient(append(objs, b)...)
 			mem := optest.NewMemoryStore()
 			if _, err := mem.StartUpload(t.Context(), ".staging/"+string(b.UID)+"/archive"); err != nil {
 				t.Fatal(err)
 			}
 			r := backupReconciler(c, mem, optest.NewAgents(mem))
-			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-				t.Fatal(err)
-			}
+			runPass(t, r, b)
 			if tt.grown != "" {
 				srv.Spec.Storage.Size = new(resource.MustParse(tt.grown))
 				if err := c.Update(t.Context(), srv); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil {
-					t.Fatal(err)
-				}
+				runPass(t, r, b)
 			}
-			if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-				t.Fatal(err)
-			}
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 			// The request Secret is what the backup Job's agent reads.
 			secret := &corev1.Secret{}
 			secretErr := c.Get(t.Context(), optest.Key(CaptureJobName(b)), secret)
@@ -573,11 +526,15 @@ func TestBackupOfAVolumeOverTheUploadLimit(t *testing.T) {
 func TestUploadOrigin(t *testing.T) {
 	parts := []string{"https://bucket.example:9443/part?partNumber=1&sig=one", "https://bucket.example:9443/part?partNumber=2&sig=two"}
 	if origin, err := uploadOrigin(parts); err != nil || origin != "https://bucket.example:9443" {
-		t.Fatal("expected only the authority")
+		t.Fatalf("uploadOrigin(%q) = %q, %v; want only the authority", parts, origin, err)
 	}
-	for _, invalid := range []string{"https://other.example/part", "http://bucket.example:9443/part", "https://user@bucket.example:9443/part"} {
-		if _, err := uploadOrigin([]string{parts[0], invalid}); err == nil {
-			t.Error("accepted mixed or invalid destinations")
+	for _, invalid := range [][]string{
+		{parts[0], "https://other.example/part"},
+		{"http://bucket.example:9443/part"},
+		{"https://user@bucket.example:9443/part"},
+	} {
+		if origin, err := uploadOrigin(invalid); err == nil {
+			t.Errorf("uploadOrigin(%q) = %q, want an error", invalid, origin)
 		}
 	}
 }

@@ -129,7 +129,6 @@ func TestComputeSoftware(t *testing.T) {
 			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareFolia, true},
 			{v1alpha1.SoftwarePaper, v1alpha1.SoftwareVanilla, false},
 			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareForge, false},
-			// The loaders (core design §2.4).
 			{v1alpha1.SoftwareVanilla, v1alpha1.SoftwareNeoForge, true},
 			{v1alpha1.SoftwareFabric, v1alpha1.SoftwareFabric, true},
 			{v1alpha1.SoftwareNeoForge, v1alpha1.SoftwareNeoForge, true},
@@ -439,8 +438,6 @@ func TestAccessGeneration(t *testing.T) {
 
 func TestHeapSizing(t *testing.T) {
 	in := input()
-	in.Class.Spec.Exposure = nil
-	in.Server.Spec.Hostnames = nil
 	in.Server.Spec.JVM = &v1alpha1.JVM{GarbageCollector: v1alpha1.GarbageCollectorZGC}
 	auto := applied(t, in)
 	if j := auto.Server.JVM; !j.AdaptiveHeap || j.HeapPercentage != 75 || j.GarbageCollector != runtimev1.GarbageCollectorZGC {
@@ -620,6 +617,14 @@ func TestDownloadMirrorUsesEffectiveSoftware(t *testing.T) {
 	if got := applied(t, in).Pod.DownloadProxy; got != in.DownloadProxy {
 		t.Fatal(got)
 	}
+	// A Paper world holds the change to Fabric back.
+	in.Applied = applied(t, in)
+	in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
+	in.Server.Spec.Software.Type = v1alpha1.SoftwareFabric
+	in.DownloadMirrors = map[string]string{"Paper": "https://paper.example", "Fabric": "https://fabric.example"}
+	if got := applied(t, in).Pod.DownloadProxy; got != "https://paper.example" {
+		t.Fatalf("a held Paper server downloads from %q", got)
+	}
 }
 
 func TestGeyserMigrationPreservesBackend(t *testing.T) {
@@ -681,7 +686,6 @@ func TestFlexiblePumpkin(t *testing.T) {
 	in := input()
 	sw := v1alpha1.Software{Type: v1alpha1.SoftwarePumpkin, Version: "26.3"}
 	in.Server.Spec.Software = sw
-	in.Server.Spec.Addons, in.Server.Spec.Access, in.Server.Spec.JVM, in.Server.Spec.Properties = nil, nil, nil, nil
 	in.Catalog.Spec.Images = []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePumpkin, Version: "26.4", Build: "0.3.0", Image: paperImage}}
 	if r := Compute(in); r.Blocked == nil || r.Blocked.Reason != v1alpha1.ServerReasonVersionNotInCatalog {
 		t.Fatalf("a strict catalog accepted another release: %+v", r)

@@ -29,7 +29,7 @@ func TestKeyBelongsTo(t *testing.T) {
 			t.Errorf("KeyPrefix(%q) = %q, %t, want %q, %t", tt.key, prefix, ok, tt.prefix, tt.want)
 		}
 		if got := KeyBelongsTo(tt.key, b); got != tt.want {
-			t.Errorf("keyBelongsTo(%q) = %v, want %v", tt.key, got, tt.want)
+			t.Errorf("KeyBelongsTo(%q) = %v, want %v", tt.key, got, tt.want)
 		}
 	}
 }

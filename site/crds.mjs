@@ -58,14 +58,7 @@ const guidance = {
   MinecraftRestore: 'Replace a world on a new claim. [Protect your data](restore.md) before submitting. A successful switch normally deletes the original PVC.',
 };
 
-const serverFields = {
-  'spec.backups.finalBackup': 'Request a final backup for initialized data on a class with backup storage. Namespace termination can bypass capture.',
-  'status.storage.claimName': 'Active world PVC. It has no owner reference. The server finalizer can delete it even without a final backup on classes without storage.',
-  'status.addresses[].port': 'Public game port. See [protocols and ports](../api/README.md#who-writes-what).',
-  'status.bedrockAddresses[].port': 'Bedrock port for both TCP and UDP, normally 19132.',
-};
-
-function fields(parent, prefix, descriptions, depth = 0) {
+function fields(parent, prefix, depth = 0) {
   const result = [];
   for (const [key, field] of Object.entries(parent.properties ?? {})) {
     const path = prefix ? prefix + '.' + key : key;
@@ -76,12 +69,12 @@ function fields(parent, prefix, descriptions, depth = 0) {
     const title = depth < 2 && (field.properties || item?.properties)
       ? '#'.repeat(depth + 2) + ' ' + path : '**`' + path + '`**';
     result.push(title, '`' + type(field) + '` · ' + required + value,
-      descriptions[path] ?? field.description?.replace(/\s+/g, ' ').replaceAll('<', '&lt;'), rules(field));
+      field.description?.replace(/\s+/g, ' ').replaceAll('<', '&lt;'), rules(field));
     if (item) {
       const constraints = rules(item);
       if (constraints) result.push('For each item', constraints);
-      result.push(...fields(item, path + (field.items ? '[]' : '{}'), descriptions, depth + 1));
-    } else if (field.properties) result.push(...fields(field, path, descriptions, depth + 1));
+      result.push(...fields(item, path + (field.items ? '[]' : '{}'), depth + 1));
+    } else if (field.properties) result.push(...fields(field, path, depth + 1));
   }
   return result;
 }
@@ -94,6 +87,6 @@ export function resourceGuide(kind) {
     '## Example', example(kind),
     '## Reading the schema',
     'Supply apiVersion, kind and metadata with a name or generateName. Required fields apply when their parent exists. Defaults shown here come from the CRD. Controller behavior can supply additional defaults. `[]` marks list items and `{}` marks map values. Only the controller writes status. Check update rules on the resource and its parents for immutability and conditional changes.',
-    rules(schema), ...fields(schema, '', kind === 'MinecraftServer' ? serverFields : {}),
+    rules(schema), ...fields(schema, ''),
   ].filter(Boolean).join('\n\n');
 }

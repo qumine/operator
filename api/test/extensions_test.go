@@ -13,9 +13,6 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 )
 
-// Extra ports, plugin configs and Bedrock: spec.ports, spec.configs,
-// spec.bedrock, the class's exposure.ports and bedrockSectionName.
-
 func port(name, protocol string, number int64) map[string]any {
 	return map[string]any{"name": name, "protocol": protocol, "port": number}
 }
@@ -49,7 +46,7 @@ func TestBlueMapSpec(t *testing.T) {
 			set(o, []any{port("map", "TCP", 9000)}, "spec", "ports")
 		}),
 	} {
-		expectInvalid(t, k8s.Create(t.Context(), u), want)
+		t.Run(want, func(t *testing.T) { expectRejected(t, u, want) })
 	}
 }
 

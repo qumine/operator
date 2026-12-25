@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -142,8 +140,7 @@ func Verify(ctx context.Context, store Archives, key string) VerifyResult {
 func VerifyMain(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer) error {
 	res := verifyFromEnv(ctx, getenv)
 	data, _ := json.Marshal(res)
-	path := cmp.Or(getenv("TERMINATION_LOG"), "/dev/termination-log")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile("/dev/termination-log", data, 0o644); err != nil {
 		fmt.Fprintln(stderr, "writing the result:", err)
 	}
 	fmt.Fprintln(stdout, string(data))
@@ -154,8 +151,6 @@ func VerifyMain(ctx context.Context, getenv func(string) string, stdout, stderr 
 }
 
 func verifyFromEnv(ctx context.Context, getenv func(string) string) VerifyResult {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
-	defer cancel()
 	store, err := objectstore.New(objectstore.Config{
 		Endpoint:  getenv(EnvS3Endpoint),
 		Bucket:    getenv(EnvS3Bucket),

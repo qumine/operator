@@ -5,7 +5,6 @@ package server
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -40,8 +39,8 @@ const (
 
 type Reconciler struct {
 	client.Client
-	// APIReader reads Secrets, which the manager does not cache, and the
-	// StatefulSet a pass just applied.
+	// APIReader reads the API server directly: objects the manager does not
+	// cache, such as Secrets, and state the cache may not show yet.
 	APIReader         client.Reader
 	Network           sandbox.NetworkOptions
 	OperatorNamespace string
@@ -70,9 +69,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 
 func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
 	var srv v1alpha1.MinecraftServer
-	// The cache supplies the nested fields. Detach before finalization,
-	// patching metadata or decoding an API write into this object.
-	if err := r.Get(ctx, req.NamespacedName, &srv, client.UnsafeDisableDeepCopy); err != nil {
+	if err := r.Get(ctx, req.NamespacedName, &srv); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.pollAgent(ctx, req.NamespacedName, nil, nil)
 		}
@@ -80,13 +77,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if !srv.DeletionTimestamp.IsZero() {
 		r.pollAgent(ctx, req.NamespacedName, nil, nil)
-		return r.finalize(ctx, srv.DeepCopy())
+		return r.finalize(ctx, &srv)
 	}
-	if !slices.Contains(srv.Finalizers, Finalizer) {
-		srv = *srv.DeepCopy()
-		if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
-			return ctrl.Result{}, err
-		}
+	if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	obs, err := r.observe(ctx, &srv)
@@ -219,13 +213,17 @@ func (r *Reconciler) resolveInput(ctx context.Context, srv *v1alpha1.MinecraftSe
 	}, nil
 }
 
+// mustStop reports a spec that keeps the server stopped whatever else holds.
+func mustStop(srv *v1alpha1.MinecraftServer) bool {
+	return srv.Spec.RunStrategy == v1alpha1.RunStopped || srv.Spec.EULA == nil || !srv.Spec.EULA.Accepted
+}
+
 // block reports why nothing can be rendered. It leaves what was rendered
 // before untouched, except that it stops a server that must not run.
 func (r *Reconciler) block(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed, spec resolve.Result, st *statusBuilder, revoked bool) error {
 	// runStrategy Stopped always applies, even without a class. Nor
 	// does a template whose configuration is unknown start.
-	stop := revoked || srv.Spec.RunStrategy == v1alpha1.RunStopped || spec.Accepted.RunStrategy == v1alpha1.RunStopped ||
-		srv.Spec.EULA == nil || !srv.Spec.EULA.Accepted
+	stop := revoked || mustStop(srv)
 	if obs.sts != nil && obs.applied == nil {
 		stop, st.cannotStart, st.replicas = true, configurationUnknown, new(int32(0))
 	}
@@ -296,11 +294,6 @@ func (r *Reconciler) writeStatus(ctx context.Context, srv *v1alpha1.MinecraftSer
 		return err
 	}
 	next := st.build()
-	// Identical conditions can skip the reflective walk. Keep Kubernetes
-	// equality for equivalent timestamps and the rest of the status.
-	if slices.Equal(srv.Status.Conditions, next.Conditions) {
-		next.Conditions = srv.Status.Conditions
-	}
 	if equality.Semantic.DeepEqual(srv.Status, next) {
 		return nil
 	}
@@ -323,7 +316,7 @@ func (r *Reconciler) pollAgent(ctx context.Context, key types.NamespacedName, sr
 	if workload.Ready(pod) {
 		t.uid, t.session = srv.UID, workload.Session(pod)
 		t.endpoint, _ = agent.EndpointFor(pod, r.Agents.Token(srv))
-		t.geyser, t.blueMap = geyserAddress(pod), blueMapAddress(pod)
+		t.geyser, t.blueMap = geyserURL(pod), blueMapURL(pod)
 	}
 	r.poller.watch(ctx, t)
 }

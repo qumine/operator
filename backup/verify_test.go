@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -22,17 +24,26 @@ import (
 )
 
 // A configured CA bundle may be missing (the operator's ConfigMap was not
-// created): Jobs, which run unattended, must start without it.
+// created): Jobs, which run unattended, trust it when it exists and must
+// start without it.
 func TestJobsDoNotWaitForTheCABundle(t *testing.T) {
 	srv := optest.Server()
 	agent := job.Agent(job.Input{Name: "j", Namespace: srv.Namespace, Owner: srv, Image: "i", CABundle: sandbox.CABundleName})
 	verify := VerifyJob(VerifyJobInput{Name: "v", Image: "i", CABundle: "extra-ca",
 		Location: &v1alpha1.MinecraftBackupLocation{Spec: v1alpha1.MinecraftBackupLocationSpec{ObjectStore: &v1alpha1.ObjectStoreLocation{}}}})
-	for _, candidate := range []*batchv1.Job{agent, verify} {
-		for _, v := range candidate.Spec.Template.Spec.Volumes {
-			if v.Name == "ca-bundle" && (v.ConfigMap == nil || !ptr.Deref(v.ConfigMap.Optional, false)) {
-				t.Errorf("Job %s needs its CA bundle: %+v", candidate.Name, v.ConfigMap)
-			}
+	for bundle, candidate := range map[string]*batchv1.Job{sandbox.CABundleName: agent, "extra-ca": verify} {
+		spec := candidate.Spec.Template.Spec
+		if !slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool {
+			return v.Name == "ca-bundle" && v.ConfigMap != nil && v.ConfigMap.Name == bundle && ptr.Deref(v.ConfigMap.Optional, false)
+		}) {
+			t.Errorf("Job %s has volumes %+v, want the optional ConfigMap %s", candidate.Name, spec.Volumes, bundle)
+		}
+		c := spec.Containers[0]
+		if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "ca-bundle" && m.MountPath == sandbox.CADir }) ||
+			!slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+				return e.Name == "SSL_CERT_DIR" && strings.HasPrefix(e.Value, sandbox.CADir+":")
+			}) {
+			t.Errorf("Job %s does not trust its CA bundle: mounts %+v, env %+v", candidate.Name, c.VolumeMounts, c.Env)
 		}
 	}
 }

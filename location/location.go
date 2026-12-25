@@ -87,7 +87,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if !loc.DeletionTimestamp.IsZero() {
 		if len(backups.Items) > 0 {
-			return ctrl.Result{RequeueAfter: time.Minute}, nil
+			return ctrl.Result{}, nil // a backup's deletion brings the next pass
 		}
 		return ctrl.Result{}, kube.SetFinalizer(ctx, r.Client, &loc, locationFinalizer, false)
 	}

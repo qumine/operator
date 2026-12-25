@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,9 +17,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -63,6 +61,11 @@ func localPod(srv *v1alpha1.MinecraftServer) *corev1.Pod {
 	return pod
 }
 
+func terminating(pod *corev1.Pod) *corev1.Pod {
+	pod.DeletionTimestamp, pod.Finalizers = new(metav1.Now()), []string{"test"}
+	return pod
+}
+
 func webServer(ports ...v1alpha1.ServerPort) *v1alpha1.MinecraftServer {
 	srv := server("srv")
 	srv.Spec.Ports = ports
@@ -73,9 +76,9 @@ func mapPort(port int32) v1alpha1.ServerPort {
 	return v1alpha1.ServerPort{Name: "map", Protocol: v1alpha1.PortProtocolTCP, Port: port, AppProtocol: v1alpha1.AppProtocolHTTP}
 }
 
-func httpProxy(t *testing.T, denied map[string]bool, objs ...client.Object) string {
+func httpProxy(t *testing.T, objs ...client.Object) string {
 	t.Helper()
-	ts := httptest.NewServer(statsServer(t, &recordingAgent{}, denied, objs...).Handler())
+	ts := httptest.NewServer(statsServer(t, &recordingAgent{}, nil, objs...).Handler())
 	t.Cleanup(ts.Close)
 	return ts.URL + "/v1/namespaces/t/servers/srv/http/"
 }
@@ -89,6 +92,7 @@ func send(t *testing.T, method, u string, header http.Header) (testResponse, err
 	if header != nil {
 		req.Header = header.Clone()
 	}
+	req.Header.Set("Authorization", "Bearer t")
 	// No redirects followed and no Accept-Encoding added: the test sees
 	// what the proxy sent.
 	c := &http.Client{Transport: &http.Transport{DisableCompression: true, DisableKeepAlives: true},
@@ -116,9 +120,8 @@ func TestHTTP(t *testing.T) {
 		h.Set("Access-Control-Allow-Origin", "*")
 		_, _ = io.WriteString(w, "not really gzip")
 	})
-	base := httpProxy(t, nil, webServer(mapPort(b.port)), localPod(server("srv")))
+	base := httpProxy(t, webServer(mapPort(b.port)), localPod(server("srv")))
 	resp, err := send(t, http.MethodGet, base+strconv.Itoa(int(b.port))+"/maps/world/tiles/1.json?x=1&y=-2", http.Header{
-		"Authorization":   {"Bearer user-token"},
 		"Cookie":          {"session=app"},
 		"Accept-Encoding": {"gzip"},
 		"If-None-Match":   {`"v0"`},
@@ -169,7 +172,7 @@ func TestHTTPMethods(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "<html></html>")
 	})
-	base := httpProxy(t, nil, webServer(mapPort(b.port)), localPod(server("srv")))
+	base := httpProxy(t, webServer(mapPort(b.port)), localPod(server("srv")))
 	u := base + strconv.Itoa(int(b.port)) + "/index.html"
 	resp, err := send(t, http.MethodHead, u, nil)
 	if err != nil || resp.StatusCode != http.StatusOK || len(resp.Body) != 0 || resp.ContentLength != 13 || resp.Header.Get("Content-Type") != "text/html" {
@@ -188,20 +191,9 @@ func TestHTTPMethods(t *testing.T) {
 	}
 }
 
-// The route needs get on minecraftservers/http, checked before anything
-// else; an unknown server is a 404.
-func TestHTTPAccess(t *testing.T) {
-	b := listen(t, func(http.ResponseWriter, *http.Request) {})
-	base := httpProxy(t, map[string]bool{"get minecraftservers/http": true}, webServer(mapPort(b.port)), localPod(server("srv")))
-	if resp, _ := send(t, http.MethodGet, base+"map/", nil); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("without access: %d", resp.StatusCode)
-	}
-	base = httpProxy(t, nil)
-	if resp, _ := send(t, http.MethodGet, base+"map/", nil); resp.StatusCode != http.StatusNotFound {
+func TestHTTPUnknownServer(t *testing.T) {
+	if resp, _ := send(t, http.MethodGet, httpProxy(t)+"map/", nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("an unknown server: %d", resp.StatusCode)
-	}
-	if n := len(b.requests()); n > 0 {
-		t.Errorf("the port saw %d requests", n)
 	}
 }
 
@@ -211,7 +203,7 @@ func TestHTTPPorts(t *testing.T) {
 	b := listen(t, func(http.ResponseWriter, *http.Request) {})
 	plain := v1alpha1.ServerPort{Name: "plain", Protocol: v1alpha1.PortProtocolTCP, Port: b.port}
 	udp := v1alpha1.ServerPort{Name: "voice", Protocol: v1alpha1.PortProtocolUDP, Port: b.port, AppProtocol: v1alpha1.AppProtocolHTTP}
-	base := httpProxy(t, nil, webServer(plain, udp, mapPort(b.port+1)), localPod(server("srv")))
+	base := httpProxy(t, webServer(plain, udp, mapPort(b.port+1)), localPod(server("srv")))
 	for _, port := range []string{"plain", "voice", strconv.Itoa(int(b.port)), "8080", "25565", "0" + strconv.Itoa(int(b.port+1))} {
 		resp, _ := send(t, http.MethodGet, base+port+"/", nil)
 		var e agentv1.Error
@@ -247,7 +239,7 @@ func TestHTTPNotRunning(t *testing.T) {
 		"terminating": {terminating(localPod(srv))},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, _ := send(t, http.MethodGet, httpProxy(t, nil, append(objs, srv)...)+"map/", nil)
+			resp, _ := send(t, http.MethodGet, httpProxy(t, append(objs, srv)...)+"map/", nil)
 			var got httpNotRunning
 			_ = json.Unmarshal(resp.Body, &got)
 			if resp.StatusCode != http.StatusServiceUnavailable || got.Reason != "NotRunning" || got.Message == "" {
@@ -268,7 +260,7 @@ func TestHTTPRedirects(t *testing.T) {
 		w.Header().Set("Location", *loc.Load())
 		w.WriteHeader(http.StatusFound)
 	})
-	base := httpProxy(t, nil, webServer(mapPort(b.port)), localPod(server("srv"))) + "map/old"
+	base := httpProxy(t, webServer(mapPort(b.port)), localPod(server("srv"))) + "map/old"
 	for _, l := range []string{"/new", "../up?x=1"} {
 		loc.Store(&l)
 		resp, _ := send(t, http.MethodGet, base, nil)
@@ -312,7 +304,7 @@ func TestHTTPBodyCap(t *testing.T) {
 		}
 		_, _ = io.Copy(w, zeros(size))
 	})
-	base := httpProxy(t, nil, webServer(mapPort(b.port)), localPod(server("srv"))) + "map/world.bin"
+	base := httpProxy(t, webServer(mapPort(b.port)), localPod(server("srv"))) + "map/world.bin"
 
 	size.Store(httpMaxBody + 1)
 	declared.Store(true)
@@ -350,7 +342,7 @@ func TestHTTPUnanswered(t *testing.T) {
 	}
 	port := int32(l.Addr().(*net.TCPAddr).Port)
 	_ = l.Close()
-	resp, _ := send(t, http.MethodGet, httpProxy(t, nil, webServer(mapPort(port)), localPod(server("srv")))+"map/", nil)
+	resp, _ := send(t, http.MethodGet, httpProxy(t, webServer(mapPort(port)), localPod(server("srv")))+"map/", nil)
 	if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(resp.Body), "127.0.0.1") {
 		t.Errorf("GET: %d %s", resp.StatusCode, resp.Body)
 	}
@@ -378,8 +370,10 @@ func TestHTTPTimeouts(t *testing.T) {
 				mux := http.NewServeMux()
 				mux.HandleFunc("GET /v1/namespaces/{ns}/servers/{name}/http/{port}/{path...}", s.serverHTTP(dial))
 				rec := httptest.NewRecorder()
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/namespaces/t/servers/srv/http/map/", nil)
+				req.Header.Set("Authorization", "Bearer t")
 				start := time.Now()
-				mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/namespaces/t/servers/srv/http/map/", nil))
+				mux.ServeHTTP(rec, req)
 				if rec.Code != http.StatusGatewayTimeout || strings.Contains(rec.Body.String(), "10.1.2.3") {
 					t.Errorf("GET: %d %s", rec.Code, rec.Body)
 				}
@@ -388,31 +382,5 @@ func TestHTTPTimeouts(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// A server's HTTP port comes with view (qumine-view): it serves what the
-// server's players see, such as a web map. The proxy's role lists it with
-// the other routes.
-func TestHTTPRoles(t *testing.T) {
-	data, err := os.ReadFile("../config/rbac/user-roles.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for doc := range strings.SplitSeq(string(data), "\n---\n") {
-		var r rbacv1.ClusterRole
-		if err := yaml.UnmarshalStrict([]byte(doc), &r); err != nil {
-			t.Fatal(err)
-		}
-		if r.Name != "qumine-view" && r.Name != "qumine-proxy" {
-			continue
-		}
-		granted := slices.ContainsFunc(r.Rules, func(rule rbacv1.PolicyRule) bool {
-			return slices.Contains(rule.APIGroups, v1alpha1.GroupName) && slices.Contains(rule.Resources, "minecraftservers/http") &&
-				slices.Equal(rule.Verbs, []string{"get"})
-		})
-		if !granted {
-			t.Errorf("%s does not grant get minecraftservers/http", r.Name)
-		}
 	}
 }

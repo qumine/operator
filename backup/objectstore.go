@@ -73,7 +73,6 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 		size = obj.Size
 	}
 
-	// A Job verifies, so backup data never passes through the operator.
 	verifyJob := VerifyJob(VerifyJobInput{Name: verifyJobName(b), Namespace: r.OperatorNamespace, Operation: string(b.UID),
 		Image: r.OperatorImage, Location: loc, Key: staging, CABundle: r.CABundle})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, verifyJob, time.Now())
@@ -115,7 +114,7 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 
 func (r *Reconciler) cleanupPublication(ctx context.Context, b *v1alpha1.MinecraftBackup, store Bucket, staging string) error {
 	if err := store.Delete(ctx, staging); err != nil {
-		return fmt.Errorf("deleting the staged archive: %w", err)
+		return err
 	}
 	verifyJob := &batchv1.Job{Namespace: r.OperatorNamespace, Name: verifyJobName(b)}
 	return client.IgnoreNotFound(r.Delete(ctx, verifyJob, client.PropagationPolicy(metav1.DeletePropagationBackground)))
@@ -301,18 +300,14 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 			return false, err
 		}
 	}
-	image, err := job.Image(ctx, r.Client, srv, class)
-	if err != nil {
-		return false, err
-	}
-	settings, err := job.PodSettingsFor(ctx, r.Client, class, vol)
+	settings, err := job.PodSettingsFor(ctx, r.Client, srv, class, vol)
 	if err != nil {
 		return false, err
 	}
 	captureJob := job.Agent(job.Input{
 		Name: name, Namespace: b.Namespace, Owner: b, OwnerKind: backupGVK,
 		ServerUID: string(srv.UID), Server: srv.Name, Operation: string(b.UID),
-		Image: image, ClaimName: vol.Claim, RequestSecret: name, CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
+		ClaimName: vol.Claim, RequestSecret: name, CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
 	})
 	container := &captureJob.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, corev1.EnvVar{

@@ -57,13 +57,13 @@ Format changed Go files with `golangci-lint fmt` and run the checks relevant to 
 ```sh
 go mod tidy -diff
 go mod verify
-make lint verify vet operator-build chart bundle
+make lint verify operator-build chart bundle
 make test
 ```
 
 API envtest installs CRDs and the backup admission policy into a real API server. It checks defaults, CEL rejections, object size, updates, status, timestamp read-back and trigger ownership.
 
-`make test` downloads isolated API server and etcd binaries for Kubernetes 1.37. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. CI runs the full race suite on 1.37 and repeats the API server tests on 1.35 and 1.36 without the race detector. Run `make test-1.35` or `make test-1.36` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior.
+`make test` downloads isolated API server and etcd binaries for Kubernetes 1.37. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. Pass `-count=1` when you run `./api/test` or `./scenario/...` by hand. Go's test cache does not notice a changed CRD or Kubernetes version and can report an old pass. CI runs the full race suite on 1.37 and repeats the API server tests on 1.35 and 1.36 without the race detector. Run `make test-1.35` or `make test-1.36` for one compatibility suite. See [CI and merge queue](docs/ci.md) for the required checks and cache behavior.
 
 `make chart` renders the chart for Kubernetes 1.35, 1.36 and 1.37 and checks that Helm rejects 1.34. Use `--kube-version 1.35.0` for a manual offline render if your Helm client defaults to an older version.
 
@@ -150,4 +150,4 @@ Keep one behavior change per pull request. Link any related issue, explain the u
 
 Update [the reference](docs/reference.md) and [chart guide](docs/helm.md) when applicable. Add a short entry under [Unreleased](CHANGELOG.md#unreleased) for user-facing changes. Keep examples free of private data.
 
-CI runs race-enabled tests, formatting and packaging checks, dependency integrity checks and component-specific safeguards. Dependabot proposes dependency updates separately. [Release steps](docs/maintainers/publishing.md) are for maintainers.
+Dependabot proposes dependency updates separately. [Release steps](docs/maintainers/publishing.md) are for maintainers.

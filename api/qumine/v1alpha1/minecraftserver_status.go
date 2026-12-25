@@ -26,8 +26,9 @@ const (
 	ServerStopping ServerPhase = "Stopping"
 	// ServerStopped: runStrategy is Stopped.
 	ServerStopped ServerPhase = "Stopped"
-	// ServerSleeping: runStrategy is OnDemand and the server is idle; it
-	// starts when a player tries to join.
+	// ServerSleeping: runStrategy is OnDemand and the server is idle or was
+	// put to sleep. A new startRequest starts it, and so does a player who
+	// tries to join, unless wakePolicy is OnRequest.
 	ServerSleeping ServerPhase = "Sleeping"
 	// ServerRestoring: a MinecraftRestore is replacing the server's data.
 	ServerRestoring ServerPhase = "Restoring"
@@ -53,8 +54,9 @@ const (
 	// ClassNotFound, VersionNotInCatalog (also for a missing catalog),
 	// VersionDeprecated, EULANotAccepted, SleepRequiresGateway, GatewayUnavailable,
 	// DowngradeRejected, IncompatibleSoftware, StorageShrinkRejected,
-	// InvalidTimeZone or InvalidSchedule. The operator keeps the last
-	// accepted configuration running.
+	// InvalidTimeZone, InvalidSchedule, UnsupportedExposure or
+	// ContentCheckFailed. The operator keeps the last accepted configuration
+	// running.
 	ServerConditionAccepted = "Accepted"
 	// ServerConditionProgressing is True while the operator is rolling out a
 	// change, provisioning, starting, stopping or restoring the server, and with reason
@@ -75,9 +77,10 @@ const (
 	// ServerConditionUpdatePending is True when a change waits for the next
 	// start: a spec change that needs a restart (reason SpecChanged), a class
 	// edit or catalog image update under the OnNextStart update policy
-	// (ClassChanged, CatalogUpdated), or a software update waiting for its
-	// backup (BackupBeforeUpdate) or kept back because that backup failed
-	// (BackupFailed).
+	// (ClassChanged, CatalogUpdated), or an update waiting for the check of
+	// its content (CheckingContent) or its backup (BackupBeforeUpdate), or
+	// kept back because one of them failed (ContentCheckFailed,
+	// BackupFailed).
 	ServerConditionUpdatePending = "UpdatePending"
 	// ServerConditionDegraded is True when the server crashed recently, its
 	// last scheduled backup failed, or the gateway stopped reporting activity
@@ -563,8 +566,8 @@ type ServerAddress struct {
 	// +kubebuilder:validation:MaxLength=253
 	Hostname string `json:"hostname"`
 
-	// port players enter after the hostname. Clients omit it when it is
-	// 25565.
+	// port players enter after the hostname. Java players can leave out
+	// 25565. Bedrock uses the port for both TCP and UDP, normally 19132.
 	// +required
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
@@ -612,8 +615,10 @@ type PlayersStatus struct {
 // StorageStatus reports the data volume.
 type StorageStatus struct {
 	// claimName is the PersistentVolumeClaim of the data volume. It has no
-	// owner reference: the operator deletes it after the final backup is
-	// verified.
+	// owner reference, but the operator deletes it when the server is
+	// deleted. A final backup is taken first only if
+	// spec.backups.finalBackup is on, the class has a backup location and
+	// the data was initialized. Deleting the namespace can skip it.
 	// +optional
 	ClaimName ObjectName `json:"claimName,omitempty"`
 

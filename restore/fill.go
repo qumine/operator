@@ -35,8 +35,7 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 	if err != nil {
 		return nil, world, err
 	}
-	jobName := JobName(rs)
-	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: rs.Namespace, Name: jobName}, &batchv1.Job{})
+	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: rs.Namespace, Name: JobName(rs)}, &batchv1.Job{})
 	if err != nil {
 		return nil, world, err
 	}
@@ -92,7 +91,7 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 	}
 
 	if !started {
-		if failed, err := r.createRestoreRequest(ctx, rs, srv, claim, backup, jobName); err != nil || failed {
+		if failed, err := r.createRestoreRequest(ctx, rs, srv, claim, backup); err != nil || failed {
 			return nil, world, err
 		}
 	}
@@ -108,18 +107,14 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 func (r *Reconciler) runJob(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer, vol workload.Volume,
 	class *v1alpha1.MinecraftServerClass, backup *v1alpha1.MinecraftBackup, claim *corev1.PersistentVolumeClaim) (world v1alpha1.WorldStatus, finished bool, err error) {
 	jobName := JobName(rs)
-	image, err := job.Image(ctx, r.Client, srv, class)
-	if err != nil {
-		return world, false, err
-	}
-	settings, err := job.PodSettingsFor(ctx, r.Client, class, vol)
+	settings, err := job.PodSettingsFor(ctx, r.Client, srv, class, vol)
 	if err != nil {
 		return world, false, err
 	}
 	restoreJob := job.Agent(job.Input{
 		Name: jobName, Namespace: rs.Namespace, Owner: rs, OwnerKind: restoreGVK,
 		ServerUID: string(srv.UID), Server: srv.Name, Operation: string(rs.UID),
-		Image: image, ClaimName: claim.Name, ClaimUID: string(claim.UID), RequestSecret: jobName,
+		ClaimName: claim.Name, ClaimUID: string(claim.UID), RequestSecret: jobName,
 		CABundle: sandbox.NamespaceCABundle(r.CABundle), PodSettings: settings,
 	})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, restoreJob, time.Now())
@@ -185,18 +180,14 @@ func (r *Reconciler) snapshotProblem(ctx context.Context, backup *v1alpha1.Minec
 // provisions a volume only for a Pod.
 func (r *Reconciler) provision(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer,
 	class *v1alpha1.MinecraftServerClass, vol workload.Volume, claim *corev1.PersistentVolumeClaim) error {
-	image, err := job.Image(ctx, r.Client, srv, class)
-	if err != nil {
-		return err
-	}
-	settings, err := job.PodSettingsFor(ctx, r.Client, class, vol)
+	settings, err := job.PodSettingsFor(ctx, r.Client, srv, class, vol)
 	if err != nil {
 		return err
 	}
 	bindJob := job.Bind(job.Input{
 		Name: JobName(rs), Namespace: rs.Namespace, Owner: rs, OwnerKind: restoreGVK,
 		ServerUID: string(srv.UID), Server: srv.Name, Operation: string(rs.UID),
-		Image: image, ClaimName: claim.Name, PodSettings: settings,
+		ClaimName: claim.Name, PodSettings: settings,
 	})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, bindJob, time.Now())
 	if err != nil {
@@ -212,7 +203,7 @@ func (r *Reconciler) provision(ctx context.Context, rs *v1alpha1.MinecraftRestor
 // createRestoreRequest signs the download URL once, for the request Secret,
 // or fails the restore when the backup's location is gone.
 func (r *Reconciler) createRestoreRequest(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer,
-	claim *corev1.PersistentVolumeClaim, backup *v1alpha1.MinecraftBackup, name string) (failed bool, err error) {
+	claim *corev1.PersistentVolumeClaim, backup *v1alpha1.MinecraftBackup) (failed bool, err error) {
 	req := agentv1.RestoreRequest{ResetDimension: rs.Spec.ResetDimension, MaxBytes: claim.Spec.Resources.Requests.Storage().Value()}
 	if backup != nil {
 		loc := &v1alpha1.MinecraftBackupLocation{}
@@ -236,7 +227,7 @@ func (r *Reconciler) createRestoreRequest(ctx context.Context, rs *v1alpha1.Mine
 		req.URL, req.Checksum = string(rs.Spec.Source.Archive.URL), string(rs.Spec.Source.Archive.Checksum)
 	}
 	labels := job.PodLabels(string(srv.UID), srv.Name, string(rs.UID))
-	secret, err := job.RequestSecret(name, rs.Namespace, rs, restoreGVK, labels, agentv1.JobRequest{Restore: &req})
+	secret, err := job.RequestSecret(JobName(rs), rs.Namespace, rs, restoreGVK, labels, agentv1.JobRequest{Restore: &req})
 	if err != nil {
 		return false, err
 	}

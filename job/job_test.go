@@ -92,7 +92,7 @@ func TestJobResults(t *testing.T) {
 			desired.Spec.Template.Spec.Containers = []corev1.Container{{Name: "job", Image: optest.PaperImage}}
 			state, msg, err := Ensure(t.Context(), cached, api, desired, now)
 			if err != nil || state != tt.state || msg != tt.msg {
-				t.Errorf("ensureJob = %v, %q, %v; want %v, %q", state, msg, err, tt.state, tt.msg)
+				t.Errorf("Ensure = %v, %q, %v; want %v, %q", state, msg, err, tt.state, tt.msg)
 			}
 		})
 	}
@@ -117,7 +117,7 @@ func TestEnsureJobTrustsOnlyItsOperation(t *testing.T) {
 	for name, cached := range map[string]client.Client{"in the cache": api, "outside the cache": filtered} {
 		t.Run(name, func(t *testing.T) {
 			if state, msg, err := Ensure(t.Context(), cached, api, job.DeepCopy(), time.Now()); state != Failed || err != nil {
-				t.Errorf("ensureJob = %v, %q, %v; want a failed operation", state, msg, err)
+				t.Errorf("Ensure = %v, %q, %v; want a failed operation", state, msg, err)
 			}
 		})
 	}

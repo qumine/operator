@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -27,11 +26,8 @@ import (
 func TestBedrockReady(t *testing.T) {
 	srv, now := optest.Server(), time.Now()
 	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
-	pod := &corev1.Pod{Status: corev1.PodStatus{
-		Phase:             corev1.PodRunning,
-		Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
-	}}
+	pod := runningPod()
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	obs := &observed{class: optest.Class(), pod: pod}
 	condition := func(r agentReading) *metav1.Condition {
 		t.Helper()
@@ -72,20 +68,19 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPoller(&emptyingAgents{}, func(types.UID, string) {})
 		var broken atomic.Bool
-		p.translator = func(_ context.Context, address string) error {
-			if address != "10.0.0.1:19132" {
-				t.Errorf("checked %s", address)
+		p.check = func(_ context.Context, url string) error {
+			if url != "http://10.0.0.1:19132/v1/join" {
+				t.Errorf("checked %s", url)
 			}
 			if broken.Load() {
 				return errors.New("connection refused")
 			}
 			return nil
 		}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		srv := types.NamespacedName{Namespace: "games", Name: "crossplay"}
-		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: "10.0.0.1:19132"})
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "geyser"}}}, Status: corev1.PodStatus{PodIP: "10.0.0.1"}}
+		p.watch(t.Context(), pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: geyserURL(pod)})
 		<-p.changed
 		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true, ready: true}) {
 			t.Errorf("reading = %+v", r.geyser)
@@ -102,31 +97,21 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true}) {
 			t.Errorf("reading = %+v", r.geyser)
 		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	})
 }
 
-func TestCheckGeyser(t *testing.T) {
+func TestCheckHTTP(t *testing.T) {
 	code := http.StatusOK
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/join" {
-			t.Errorf("asked for %s", r.URL.Path)
-		}
-		w.WriteHeader(code)
-	}))
-	address := strings.TrimPrefix(s.URL, "http://")
-	if err := checkGeyser(t.Context(), address); err != nil {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+	if err := checkHTTP(t.Context(), s.URL); err != nil {
 		t.Error(err)
 	}
 	code = http.StatusServiceUnavailable
-	if checkGeyser(t.Context(), address) == nil {
+	if checkHTTP(t.Context(), s.URL) == nil {
 		t.Error("accepted an unavailable answer")
 	}
 	s.Close()
-	if checkGeyser(t.Context(), address) == nil {
+	if checkHTTP(t.Context(), s.URL) == nil {
 		t.Error("accepted a closed port")
 	}
 }

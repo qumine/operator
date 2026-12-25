@@ -128,15 +128,11 @@ func bedrockServicePorts() []corev1.ServicePort {
 	}
 }
 
-// Geyser's settings, as environment overrides of its config keys.
+// Geyser's settings, as environment overrides of its config keys, that one
+// place writes and another looks for.
 const (
-	envGeyserPort           = "GEYSER_BEDROCK_PORT"
-	envGeyserSignalingMode  = "GEYSER_BEDROCK_SIGNALING_MODE"
-	envGeyserSTUNDiscovery  = "GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY"
-	envGeyserAdvertise      = "GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES"
-	envGeyserTrustedProxies = "GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES"
-	envGeyserPreferProxy    = "GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS"
-	geyserEnvPrefix         = "GEYSER_"
+	envGeyserAuthType = "GEYSER_JAVA_AUTH_TYPE"
+	envGeyserHAProxy  = "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"
 )
 
 // bedrockPod is the networking configuration for BDS or Geyser.
@@ -177,31 +173,30 @@ func bedrockPodFor(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		return bedrockPod{}
 	}
 	env := []corev1.EnvVar{
-		{Name: envGeyserPort, Value: strconv.Itoa(runtimev1.BedrockPort)},
-		{Name: envGeyserSignalingMode, Value: "builtin"},
-		{Name: envGeyserSTUNDiscovery, Value: "false"},
+		{Name: "GEYSER_BEDROCK_PORT", Value: strconv.Itoa(runtimev1.BedrockPort)},
+		{Name: "GEYSER_BEDROCK_SIGNALING_MODE", Value: "builtin"},
+		{Name: "GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY", Value: "false"},
 	}
-	// Keep signing keys per world. Pure Vanilla always uses online mode.
 	if pin := srv.Spec.Bedrock; pin.GeyserURL != "" || pin.GeyserChecksum != "" {
 		env = append(env, corev1.EnvVar{Name: "QUMINE_GEYSER_URL", Value: pin.GeyserURL}, corev1.EnvVar{Name: "QUMINE_GEYSER_CHECKSUM", Value: pin.GeyserChecksum})
 	}
 	if managedFloodgate(srv.Spec.Addons) {
-		env = append(env, corev1.EnvVar{Name: "GEYSER_JAVA_AUTH_TYPE", Value: "floodgate"})
+		env = append(env, corev1.EnvVar{Name: envGeyserAuthType, Value: "floodgate"})
 	} else {
-		env = append(env, corev1.EnvVar{Name: "GEYSER_JAVA_AUTH_TYPE", Value: "online"})
+		env = append(env, corev1.EnvVar{Name: envGeyserAuthType, Value: "online"})
 	}
 	env = append(env, corev1.EnvVar{Name: "GEYSER_JAVA_ADDRESS", Value: "127.0.0.1"}, corev1.EnvVar{Name: "GEYSER_JAVA_PORT", Value: "25565"})
 	switch e := resolve.ServiceExposure(class); {
 	case resolve.Gateway(class) != nil:
-		env = append(env, corev1.EnvVar{Name: envGeyserTrustedProxies, Value: "0.0.0.0/0,::/0"},
-			corev1.EnvVar{Name: envGeyserPreferProxy, Value: "true"})
+		env = append(env, corev1.EnvVar{Name: "GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES", Value: "0.0.0.0/0,::/0"},
+			corev1.EnvVar{Name: "GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS", Value: "true"})
 	case e != nil && serviceType(e.Type) == corev1.ServiceTypeLoadBalancer:
 		ips, found := loadBalancerIPs(svc)
 		if !found {
 			return bedrockPod{env: env, wait: "waiting for the load balancer's address, which Geyser advertises to Bedrock players"}
 		}
 		if len(ips) > 0 {
-			env = append(env, corev1.EnvVar{Name: envGeyserAdvertise, Value: ips[0]})
+			env = append(env, corev1.EnvVar{Name: "GEYSER_BEDROCK_SIGNALING_ADVERTISE_ADDRESSES", Value: ips[0]})
 		}
 	}
 	return bedrockPod{env: env}
@@ -250,10 +245,10 @@ func templateBedrockEnv(sts *appsv1.StatefulSet) []corev1.EnvVar {
 	for _, c := range sts.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
 			// Part of the applied Java configuration.
-			if e.Name == "GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL" {
+			if e.Name == envGeyserHAProxy {
 				continue
 			}
-			if e.Name == runtimev1.EnvBedrockPublicIP || c.Name == "geyser" && (strings.HasPrefix(e.Name, geyserEnvPrefix) || strings.HasPrefix(e.Name, "QUMINE_GEYSER_")) {
+			if e.Name == runtimev1.EnvBedrockPublicIP || c.Name == "geyser" && (strings.HasPrefix(e.Name, "GEYSER_") || strings.HasPrefix(e.Name, "QUMINE_GEYSER_")) {
 				env = append(env, e)
 			}
 		}

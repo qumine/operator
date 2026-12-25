@@ -19,8 +19,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	coreapply "k8s.io/client-go/applyconfigurations/core/v1"
-	metaapply "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -46,27 +44,22 @@ func (r *Reconciler) send(ctx context.Context, obj client.Object) (appliedObject
 		return appliedObject{}, err
 	}
 	unstructured.RemoveNestedField(u, "status")
-	unstructured.RemoveNestedField(u, "metadata", "creationTimestamp")
-	unstructured.RemoveNestedField(u, "spec", "template", "metadata", "creationTimestamp")
 	sent := &unstructured.Unstructured{Object: u}
 	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(sent), client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
 		return appliedObject{}, err
 	}
-	applied := appliedObject{resourceVersion: sent.GetResourceVersion()}
-	if _, ok := obj.(*gatewayv1alpha1.MinecraftRoute); ok && sent.GetUID() != "" && sent.GetGeneration() > 0 {
-		applied.route = &routeRevision{uid: sent.GetUID(), generation: sent.GetGeneration()}
-	}
-	return applied, nil
+	return appliedObject{resourceVersion: sent.GetResourceVersion(), uid: sent.GetUID(), generation: sent.GetGeneration()}, nil
 }
 
-// Route activity updates change the resource version without changing the
-// spec generation. Labels and ownership are outside the spec, so check
+// matches reports that live still is what the apply answered. The gateway
+// writes its activity to a route's status, which changes the resourceVersion
+// but not the generation. Labels and ownership are outside the spec, so check
 // them separately before skipping a write.
 func (a appliedObject) matches(live, desired client.Object) bool {
 	if live.GetResourceVersion() == a.resourceVersion {
 		return true
 	}
-	if a.route == nil || live.GetUID() != a.route.uid || live.GetGeneration() != a.route.generation || !live.GetDeletionTimestamp().IsZero() {
+	if _, route := desired.(*gatewayv1alpha1.MinecraftRoute); !route || live.GetUID() != a.uid || live.GetGeneration() != a.generation {
 		return false
 	}
 	for k, want := range desired.GetLabels() {
@@ -78,62 +71,27 @@ func (a appliedObject) matches(live, desired client.Object) bool {
 }
 
 // ensure skips an unchanged apply only while the cache confirms its revision.
-// Secrets are never cached and always go to the API server.
+// Use apply for Secrets, which the manager does not cache.
 func (r *Reconciler) ensure(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) error {
 	_, err := r.ensureVersion(ctx, srv, obj)
 	return err
 }
 
 func (r *Reconciler) ensureVersion(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) (string, error) {
-	if _, ok := obj.(*corev1.Secret); ok {
-		sent, err := r.send(ctx, obj)
-		return sent.resourceVersion, err
-	}
 	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
 	sum, err := digest(obj)
 	if err != nil {
 		return "", err
 	}
 	if prev := r.lastApplied(srv, key, sum); prev.resourceVersion != "" {
-		// Only read the version. Never mutate the informer-owned object.
 		live := reflect.New(reflect.TypeOf(obj).Elem()).Interface().(client.Object)
-		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), live, client.UnsafeDisableDeepCopy); err == nil && prev.matches(live, obj) {
+		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), live); err == nil && prev.matches(live, obj) {
 			return live.GetResourceVersion(), nil
 		}
 	}
 	sent, err := r.send(ctx, obj)
 	r.recordApply(srv, key, sum, sent, err)
 	return sent.resourceVersion, err
-}
-
-// A stopped server has no Pod to confirm the template, so planUpdate
-// requests a full apply. Reuse only a pair we applied and still observe.
-type stoppedTemplate struct {
-	digest                        [sha256.Size]byte
-	claim, restart, configVersion string
-}
-
-func (r *Reconciler) stoppedCurrent(srv *v1alpha1.MinecraftServer, obs *observed, plan updatePlan, stamp stoppedTemplate) bool {
-	if !plan.same || obs.applied == nil || stamp.configVersion == "" || obs.sts.ResourceVersion == "" {
-		return false
-	}
-	var same bool
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		sts := m.applied["StatefulSet/"+workload.StatefulSetName(srv)]
-		cm := m.applied["ConfigMap/"+ConfigName(srv, plan.desiredHash)]
-		same = sts.resourceVersion == obs.sts.ResourceVersion && cm.resourceVersion == stamp.configVersion && sts.stopped != nil && *sts.stopped == stamp
-	})
-	return same
-}
-
-func (r *Reconciler) rememberStopped(srv *v1alpha1.MinecraftServer, stamp stoppedTemplate) {
-	key := "StatefulSet/" + workload.StatefulSetName(srv)
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		if sts, ok := m.applied[key]; ok {
-			sts.stopped = &stamp
-			m.applied[key] = sts
-		}
-	})
 }
 
 // digest identifies what an apply of obj sends, without the resourceVersion
@@ -165,7 +123,7 @@ func (r *Reconciler) lastApplied(srv *v1alpha1.MinecraftServer, key string, sum 
 // recordApply remembers an apply of key, and forgets one that failed.
 func (r *Reconciler) recordApply(srv *v1alpha1.MinecraftServer, key string, sum [sha256.Size]byte, applied appliedObject, err error) {
 	r.mem.with(srv.UID, func(m *serverMemory) {
-		if err != nil || applied.resourceVersion == "" {
+		if err != nil {
 			delete(m.applied, key)
 			return
 		}
@@ -218,9 +176,7 @@ func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftS
 		"metadata": map[string]any{"name": workload.StatefulSetName(srv), "namespace": srv.Namespace, "annotations": ann},
 		"spec":     map[string]any{"replicas": int64(replicas)},
 	}}
-	if resourceVersion != "" {
-		u.SetResourceVersion(resourceVersion)
-	}
+	u.SetResourceVersion(resourceVersion)
 	err = r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(stateFieldOwner), client.ForceOwnership)
 	r.recordApply(srv, key, sum, appliedObject{resourceVersion: u.GetResourceVersion()}, err)
 	return err
@@ -267,18 +223,12 @@ func (r *Reconciler) reconcileVolume(ctx context.Context, srv *v1alpha1.Minecraf
 }
 
 func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed) error {
-	access, revision, err := r.accessConfigMap(ctx, srv)
+	access, generation, err := r.accessConfigMap(ctx, srv)
 	if err != nil {
 		return err
 	}
-	var svc *corev1.Service
-	render := renderStamp{inputs: networkSpec(srv, obs.class)}
-	if obs.svc == nil || obs.svc.Spec.Type == corev1.ServiceTypeNodePort ||
-		IsHeadless(obs.svc) != (resolve.ServiceExposure(obs.class) == nil) ||
-		!r.alreadyRendered(srv, "Service/"+ServiceName(srv), obs.svc.ResourceVersion, render) {
-		svc = Service(srv, obs.class, obs.svc, false)
-	}
-	if svc != nil && obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
+	svc := Service(srv, obs.class, obs.svc, false)
+	if obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
 		// The cluster IP is immutable: switching exposure recreates the
 		// Service.
 		if err := r.Delete(ctx, obs.svc, client.Preconditions{UID: &obs.svc.UID}); client.IgnoreNotFound(err) != nil {
@@ -286,43 +236,20 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 		}
 		obs.svc = nil
 	}
-	if access != nil {
-		rv, err := r.ensureVersion(ctx, srv, access)
-		if err != nil {
-			return fmt.Errorf("applying access ConfigMap: %w", err)
-		}
-		revision.resourceVersion = rv
-		r.mem.with(srv.UID, func(m *serverMemory) { m.access = revision })
+	if err := r.ensure(ctx, srv, access); err != nil {
+		return fmt.Errorf("applying access ConfigMap: %w", err)
 	}
-	// The manager never caches Secrets. Apply the token every pass using
-	// the typed request to avoid converting it through reflection.
-	token := AgentTokenSecret(srv, r.Agents.Token(srv))
-	owner := token.OwnerReferences[0]
-	secret := coreapply.Secret(token.Name, token.Namespace).
-		WithType(token.Type).
-		WithOwnerReferences(&metaapply.OwnerReferenceApplyConfiguration{
-			APIVersion: &owner.APIVersion, Kind: &owner.Kind, Name: &owner.Name, UID: &owner.UID,
-			Controller: owner.Controller, BlockOwnerDeletion: owner.BlockOwnerDeletion,
-		})
-	secret.Data, secret.Labels = token.Data, token.Labels
-	if err := r.Apply(ctx, secret, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
-		return fmt.Errorf("applying %T: %w", token, err)
+	// The manager never caches Secrets, so apply the token every pass.
+	if err := r.apply(ctx, AgentTokenSecret(srv, r.Agents.Token(srv))); err != nil {
+		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
-	if svc != nil {
-		if svc.Spec.Type == corev1.ServiceTypeNodePort {
-			// Kubernetes can assign ports that differ from the requested ones.
-			err = r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) })
-		} else {
-			err = r.ensureRendered(ctx, srv, svc, render)
-		}
-		if err != nil {
-			return fmt.Errorf("applying the Service: %w", err)
-		}
+	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
+		return fmt.Errorf("applying the Service: %w", err)
 	}
-	obs.accessGeneration = revision.stamp
+	obs.accessGeneration = generation
 	return r.reconcilePortsService(ctx, srv, obs)
 }
 
@@ -377,104 +304,14 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	return r.ensure(ctx, srv, fallback)
 }
 
-// Network inputs are the two specs and the active edition. The controller's
-// network options are fixed at startup. Remember versions, not policy objects.
-type networkInputs struct {
-	serverGeneration, classGeneration int64
-	classUID                          types.UID
-	bedrock                           bool
-}
-
-func networkSpec(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) networkInputs {
-	return networkInputs{serverGeneration: srv.Generation, classGeneration: class.Generation, classUID: class.UID, bedrock: nativeBedrock(srv)}
-}
-
-func (in networkInputs) valid() bool {
-	return in.serverGeneration > 0 && in.classGeneration > 0 && in.classUID != ""
-}
-
-// The server and class generations cover hostnames, ports and messages.
-// Route state and the running template's proxy protocol can change independently.
-type renderStamp struct {
-	inputs               networkInputs
-	version              string
-	state                RouteState
-	proxy                gatewayv1alpha1.ProxyProtocol
-	drain, wake, reports bool
-	interval             time.Duration
-}
-
-func (r *Reconciler) alreadyRendered(srv *v1alpha1.MinecraftServer, key, version string, stamp renderStamp) bool {
-	if version == "" || !stamp.inputs.valid() {
-		return false
-	}
-	stamp.version = version
-	var same bool
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		prev := m.applied[key].render
-		same = prev != nil && *prev == stamp
-	})
-	return same
-}
-
-// Keep the stamp with its successful apply. Failures, stopped routes and
-// node-port fallbacks replace or clear the entry through recordApply.
-func (r *Reconciler) ensureRendered(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object, stamp renderStamp) error {
-	rv, err := r.ensureVersion(ctx, srv, obj)
-	if err != nil || rv == "" || !stamp.inputs.valid() {
-		return err
-	}
-	stamp.version = rv
-	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
-	r.mem.with(srv.UID, func(m *serverMemory) {
-		if a, ok := m.applied[key]; ok {
-			a.render = &stamp
-			m.applied[key] = a
-		}
-	})
-	return nil
-}
-
-type policyRevision struct {
-	inputs   networkInputs
-	versions map[string]string
-}
-
-func (r *Reconciler) policiesCurrent(ctx context.Context, srv *v1alpha1.MinecraftServer, inputs networkInputs) bool {
-	var prev policyRevision
-	r.mem.with(srv.UID, func(m *serverMemory) { prev = m.policies })
-	if !inputs.valid() || inputs != prev.inputs || len(prev.versions) == 0 {
-		return false
-	}
-	var live networkingv1.NetworkPolicy
-	for name, rv := range prev.versions {
-		live = networkingv1.NetworkPolicy{}
-		key := types.NamespacedName{Namespace: srv.Namespace, Name: name}
-		if found, err := kube.GetReadOnly(ctx, r.Client, key, &live); err != nil || !found || rv == "" || live.ResourceVersion != rv {
-			return false
-		}
-	}
-	return true
-}
-
 func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) error {
-	inputs := networkSpec(srv, class)
-	if r.policiesCurrent(ctx, srv, inputs) {
-		return nil
-	}
-	// A partial apply invalidates the old set even if the cache lags.
-	r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{} })
-	versions := make(map[string]string, 3)
 	for _, policy := range []*networkingv1.NetworkPolicy{
 		NetworkPolicy(srv, class, r.Network), JobNetworkPolicy(srv, r.Network), FilesNetworkPolicy(srv, r.Network),
 	} {
-		rv, err := r.ensureVersion(ctx, srv, policy)
-		if err != nil {
+		if err := r.ensure(ctx, srv, policy); err != nil {
 			return err
 		}
-		versions[policy.Name] = rv
 	}
-	r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{inputs: inputs, versions: versions} })
 	return nil
 }
 
@@ -484,8 +321,6 @@ func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.Minecraft
 func (r *Reconciler) applyJobPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, restore string) error {
 	np := JobNetworkPolicy(srv, r.Network)
 	if restore != "" {
-		// The informer may still show the normal policy after this write.
-		r.mem.with(srv.UID, func(m *serverMemory) { m.policies = policyRevision{} })
 		np.Annotations = map[string]string{queue.AnnotationRestoreHold: restore}
 	}
 	if err := r.ensure(ctx, srv, np); err != nil {
@@ -505,27 +340,17 @@ func (r *Reconciler) applyRoute(ctx context.Context, srv *v1alpha1.MinecraftServ
 		}
 		return r.ensure(ctx, srv, drainedRoute(srv, obs.class, obs.route, opts.State))
 	}
-	stamp := renderStamp{
-		inputs: networkSpec(srv, obs.class), proxy: gatewayv1alpha1.ProxyProtocol(target.Server.ProxyProtocol),
-		state: opts.State, drain: opts.Drain, wake: opts.WakeOnJoin,
-	}
-	if opts.ActivityInterval != nil {
-		stamp.reports, stamp.interval = true, opts.ActivityInterval.Duration
-	}
 	if obs.route != nil {
 		opts.ResourceVersion = obs.route.ResourceVersion
-		if r.alreadyRendered(srv, "MinecraftRoute/"+RouteName(srv), opts.ResourceVersion, stamp) {
-			return nil
-		}
 	}
 	opts.HoldTimeout = holdTimeout(obs.class)
-	return r.ensureRendered(ctx, srv, Route(srv, obs.class, hostnames, stamp.proxy, opts), stamp)
+	return r.ensure(ctx, srv, Route(srv, obs.class, hostnames, gatewayv1alpha1.ProxyProtocol(target.Server.ProxyProtocol), opts))
 }
 
 func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.MinecraftServer, current, desired string, pod *corev1.Pod) error {
 	var list corev1.ConfigMapList
 	if err := r.List(ctx, &list, client.InNamespace(srv.Namespace),
-		kube.MatchingField(workload.ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+		client.MatchingFields{workload.ServerUIDIndex: string(srv.UID)}); err != nil {
 		return err
 	}
 	keep := map[string]bool{ConfigName(srv, current): true, ConfigName(srv, desired): true}
@@ -546,28 +371,9 @@ func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.Minecr
 	return nil
 }
 
-func (r *Reconciler) selectionStamp(uid types.UID, obs *observed, target *resolve.Applied) string {
-	rev := obs.configRevision
-	// A replacement template may differ from the one just observed. Only
-	// reuse a stamp for the configuration actually read and verified.
-	reusable := target == obs.applied && rev.uid != "" && rev.resourceVersion != ""
-	if reusable {
-		var prev configSelection
-		r.mem.with(uid, func(m *serverMemory) { prev = m.selection })
-		if prev.revision == rev {
-			return prev.stamp
-		}
-	}
-	stamp := (workload.Selection{Runtime: resolve.RuntimeStatus(target.Runtime), ContentSHA256: resolve.ContentSHA256(target.Server)}).Encode()
-	if reusable {
-		r.mem.with(uid, func(m *serverMemory) { m.selection = configSelection{revision: rev, stamp: stamp} })
-	}
-	return stamp
-}
-
 // trackWorld records on the PVC, once the server accepted players, which
 // runtime saved the world. The PVC is the authority; status mirrors it.
-func (r *Reconciler) trackWorld(ctx context.Context, uid types.UID, obs *observed, target *resolve.Applied, targetHash string) error {
+func (r *Reconciler) trackWorld(ctx context.Context, obs *observed, target *resolve.Applied, targetHash string) error {
 	if target == nil || obs.pvc == nil || !workload.Ready(obs.pod) || obs.pod.Annotations[AnnotationConfigHash] != targetHash {
 		return nil
 	}
@@ -579,11 +385,10 @@ func (r *Reconciler) trackWorld(ctx context.Context, uid types.UID, obs *observe
 	if initialized == nil {
 		initialized = &metav1.Time{Time: time.Now().UTC().Truncate(time.Second)}
 	}
-	stamp := r.selectionStamp(uid, obs, target)
+	stamp := workload.Selection{Runtime: resolve.RuntimeStatus(target.Runtime), ContentSHA256: resolve.ContentSHA256(target.Server)}.Encode()
 	if obs.world != nil && *obs.world == world && obs.dataInitialized != nil && obs.pvc.Annotations[workload.AnnotationSelection] == stamp && obs.pvc.Annotations[workload.AnnotationPreparedSelection] == "" {
 		return nil
 	}
-	obs.pvc = obs.pvc.DeepCopy()
 	if err := kube.PatchAnnotations(ctx, r.Client, obs.pvc, func(annotations map[string]string) {
 		delete(annotations, workload.AnnotationPreparedSelection)
 		annotations[workload.AnnotationSelection] = stamp
@@ -661,7 +466,7 @@ const filesPodIdle = 10 * time.Minute
 // still mounts the volume.
 func (r *Reconciler) reapFilesPod(ctx context.Context, srv *v1alpha1.MinecraftServer, volumeNeeded bool) (after time.Duration, gone bool, err error) {
 	pod := &corev1.Pod{}
-	if found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.FilesPodName(srv)}, pod); err != nil || !found {
+	if found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.FilesPodName(srv)}, pod); err != nil || !found {
 		return 0, err == nil, err
 	}
 	if pod.Labels[v1alpha1.LabelServerUID] != string(srv.UID) {

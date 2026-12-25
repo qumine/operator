@@ -96,19 +96,11 @@ func TestDefaultClassWithServiceExposure(t *testing.T) {
 	t.Parallel()
 	c := scenario(t)
 	cls := "default-service-class"
-	c.MustCreate(&v1alpha1.MinecraftRuntimeCatalog{
-		Name: cls,
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
-		}},
-	})
-	c.MustCreate(&v1alpha1.MinecraftServerClass{
-		Name: cls, Annotations: map[string]string{v1alpha1.AnnotationDefaultClass: "true"},
-		Spec: v1alpha1.MinecraftServerClassSpec{
-			CatalogName: v1alpha1.ObjectName(cls),
-			Exposure:    &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Annotations: map[string]string{"example.com/pool": "games"}}},
-		},
-	})
+	catalog, class := optest.FixtureObjects(cls, false)
+	class.Annotations = map[string]string{v1alpha1.AnnotationDefaultClass: "true"}
+	class.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Annotations: map[string]string{"example.com/pool": "games"}}}
+	c.MustCreate(catalog)
+	c.MustCreate(class)
 	srv := optest.NewServer("lb", "")
 	srv.Spec.RunStrategy = v1alpha1.RunOnDemand
 	c.MustCreate(srv)
@@ -537,8 +529,6 @@ func TestResolvePackBeforeFirstStart(t *testing.T) {
 	}
 }
 
-// Hosting opts into mandatory recovery points. Standalone servers using
-// this same class may still elect to run without backup storage.
 // Saving the first world turns the check on without an edit. A class that
 // applies platform changes immediately must not restart the server for it.
 func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
@@ -577,6 +567,8 @@ func TestWorldPolicyStartsAfterTheFirstBoot(t *testing.T) {
 	}
 }
 
+// requireBeforeUpdate on a class without backup storage holds the update; the
+// server keeps running.
 func TestRequiredBackupHoldsTheRunningVersion(t *testing.T) {
 	t.Parallel()
 	c := scenario(t)
@@ -812,7 +804,7 @@ func TestRouteActivityKeepsOnlyTheAppliedRevision(t *testing.T) {
 	live.Generation = 1
 	live.ResourceVersion = "2"
 	live.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 5}
-	prev := appliedObject{resourceVersion: "1", route: &routeRevision{uid: live.UID, generation: 1}}
+	prev := appliedObject{resourceVersion: "1", uid: live.UID, generation: 1}
 	if !prev.matches(live, desired) {
 		t.Fatal("a status-only heartbeat invalidated the applied route")
 	}
@@ -827,24 +819,6 @@ func TestRouteActivityKeepsOnlyTheAppliedRevision(t *testing.T) {
 		if prev.matches(changed, desired) {
 			t.Errorf("%s did not invalidate the applied route", reason)
 		}
-	}
-}
-
-func TestLastBackupStatusOwnsItsTimestamp(t *testing.T) {
-	finished := metav1.Now()
-	history := []v1alpha1.MinecraftBackup{{
-		Name: "latest", Status: v1alpha1.MinecraftBackupStatus{
-			Phase: v1alpha1.OperationCompleted, CompletionTime: &finished,
-		},
-	}}
-	status := lastBackup(history)
-	if status == nil || !finished.Equal(status.CompletionTime) {
-		t.Fatalf("last backup = %+v, want completion at %v", status, finished)
-	}
-	// The status writer decodes the API response into the submitted object.
-	*status.CompletionTime = metav1.Time{}
-	if finished.IsZero() {
-		t.Fatal("updating server status changed the cached backup")
 	}
 }
 

@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -189,24 +188,16 @@ func WithoutJob(objs []client.Object) []client.Object {
 // SavesLeftOff reports whether the last call a server's agent got paused
 // its saves.
 func SavesLeftOff(cmds []string) bool {
-	for _, cmd := range slices.Backward(cmds) {
-		switch cmd {
-		case "resume":
-			return false
-		case "pause":
-			return true
-		}
-	}
-	return false
+	return len(cmds) > 0 && cmds[len(cmds)-1] == "pause"
 }
 
-// FailingReads builds b with the snapshot API, failing every read of
+// FailingReads is a fake API with the snapshot API, failing every read of
 // failing's kind as an unavailable API server does.
-func FailingReads(t *testing.T, b *fake.ClientBuilder, failing client.Object) client.Client {
+func (f Fake) FailingReads(t *testing.T, failing client.Object, objs ...client.Object) client.Client {
 	t.Helper()
 	kind := reflect.TypeOf(failing).Elem().Name()
 	unavailable := apierrors.NewServiceUnavailable("the API server is unavailable")
-	return b.WithRESTMapper(SnapshotMapper()).WithInterceptorFuncs(interceptor.Funcs{
+	return f.Builder(objs...).WithRESTMapper(SnapshotMapper()).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if reflect.TypeOf(obj).Elem().Name() == kind {
 				return unavailable

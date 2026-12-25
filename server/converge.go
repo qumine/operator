@@ -56,15 +56,14 @@ func (p *pass) refuse(why string) {
 // check, a backup or the volume requires it, then applies the result.
 func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error) {
 	srv, obs, st, plan, run := p.srv, p.obs, p.st, &p.plan, &p.run
-	*run = r.decideRun(srv, obs, p.spec, stopGracePeriod(obs.class), p.agentCapturing)
+	*run = r.decideRun(srv, obs, p.spec, resolve.StopGracePeriod(obs.class), p.agentCapturing)
 	if p.captureHeld && run.replicas > 0 {
-		// A Job reads the volume; a start (a wake) waits for it.
 		p.wait("waiting for the backup to release the data volume")
 	}
 	if run.persistWakeFirst {
 		// The baseline must be durable before wakeOnJoin is enabled. A clean
 		// exit that starts the sleep must still be new on the next pass.
-		st.wake(run.wake)
+		st.next.Wake = cmp.Or(run.wake, st.next.Wake)
 		st.keepLastTermination = true
 		return ctrl.Result{RequeueAfter: time.Second}, r.writeStatus(ctx, srv, st)
 	}
@@ -124,7 +123,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	}
 
 	usage, session, persistAfter := r.accountUsage(srv, obs.pod, annotation(obs.sts, annLastSession))
-	st.usage(usage)
+	st.next.Usage = cmp.Or(usage, st.next.Usage)
 	run.after(persistAfter)
 	sched, err := r.scheduleBackups(ctx, srv, obs.class, p.backups, annotation(obs.sts, annLastScheduled), obs.dataInitialized != nil)
 	if err != nil {
@@ -178,7 +177,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.collectConfigMaps(ctx, srv, tmpl.hash, plan.desiredHash, obs.pod); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.trackWorld(ctx, srv.UID, obs, tmpl.applied, tmpl.hash); err != nil {
+	if err := r.trackWorld(ctx, obs, tmpl.applied, tmpl.hash); err != nil {
 		return ctrl.Result{}, err
 	}
 	return r.report(ctx, p, tmpl, sched)
@@ -310,20 +309,16 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 	// changes Geyser's environment at once: the template's configuration
 	// stays, and the server restarts.
 	rebedrock := tmpl.applied != nil && obs.sts != nil && bedrock.wait == "" && !sameEnv(templateBedrockEnv(obs.sts), bedrock.env)
-	// Dynamic Bedrock addresses and transitions must always be rendered.
-	stopped := plan.full && p.run.replicas == 0 && bedrock.wait == "" && len(bedrock.env) == 0 && !remount && !rebedrock
-	stamp := stoppedTemplate{digest: plan.desiredDigest, claim: obs.claimName, restart: tmpl.token, configVersion: obs.configRevision.resourceVersion}
-	full := plan.full && (!stopped || !r.stoppedCurrent(srv, obs, plan, stamp))
-	if full {
+	if plan.full {
 		cm, err := ConfigMap(srv, tmpl.applied, tmpl.hash)
 		if err != nil {
 			return "", err
 		}
-		if stamp.configVersion, err = r.ensureVersion(ctx, srv, cm); err != nil {
+		if err := r.ensure(ctx, srv, cm); err != nil {
 			return "", fmt.Errorf("applying config: %w", err)
 		}
 	}
-	if !full && !remount && !rebedrock {
+	if !plan.full && !remount && !rebedrock {
 		return stateRV, nil
 	}
 	// Apply the run state against the version we just ensured. A concurrent
@@ -335,26 +330,16 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 	if err != nil {
 		return "", fmt.Errorf("applying StatefulSet: %w", err)
 	}
-	if stateRV == "" {
-		fresh := &appsv1.StatefulSet{}
-		if err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: workload.StatefulSetName(srv)}, fresh); err != nil {
-			return "", err
-		}
-		return fresh.ResourceVersion, nil
-	}
-	if stopped {
-		r.rememberStopped(srv, stamp)
-	}
 	return stateRV, nil
 }
 
 // sleepEvent tells kubectl users what a new sleep request, just recorded,
 // led to.
 func (r *Reconciler) sleepEvent(srv *v1alpha1.MinecraftServer, run runDecision) {
-	switch run.sleepOutcome {
-	case sleepRequested:
+	switch {
+	case run.sleepRequested:
 		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequested", "Sleep", "going to sleep at the user's request")
-	case sleepNoHostnames, sleepNotApplicable:
+	case run.sleepIgnored != "":
 		r.Events.Eventf(srv, nil, corev1.EventTypeNormal, "SleepRequestIgnored", "Sleep",
 			"spec.sleepRequest is recorded without effect: %s", run.sleepIgnored)
 	}
@@ -385,8 +370,8 @@ func (r *Reconciler) report(ctx context.Context, p *pass, tmpl appliedTemplate, 
 		st.beforeUpdate(plan.backupGate)
 	}
 	st.next.PlatformUpdatePendingSince = plan.pendingSince
-	st.wake(run.wake)
-	st.activity(run.activity)
+	st.next.Wake = cmp.Or(run.wake, st.next.Wake)
+	st.next.Activity = cmp.Or(run.activity, st.next.Activity)
 	st.next.NextScheduledBackupTime = sched.next
 	st.degraded(degradedReason(obs, run, sched))
 	javaPort, bedrockPort, err := r.listenerPorts(ctx, obs.class)

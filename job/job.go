@@ -195,14 +195,14 @@ func Delete(ctx context.Context, c client.Client, uncached client.Reader, namesp
 	return nil
 }
 
-// Image uses the last runtime's agent for Jobs on its volume. Before the
+// image uses the last runtime's agent for Jobs on its volume. Before the
 // first start, fall back to the selected game or the catalog's first image.
-func Image(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) (string, error) {
+func image(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) (string, error) {
 	if rt := srv.Status.Runtime; rt != nil && rt.Image != "" {
 		return rt.Image, nil
 	}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{}
-	if found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog); err != nil || !found {
+	if found, err := kube.Get(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog); err != nil || !found {
 		return "", err
 	}
 	for _, img := range catalog.Spec.Images {

@@ -37,9 +37,12 @@ type MinecraftRuntimeCatalogSpec struct {
 	// +kubebuilder:validation:MaxItems=1024
 	Images []RuntimeImage `json:"images"`
 
-	// javaRuntimes opts this catalog into on-demand resolution of additional
-	// versions and loader builds for Java families with an active image in
-	// images. Omit this field to permit only the exact defaults above.
+	// javaRuntimes opts this catalog into on-demand resolution of versions
+	// and loader builds that images does not list. It covers the Java
+	// software types that have an entry in images that is not deprecated. Any
+	// javaRuntimes entry also permits other Pumpkin versions, which run in
+	// the image of the catalog's own Pumpkin entry. Omit this field to permit
+	// only the exact entries of images.
 	// +optional
 	// +listType=map
 	// +listMapKey=javaMajor

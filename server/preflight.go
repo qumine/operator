@@ -28,7 +28,7 @@ import (
 
 func revokedImport(volumes []corev1.Volume, class *v1alpha1.MinecraftServerClass) bool {
 	for _, v := range volumes {
-		if v.Name == "pack-import" && v.PersistentVolumeClaim != nil {
+		if v.Name == packImportVolume && v.PersistentVolumeClaim != nil {
 			return class == nil || v.PersistentVolumeClaim.ClaimName != string(class.Spec.PackImportClaim)
 		}
 	}
@@ -37,9 +37,6 @@ func revokedImport(volumes []corev1.Volume, class *v1alpha1.MinecraftServerClass
 
 func (p *updatePlan) contentDecision(obs *observed) (prepared, check bool) {
 	next := p.desired
-	if next == nil {
-		return false, false
-	}
 	if obs.pvc != nil {
 		receipt := obs.pvc.Annotations[workload.AnnotationPreparedSelection]
 		if receipt != "" {

@@ -4,7 +4,7 @@
 
 Each `MinecraftRuntimeCatalog` entry names a game, version, world data version and image digest. Mod loaders also pin `loaderVersion`. The same digest can serve several games. The effective Pod config includes the game selection so changing it still follows the update policy. For a shared download cache, [configure the operator chart](helm.md#runtime-downloads).
 
-Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. The optional `spec.bedrock` translator below is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
+Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. Native servers take no JVM settings or Java addons. The optional [`spec.bedrock` translator](bedrock.md#bedrock-players-on-java) is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
 
 ## Java heap sizing
 
@@ -61,7 +61,7 @@ The operator records the successful result in `status.checkedRuntime`, tied to a
 
 ## Server ZIP imports
 
-Upgrade the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs, Operator and selected runtime images before using `ServerZip`. Use QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
+`ServerZip` packs need QuMine Server 0.1.0 or newer. An omitted format keeps the existing Modrinth behavior. The ZIP must already include the server mod JARs. The agent does not run pack scripts or resolve client exports.
 
 For a direct HTTPS download, supply the pack author's exact Minecraft version, loader and loader version. Pin the checksum of the whole ZIP. This example shows fields under `MinecraftServer.spec`.
 
@@ -95,7 +95,7 @@ The [standalone Server chart](https://server.qumine.io/docs/helm/) has its own u
 3. When the update is due, an initialized world with backups enabled gets a stopped-volume `BeforeUpdate` backup before a change of game, build, loader, managed addons or packs. This includes removals. An image rebuild alone does not require a new backup. Set `spec.backups.requireBeforeUpdate: true` to keep the previous template when the class lacks a backup location. Standalone classes can leave it unset.
 4. The agent checks local files and starts the game. The check Job cannot test every third-party mod or local edit. Until the replacement first accepts players, `status.upgrade.backup` names the specific backup and UID for rollback. An early exit with code zero can still indicate a failed launch. Once the game becomes ready, later crashes no longer offer the old recovery point.
 
-See [versioned recovery](lifecycle.md#versioned-recovery) for switching a saved selection and world together.
+See [versioned recovery](recovery.md) for switching a saved selection and world together.
 
 Inspect a pending update with the following command.
 

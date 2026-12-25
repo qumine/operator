@@ -22,9 +22,6 @@ import (
 // ErrNotFound is returned when the agent does not know an operation.
 var ErrNotFound = errors.New("not found on the agent")
 
-// errUnavailable is returned when the Pod has no address yet.
-var errUnavailable = errors.New("the agent is not reachable")
-
 // StatusError is an error status the agent answered a request with.
 type StatusError struct {
 	Method, Path string
@@ -43,7 +40,7 @@ type Endpoint struct {
 
 func EndpointFor(pod *corev1.Pod, token string) (Endpoint, error) {
 	if pod == nil || pod.Status.PodIP == "" {
-		return Endpoint{}, errUnavailable
+		return Endpoint{}, errors.New("the agent is not reachable")
 	}
 	return Endpoint{Address: net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(runtimev1.AgentPort)), Token: token}, nil
 }
@@ -114,7 +111,8 @@ func statusError(resp *http.Response, method, path string) error {
 
 func (c *Client) Status(ctx context.Context, ep Endpoint) (agentv1.Status, error) {
 	var s agentv1.Status
-	return s, c.json(ctx, ep, http.MethodGet, agentv1.PathStatus, nil, &s)
+	err := c.json(ctx, ep, http.MethodGet, agentv1.PathStatus, nil, &s)
+	return s, err
 }
 
 func (c *Client) Console(ctx context.Context, ep Endpoint, command string) error {
@@ -123,20 +121,24 @@ func (c *Client) Console(ctx context.Context, ep Endpoint, command string) error
 
 func (c *Client) StartBackup(ctx context.Context, ep Endpoint, req agentv1.BackupRequest) (agentv1.BackupOperation, error) {
 	var op agentv1.BackupOperation
-	return op, c.json(ctx, ep, http.MethodPost, agentv1.PathBackups, req, &op)
+	err := c.json(ctx, ep, http.MethodPost, agentv1.PathBackups, req, &op)
+	return op, err
 }
 
 func (c *Client) GetBackup(ctx context.Context, ep Endpoint, id string) (agentv1.BackupOperation, error) {
 	var op agentv1.BackupOperation
-	return op, c.json(ctx, ep, http.MethodGet, agentv1.PathBackups+"/"+url.PathEscape(id), nil, &op)
+	err := c.json(ctx, ep, http.MethodGet, agentv1.PathBackups+"/"+url.PathEscape(id), nil, &op)
+	return op, err
 }
 
 func (c *Client) PauseSaves(ctx context.Context, ep Endpoint, req agentv1.PauseRequest) (agentv1.PauseResponse, error) {
 	var res agentv1.PauseResponse
-	return res, c.json(ctx, ep, http.MethodPost, agentv1.PathPause, req, &res)
+	err := c.json(ctx, ep, http.MethodPost, agentv1.PathPause, req, &res)
+	return res, err
 }
 
 func (c *Client) ResumeSaves(ctx context.Context, ep Endpoint, id string) (agentv1.ResumeResponse, error) {
 	var res agentv1.ResumeResponse
-	return res, c.json(ctx, ep, http.MethodPost, agentv1.PathResume, agentv1.ResumeRequest{ID: id}, &res)
+	err := c.json(ctx, ep, http.MethodPost, agentv1.PathResume, agentv1.ResumeRequest{ID: id}, &res)
+	return res, err
 }

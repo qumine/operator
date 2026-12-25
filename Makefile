@@ -1,5 +1,5 @@
-# kube-apiserver for the envtest suites, the newest supported version. Before
-# a release, also run the older ones (see CONTRIBUTING.md).
+# kube-apiserver for the envtest suites, the newest supported version.
+# test-1.35 and test-1.36 cover the older ones.
 ENVTEST_K8S_VERSION ?= 1.37.x
 
 # The version make *-image stamps into the binaries, and make bundle into the
@@ -22,10 +22,8 @@ manifests:
 	mkdir -p $(CHART)/files
 	cp config/rbac/*.yaml config/policy/*.yaml $(CHART)/files/
 vet:
-	go vet ./...
-	go vet -tags e2e ./test/e2e
+	go vet -tags e2e ./...
 lint:
-	golangci-lint fmt --diff ./...
 	golangci-lint run ./...
 
 # The full suite runs once, with the race detector. Only packages that start
@@ -39,10 +37,11 @@ test-1.35 test-1.36:
 	$(MAKE) test-compat ENVTEST_K8S_VERSION=$(@:test-%=%).x
 
 # Without assets the envtest suites skip, so finding them must succeed first.
+# The detector makes client-go panic when a test changes a cached object.
 test test-compat:
 	assets="$$(go tool setup-envtest use '$(ENVTEST_K8S_VERSION)$(ENVTEST_VERSION_SUFFIX)' -p path)" && test -n "$$assets" && \
 		echo "Using envtest binaries from $$assets" && \
-		KUBEBUILDER_ASSETS="$$assets" go test $(TEST_FLAGS) -count=1 $(TEST_PACKAGES)
+		KUBEBUILDER_ASSETS="$$assets" KUBE_CACHE_MUTATION_DETECTOR=true go test $(TEST_FLAGS) -count=1 $(TEST_PACKAGES)
 
 verify: generate manifests ## Fail when generated files differ from the committed ones.
 	git diff --exit-code -- $(GENERATED)

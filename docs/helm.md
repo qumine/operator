@@ -16,13 +16,9 @@ The chart installs six qumine.io resource definitions, the controller, managemen
 
 ## Upgrade precautions
 
-Follow the [upgrade and rollback guide](upgrades.md) to apply CRDs and update the controller in order. The updated MinecraftServer CRD leaves the heap percentage unset for [adaptive Java heap sizing](software.md#java-heap-sizing).
+Follow the [upgrade and rollback guide](upgrades.md) to apply CRDs and update the controller in order.
 
 Helm retains CRDs on uninstall. [Retire worlds and resolve finalizers](uninstall.md) before removing the release.
-
-## Server packs
-
-Upgrade the MinecraftServer, MinecraftServerClass and MinecraftRestore CRDs before selecting [ServerZip](software.md#server-zip-imports). HTTPS imports need no extra storage. For local files the class administrator selects a dedicated read-only import claim in each server namespace.
 
 ## Game Pod metrics
 
@@ -58,20 +54,6 @@ To share a cache across managed servers, set `--set-string downloadProxy=https:/
 
 Check network policy before using a private cache. The default egress policy excludes private ranges. Allow only the necessary destination through an additional NetworkPolicy or the operator's `--egress-allow-cidrs` option. The latter applies to all managed servers.
 
-### Flexible catalogs
-
-Install the new CRDs before importing a catalog with `spec.javaRuntimes`. The [runtime selection rules](software.md#flexible-java-catalogs) allow one shared JVM image to check multiple game versions and exact loaders. The catalog must include the requested distribution and an approved Java image. Generated catalogs include these JVM groups by default. Administrators can omit the groups to keep a closed catalog. A check Job needs the new Server image, temporary disk and access to the relevant provider endpoints.
-
-## Native servers
-
-For a content change, allow the runtime image to run a [preflight Job without the world volume](software.md#content-upgrades) before the normal backup and rollout. Apply the new CRDs before using Quilt, Leaf or `spec.bedrockPacks`. The selected image must include `qumine-agent check`.
-
-The managed Floodgate plugin enables Floodgate authentication on a Geyser listener. Configure the gateway’s separate Bedrock listener for both TCP and UDP.
-
-Use `spec.software.type: Bedrock` for a dedicated Bedrock world on amd64. Omit `spec.bedrock`, which enables [Geyser on a Java server](bedrock.md#bedrock-players-on-java). Choose a class without exposure for private use or a `LoadBalancer` class that supports both TCP and UDP on port 19132. For hostname routing, select a [Bedrock listener](bedrock.md#native-bedrock). Native Bedrock does not support NodePort or a Java listener. To use Pumpkin, set `spec.software.type: Pumpkin` and choose a supported Java client version from the catalog. It speaks Java Edition on TCP 25565.
-
-Use a fresh volume for each native world format. These servers have no JVM, managed Java access lists or Java addons. Use stopped-volume backups. See [the server guide](https://server.qumine.io/docs/helm/#bedrock-and-pumpkin) for native configuration and network requirements.
-
 ## Choose how servers connect
 
 Follow the [catalog setup](quickstart.md#2-choose-the-server-images) to download the digest-pinned catalog named `default`. You can also [build a custom catalog](https://server.qumine.io/docs/images/#catalog).
@@ -94,13 +76,9 @@ spec:
 
 Omit exposure for namespace-only access. Use Always or Stopped with these classes. OnDemand without Gateway exposure runs as Always and reports `Accepted=False` with reason `SleepRequiresGateway`.
 
+Server features have their own guides: [Bedrock](bedrock.md), [server packs](software.md#server-zip-imports) and [voice](voice.md).
+
 ## Pair with QuMine Gateway
-
-Update the Operator CRDs and controller to configure [lifecycle messages](gateway.md#customize-lifecycle-messages) on classes and worlds. Standalone installs need no Gateway permissions.
-
-For optional [server list settings](gateway.md#customize-the-server-list), update the Operator CRDs and install Gateway v0.3.1 with its matching MinecraftRoute CRD. No additional Helm values or permissions are needed.
-
-To use a [separate Bedrock Gateway](bedrock.md#connecting-through-gateway), update the MinecraftServerClass CRD and Operator, then set `spec.exposure.gateway.bedrockParentRef`. Existing `bedrockSectionName` settings continue to work. Upgrade the MinecraftRoute CRD and Gateway controllers to v0.4.0 before configuring Bedrock wake policy or join wait. The Gateway chart’s `bedrock.joinWaitTimeout` cap defaults to `0s`. Set a positive cap and class timeout to enable waiting. With older Gateways that omit per-Gateway reports, split worlds stay awake until explicitly put to sleep. Single-Gateway worlds keep using aggregate reports.
 
 Follow [Publish a world and wake it on join](gateway.md) to install the Gateway API prerequisites, restrict route attachment, enable integration and verify a managed hostname. The operator writes routes and observes activity. Gateway handles player traffic.
 
@@ -109,19 +87,9 @@ Follow [Publish a world and wake it on join](gateway.md) to install the Gateway 
 - If the operator stops, ready backends remain routable. Provisioning and wake requests wait for reconciliation.
 - Before disabling integration, migrate gateway classes to direct or private exposure while the operator still manages their routes. Confirm the routes have been removed. Disabling the integration revokes route access and leaves existing routes unmanaged.
 
-## Shared Simple Voice Chat
-
-Follow the [voice setup](voice.md). Upgrade both projects’ CRDs. Enable the Gateway chart’s `voiceChat.enabled` listener and configure a gateway-backed class. For a server with the compatible Simple Voice Chat plugin or mod, set `spec.voiceChat: true`. The class field `spec.exposure.gateway.voiceSectionName` defaults to `voice`. Set it to match the Gateway listener. Set the plugin to bind to `127.0.0.1:24454` and advertise the Gateway's public host and port with `voice_host`. The operator configures the probe, internal TCP/UDP 24455, network isolation, and the route parent. Do not duplicate either port in `spec.ports`. Leave this off for a dedicated public UDP port.
-
 ## Choosing a release
 
 Helm selects the newest stable chart when you omit `--version`. The chart names the image built for that release, so a Pod restart keeps the same version. To repeat an installation, pass the recorded chart version with `--version`. Review the changelog before upgrading an existing installation.
-
-For a direct pull of the newest stable image, run the following command.
-
-```sh
-docker pull ghcr.io/qumine/operator:latest
-```
 
 For a disposable test, you can set `--set image.tag=latest --set image.pullPolicy=Always`. Kubernetes checks this tag at container startup. A change in the registry alone does not restart existing Pods.
 

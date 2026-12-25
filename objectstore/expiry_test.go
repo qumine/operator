@@ -97,7 +97,7 @@ func (c countingWriter) Write(b []byte) (int, error) {
 func TestExpiryOfEarlierReleases(t *testing.T) {
 	const (
 		key = "worlds/ns/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222"
-		tag = "<Tagging><TagSet><Tag><Key>" + ExpiresTag + "</Key><Value>2030-01-01T00:00:00Z</Value></Tag></TagSet></Tagging>"
+		tag = "<Tagging><TagSet><Tag><Key>" + expiresTag + "</Key><Value>2030-01-01T00:00:00Z</Value></Tag></TagSet></Tagging>"
 	)
 	for _, tt := range []struct {
 		name, body string

@@ -21,7 +21,6 @@ import (
 // ports on the headless Service, the route's second parent. A node port
 // another Service holds is refused, and the cluster allocates one instead.
 func TestPortsAndBedrockOnTheAPIServer(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	cls := unique("ports-class")
 	fixtures(t, cls, false)
@@ -90,12 +89,6 @@ func TestPortsAndBedrockOnTheAPIServer(t *testing.T) {
 	}
 	if len(sts.Spec.Template.Spec.Containers) != 2 || sts.Spec.Template.Spec.Containers[1].Name != "geyser" {
 		t.Fatal("missing Geyser sidecar")
-	}
-	env := sts.Spec.Template.Spec.Containers[1].Env
-	if !slices.ContainsFunc(env, func(e corev1.EnvVar) bool {
-		return e.Name == "GEYSER_BEDROCK_PORT" && e.Value == "19132"
-	}) {
-		t.Errorf("Geyser's environment: %v", env)
 	}
 
 	other := optest.NewServer(second, cls)

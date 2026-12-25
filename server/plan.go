@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"time"
 
@@ -23,18 +22,7 @@ const overdueGrace = time.Hour
 const maxHold = 5 * time.Minute
 
 func holdTimeout(class *v1alpha1.MinecraftServerClass) time.Duration {
-	d := resolve.DefaultStartupTimeout
-	if lc := class.Spec.Lifecycle; lc != nil && lc.StartupTimeout != nil {
-		d = lc.StartupTimeout.Duration
-	}
-	return min(d, maxHold)
-}
-
-func stopGracePeriod(class *v1alpha1.MinecraftServerClass) time.Duration {
-	if lc := class.Spec.Lifecycle; lc != nil && lc.StopGracePeriod != nil {
-		return lc.StopGracePeriod.Duration
-	}
-	return resolve.DefaultStopGracePeriod
+	return min(resolve.StartupTimeout(class), maxHold)
 }
 
 // The BeforeUpdate backup an update waits for.
@@ -48,9 +36,8 @@ const (
 // wait for its next start unless a restart is requested, the class applies
 // platform changes immediately, or an update is overdue.
 type updatePlan struct {
-	desired       *resolve.Applied
-	desiredHash   string
-	desiredDigest [sha256.Size]byte
+	desired     *resolve.Applied
+	desiredHash string
 	// same means the template already runs the desired configuration.
 	same bool
 	// platformOnly means the spec generation is applied, so a difference
@@ -71,8 +58,7 @@ type updatePlan struct {
 func planUpdate(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied, now time.Time) updatePlan {
 	running := workload.Started(obs.pod)
 	desired = holdFirstBoot(srv, obs, desired, running)
-	p := updatePlan{desired: desired}
-	p.desiredHash, p.desiredDigest = desired.HashAndDigest()
+	p := updatePlan{desired: desired, desiredHash: desired.Hash()}
 	// A template that names the desired hash runs it even when its
 	// ConfigMap is missing or was edited; the full pass rewrites that.
 	p.same = obs.sts != nil && obs.sts.Spec.Template.Annotations[AnnotationConfigHash] == p.desiredHash

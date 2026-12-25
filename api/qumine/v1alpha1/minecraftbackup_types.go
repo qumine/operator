@@ -38,10 +38,10 @@ const (
 // MinecraftBackup is a consistent backup of a server's data directory,
 // stored in the MinecraftBackupLocation its server's class names when the
 // backup starts. Running servers are backed up without stopping them,
-// except Folia, which cannot pause saves: a running Folia server is backed
-// up from its volume once it stops or sleeps. A restart is not enough, as
-// the new Pod uses the volume right away; stop the server to back it up
-// now.
+// except Folia, native Bedrock and Pumpkin, whose saves cannot be paused: a
+// backup of one of these waits until the server stops or sleeps, and is taken
+// from the stopped volume. A restart is not enough, as the new Pod uses
+// the volume right away; stop the server to back it up now.
 //
 // Backups are not owned by their server: they outlive it and are deleted,
 // with their stored data, when status.expirationTime passes, when
@@ -68,7 +68,6 @@ const (
 // +kubebuilder:printcolumn:name="Expires",type=date,JSONPath=`.status.expirationTime`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule=`!has(oldSelf.status) || !has(oldSelf.status.phase) || !(oldSelf.status.phase in ['Completed', 'Failed']) || (has(self.status) && has(self.status.phase) && self.status.phase == oldSelf.status.phase)`,message="the phase of a completed or failed backup is final"
-// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.status) || !has(oldSelf.status.phase) || oldSelf.status.phase != 'Completed' || (has(self.status) && has(self.status.locationName) == has(oldSelf.status.locationName) && (!has(oldSelf.status.locationName) || self.status.locationName == oldSelf.status.locationName) && has(self.status.capturedBy) == has(oldSelf.status.capturedBy) && (!has(oldSelf.status.capturedBy) || self.status.capturedBy == oldSelf.status.capturedBy) && has(self.status.method) == has(oldSelf.status.method) && (!has(oldSelf.status.method) || self.status.method == oldSelf.status.method) && has(self.status.objectStore) == has(oldSelf.status.objectStore) && (!has(oldSelf.status.objectStore) || self.status.objectStore == oldSelf.status.objectStore) && has(self.status.volumeSnapshot) == has(oldSelf.status.volumeSnapshot) && (!has(oldSelf.status.volumeSnapshot) || self.status.volumeSnapshot == oldSelf.status.volumeSnapshot) && has(self.status.runtime) == has(oldSelf.status.runtime) && (!has(oldSelf.status.runtime) || self.status.runtime == oldSelf.status.runtime) && has(self.status.sizeBytes) == has(oldSelf.status.sizeBytes) && (!has(oldSelf.status.sizeBytes) || self.status.sizeBytes == oldSelf.status.sizeBytes))`,message="the artifact of a completed backup cannot change"
 // +kubebuilder:validation:XValidation:rule=`!has(oldSelf.spec.serverUID) || has(self.spec.serverUID)`,message="spec.serverUID cannot be removed"
 // +kubebuilder:validation:XValidation:rule=`!has(self.status) || !has(self.status.objectStore) || (has(self.spec.serverUID) && self.status.objectStore.key.matches('/' + self.spec.serverUID + '/[^/]+$'))`,message="status.objectStore.key must end in <server UID>/<backup UID> of spec.serverUID"
 type MinecraftBackup struct {
@@ -129,7 +128,11 @@ const (
 	BackupReasonServerNotFound    = "ServerNotFound"
 	BackupReasonServerUIDMismatch = "ServerUIDMismatch"
 	BackupReasonNoBackupLocation  = "NoBackupLocation"
-	BackupReasonUploadFailed      = "UploadFailed"
+	// BackupReasonUploadFailed is the reason for every other failure,
+	// whether or not anything was uploaded: also for a snapshot that failed,
+	// an archive that did not verify and a backup deleted while it ran. The
+	// condition's message has the cause.
+	BackupReasonUploadFailed = "UploadFailed"
 )
 
 // MinecraftBackupStatus is the observed state of a MinecraftBackup. A
@@ -137,6 +140,7 @@ const (
 // +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || (has(self.locationName) && has(self.capturedBy) && has(self.method))`,message="a completed backup must record locationName, capturedBy and method"
 // +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || !has(self.method) || self.method != 'ObjectStore' || (has(self.objectStore) && has(self.objectStore.checksum) && !has(self.volumeSnapshot))`,message="a completed object-store backup must record its location and verified checksum, and no snapshot"
 // +kubebuilder:validation:XValidation:rule=`!has(self.phase) || self.phase != 'Completed' || !has(self.method) || self.method != 'VolumeSnapshot' || (has(self.volumeSnapshot) && !has(self.objectStore))`,message="a completed snapshot backup must record its VolumeSnapshot, and no object-store location"
+// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.phase) || oldSelf.phase != 'Completed' || (self.locationName == oldSelf.locationName && self.capturedBy == oldSelf.capturedBy && self.method == oldSelf.method && (!has(oldSelf.objectStore) || self.objectStore == oldSelf.objectStore) && (!has(oldSelf.volumeSnapshot) || self.volumeSnapshot == oldSelf.volumeSnapshot) && has(self.runtime) == has(oldSelf.runtime) && (!has(self.runtime) || self.runtime == oldSelf.runtime) && has(self.sizeBytes) == has(oldSelf.sizeBytes) && (!has(self.sizeBytes) || self.sizeBytes == oldSelf.sizeBytes))`,message="the artifact of a completed backup cannot change"
 type MinecraftBackupStatus struct {
 	// observedGeneration is the spec generation the status was computed for.
 	// +optional

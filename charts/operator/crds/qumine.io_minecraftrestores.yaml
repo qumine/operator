@@ -230,22 +230,19 @@ spec:
               rule: self.serverName == oldSelf.serverName && self.source == oldSelf.source
                 && has(self.expectedSelection) == has(oldSelf.expectedSelection) &&
                 (!has(self.expectedSelection) || self.expectedSelection == oldSelf.expectedSelection)
-                && has(self.safetyBackup) == has(oldSelf.safetyBackup) && (!has(self.safetyBackup)
-                || self.safetyBackup == oldSelf.safetyBackup) && (!has(oldSelf.serverUID)
-                || (has(self.serverUID) && self.serverUID == oldSelf.serverUID))
+                && has(self.expectedPackImportClaim) == has(oldSelf.expectedPackImportClaim)
+                && (!has(self.expectedPackImportClaim) || self.expectedPackImportClaim
+                == oldSelf.expectedPackImportClaim) && has(self.resetDimension) ==
+                has(oldSelf.resetDimension) && (!has(self.resetDimension) || self.resetDimension
+                == oldSelf.resetDimension) && self.safetyBackup == oldSelf.safetyBackup
+                && (!has(oldSelf.serverUID) || (has(self.serverUID) && self.serverUID
+                == oldSelf.serverUID))
             - message: terrain reset requires a backup source and safety backup outside
                 version recovery
-              rule: '!has(self.resetDimension) || (has(self.source.backup) && has(self.safetyBackup)
-                && self.safetyBackup && !has(self.expectedSelection))'
-            - message: resetDimension is immutable
-              rule: has(self.resetDimension) == has(oldSelf.resetDimension) && (!has(self.resetDimension)
-                || self.resetDimension == oldSelf.resetDimension)
+              rule: '!has(self.resetDimension) || (has(self.source.backup) && self.safetyBackup
+                && !has(self.expectedSelection))'
             - message: expectedPackImportClaim requires expectedSelection
               rule: '!has(self.expectedPackImportClaim) || has(self.expectedSelection)'
-            - message: expectedPackImportClaim is immutable
-              rule: has(self.expectedPackImportClaim) == has(oldSelf.expectedPackImportClaim)
-                && (!has(self.expectedPackImportClaim) || self.expectedPackImportClaim
-                == oldSelf.expectedPackImportClaim)
           status:
             description: status is the observed state of the restore.
             properties:

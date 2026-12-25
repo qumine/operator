@@ -55,7 +55,6 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - authentication.k8s.io
@@ -112,7 +111,6 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - networking.k8s.io
@@ -124,7 +122,6 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - qumine.io
@@ -135,28 +132,20 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - qumine.io
   resources:
   - minecraftbackuplocations/finalizers
-  - minecraftbackups/finalizers
-  - minecraftrestores/finalizers
-  - minecraftservers/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - qumine.io
-  resources:
   - minecraftbackuplocations/status
+  - minecraftbackups/finalizers
   - minecraftbackups/status
+  - minecraftrestores/finalizers
   - minecraftrestores/status
   - minecraftserverclasses/status
+  - minecraftservers/finalizers
   - minecraftservers/status
   verbs:
-  - get
-  - patch
   - update
 - apiGroups:
   - qumine.io
@@ -169,7 +158,6 @@ rules:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
   - qumine.io
@@ -234,9 +222,5 @@ rules:
   - leases
   verbs:
   - create
-  - delete
   - get
-  - list
-  - patch
   - update
-  - watch

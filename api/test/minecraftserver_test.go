@@ -94,7 +94,7 @@ spec:
 `
 
 func TestMinecraftServerModsOnLoaders(t *testing.T) {
-	for i, software := range []string{"Fabric", "Forge", "NeoForge"} {
+	for i, software := range []string{"Fabric", "Quilt", "Forge", "NeoForge"} {
 		t.Run(software, func(t *testing.T) {
 			mustCreate(t, variant(t, validServer, fmt.Sprintf("srv-mods-%d", i), func(o map[string]any) {
 				set(o, software, "spec", "software", "type")
@@ -117,7 +117,7 @@ var validModpack = map[string]any{
 }
 
 func TestMinecraftServerModpack(t *testing.T) {
-	for i, software := range []string{"Fabric", "Forge", "NeoForge"} {
+	for i, software := range []string{"Fabric", "Quilt", "Forge", "NeoForge"} {
 		t.Run(software, func(t *testing.T) {
 			u := mustCreate(t, variant(t, validServer, fmt.Sprintf("srv-modpack-%d", i), func(o map[string]any) {
 				set(o, software, "spec", "software", "type")
@@ -593,16 +593,6 @@ func TestMinecraftServerUpdates(t *testing.T) {
 				fields["observedTime"] = "2026-12-15T10:00:00Z"
 				set(o, fields, "status", "access")
 			}
-		}
-
-		// The largest drift the agent reports fits.
-		if err := mutateStatus(t, u, access(map[string]any{
-			"operatorsAdded":   operators(32),
-			"operatorsRemoved": players(64, "a000"),
-			"playersAdded":     players(32, "b000"),
-			"playersRemoved":   players(256, "c000"),
-		})); err != nil {
-			t.Fatalf("writing the largest status.access: %v", err)
 		}
 
 		for _, tc := range []struct {

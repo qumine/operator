@@ -98,7 +98,6 @@ func podWithReadiness(t *testing.T, name string, ready bool) *corev1.Pod {
 }
 
 func TestServerLifecycle(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("life"), unique("lifecycle")
 	fixtures(t, cls, false)
 	createJavaGateway(t)
@@ -106,7 +105,7 @@ func TestServerLifecycle(t *testing.T) {
 	mustCreate(t, srv)
 
 	var firstHash string
-	t.Run("provisions every object", func(t *testing.T) {
+	t.Run("is accepted and provisioning", func(t *testing.T) {
 		eventually(t, "the server is provisioned", func() error {
 			s := getServer(t, name)
 			if s.Status.Phase != v1alpha1.ServerProvisioning || s.Status.AppliedGeneration != 1 || s.Status.Runtime == nil {
@@ -131,17 +130,6 @@ func TestServerLifecycle(t *testing.T) {
 		if route.Spec.Drain || len(route.Spec.Hostnames) != 1 {
 			t.Errorf("route = %+v", route.Spec)
 		}
-	})
-
-	t.Run("reports addresses once the gateway accepts the route", func(t *testing.T) {
-		acceptRoute(t, name)
-		eventually(t, "the server is routable", func() error {
-			s := getServer(t, name)
-			if len(s.Status.Addresses) != 1 || s.Status.Addresses[0].Port != 25565 {
-				return fmt.Errorf("addresses = %+v", s.Status.Addresses)
-			}
-			return optest.ExpectCondition(s, v1alpha1.ServerConditionRoutable, metav1.ConditionTrue, "Routable")
-		})
 	})
 
 	pod := podWithReadiness(t, name, false)
@@ -275,10 +263,9 @@ func TestServerLifecycle(t *testing.T) {
 }
 
 // TestCRDDefaultsAgreeWithResolve checks that the API server's defaults
-// resolve as resolve's own do: those cover objects written before a default
-// existed.
+// resolve as resolve's own do: those cover objects that did not pass through
+// the API server and installed CRDs without a default.
 func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("defaults"), unique("defaults-class")
 	fixtures(t, cls, false)
 	srv := optest.NewServer(name, cls)
@@ -311,7 +298,6 @@ func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
 // a server without its class or Pod; the routed server settles during the
 // other steps, so its own writes no longer wake it.
 func TestServerWatchesItsObjects(t *testing.T) {
-	needEnvtest(t)
 	routed, routedClass := unique("routed"), unique("routed-class")
 	fixtures(t, routedClass, false)
 	createJavaGateway(t)

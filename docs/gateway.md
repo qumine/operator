@@ -91,7 +91,7 @@ If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Ser
 
 ## Customize lifecycle messages
 
-Update the Operator CRDs and controller before using the new fields. Set `spec.messages` on a MinecraftServerClass for shared text or on a MinecraftServer for one world. Each nonempty world field overrides the corresponding class field. Missing fields use built-in text. For example, to change the list entry and retry instructions during a restore, add this to either resource.
+These settings need Operator v0.3.0 or later with its CRDs. Set `spec.messages` on a MinecraftServerClass for shared text or on a MinecraftServer for one world. Each nonempty world field overrides the corresponding class field. Missing fields use built-in text. For example, to change the list entry and retry instructions during a restore, add this to either resource.
 
 ```yaml
 spec:
@@ -120,7 +120,7 @@ The legacy world `spec.stoppedMessage` still replaces the entire class stopped m
 
 ## Customize the server list
 
-Upgrade Gateway and its MinecraftRoute CRD to v0.3.1 and update the Operator CRDs and controller before setting `spec.serverList`. Existing worlds can leave it unset.
+`spec.serverList` needs Operator v0.3.0 or later with its CRDs, and Gateway v0.3.1 or later with its MinecraftRoute CRD. Existing worlds can leave it unset.
 
 For example, add these defaults to a MinecraftServerClass with Java and Bedrock listeners. Choose a Bedrock pair that matches your backend.
 
