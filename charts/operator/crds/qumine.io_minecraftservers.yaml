@@ -286,7 +286,7 @@ spec:
                     description: |-
                       requireBeforeUpdate holds an upgrade of an initialized world when
                       the class cannot take its backup. It takes precedence over beforeUpdate.
-                      Independent installations without a backup store can leave this unset.
+                      Defaults to false.
                     type: boolean
                   schedule:
                     description: |-
@@ -948,8 +948,9 @@ spec:
                     - message: file must be a single filename
                       rule: self != '.' && self != '..'
                   format:
-                    description: format defaults to Modrinth for existing .mrpack
-                      configurations.
+                    description: |-
+                      format of the archive: Modrinth (.mrpack) or ServerZip. Defaults to
+                      Modrinth.
                     enum:
                     - Modrinth
                     - ServerZip

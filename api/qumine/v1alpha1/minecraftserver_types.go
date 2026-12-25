@@ -654,7 +654,8 @@ type BedrockPack struct {
 // +kubebuilder:validation:XValidation:rule=`has(self.url) != has(self.file)`,message="choose exactly one modpack url or file"
 // +kubebuilder:validation:XValidation:rule=`!has(self.file) || (has(self.format) && self.format == 'ServerZip')`,message="modpack.file requires format ServerZip"
 type Modpack struct {
-	// format defaults to Modrinth for existing .mrpack configurations.
+	// format of the archive: Modrinth (.mrpack) or ServerZip. Defaults to
+	// Modrinth.
 	// +optional
 	// +kubebuilder:validation:Enum=Modrinth;ServerZip
 	Format string `json:"format,omitempty"`
@@ -941,7 +942,7 @@ type BackupPolicy struct {
 
 	// requireBeforeUpdate holds an upgrade of an initialized world when
 	// the class cannot take its backup. It takes precedence over beforeUpdate.
-	// Independent installations without a backup store can leave this unset.
+	// Defaults to false.
 	// +optional
 	RequireBeforeUpdate bool `json:"requireBeforeUpdate,omitempty"`
 
