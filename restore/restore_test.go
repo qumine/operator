@@ -63,6 +63,24 @@ func drive(t *testing.T, cached, fresh client.Client, rs *v1alpha1.MinecraftRest
 	}
 }
 
+// activeVolume is the volume the server's StatefulSet runs on.
+func activeVolume(t *testing.T, c client.Client) string {
+	t.Helper()
+	var sts appsv1.StatefulSet
+	if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
+		t.Fatal(err)
+	}
+	return sts.Annotations[workload.AnnotationVolume]
+}
+
+// keepsItsVolume checks that the server still runs on its original volume.
+func keepsItsVolume(t *testing.T, c client.Client) {
+	t.Helper()
+	if v, kept := activeVolume(t, c), optest.VolumeExists(t, c, "committing-data"); v != "committing-data" || !kept {
+		t.Errorf("active volume %q, original kept %v", v, kept)
+	}
+}
+
 // restoreObjects are a server and its running restore into a new volume
 // whose Job succeeded: the state just before the commit.
 func restoreObjects(t *testing.T) (*v1alpha1.MinecraftServer, *v1alpha1.MinecraftRestore, []client.Object) {
@@ -149,13 +167,7 @@ func TestRestoreWritesOnlyIntoItsOwnVolume(t *testing.T) {
 	// Job of the restore mounts it.
 	untouched := func(t *testing.T, c client.Client, rs *v1alpha1.MinecraftRestore) {
 		t.Helper()
-		var sts appsv1.StatefulSet
-		if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
-			t.Fatal(err)
-		}
-		if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-		}
+		keepsItsVolume(t, c)
 		var restoreJob batchv1.Job
 		if err := c.Get(t.Context(), optest.Key(JobName(rs)), &restoreJob); err == nil && restoreJob.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName == "committing-data" {
 			t.Error("the restore Job writes into the server's volume")
@@ -334,12 +346,7 @@ func TestNewestWorldFormatDecides(t *testing.T) {
 	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
 		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
 	}
-	if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-		t.Fatal(err)
-	}
-	if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-		t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-	}
+	keepsItsVolume(t, c)
 }
 
 // A restore checks its world against the runtime the server starts on it,
@@ -374,12 +381,7 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
 		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
 	}
-	if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-		t.Fatal(err)
-	}
-	if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-		t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-	}
+	keepsItsVolume(t, c)
 }
 
 // A restore works only under the server controller's hold for it, or its
@@ -429,11 +431,9 @@ func TestRestoreWaitsForTheServersHold(t *testing.T) {
 			cached := fakeClient(append(slices.Clone(objs), tt.cached...)...)
 			fresh := fakeClient(append(objs, tt.fresh...)...)
 			drive(t, cached, fresh, rs, 3)
-			if err := cached.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-				t.Fatal(err)
-			}
-			if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, cached, "committing-data") || rs.Status.Phase != v1alpha1.OperationRunning {
-				t.Errorf("active volume %q, original kept %v, phase %s", v, optest.VolumeExists(t, cached, "committing-data"), rs.Status.Phase)
+			keepsItsVolume(t, cached)
+			if rs.Status.Phase != v1alpha1.OperationRunning {
+				t.Errorf("phase %s %+v, want Running", rs.Status.Phase, rs.Status.Conditions)
 			}
 		})
 	}
@@ -620,13 +620,6 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 		}
 		return rs, snapshotClient(append(objs, b, sts, pvc, snap)...)
 	}
-	activeVolume := func(t *testing.T, c client.Client) string {
-		var sts appsv1.StatefulSet
-		if err := c.Get(t.Context(), optest.Key("committing"), &sts); err != nil {
-			t.Fatal(err)
-		}
-		return sts.Annotations[workload.AnnotationVolume]
-	}
 
 	t.Run("bound", func(t *testing.T) {
 		rs, c := objects(t, optest.VolumeSnapshot("committing-snap", snapUID, ""), nil)
@@ -662,9 +655,9 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
 			t.Errorf("restore status = %+v", rs.Status)
 		}
-		if activeVolume(t, c) != "committing-data" || !optest.VolumeExists(t, c, "committing-data") || optest.VolumeExists(t, c, "committing-data-11111111") {
-			t.Errorf("active %s, original kept %v, restore volume kept %v", activeVolume(t, c),
-				optest.VolumeExists(t, c, "committing-data"), optest.VolumeExists(t, c, "committing-data-11111111"))
+		keepsItsVolume(t, c)
+		if optest.VolumeExists(t, c, "committing-data-11111111") {
+			t.Error("the restore volume was kept")
 		}
 	})
 	// CSI provisions the volume from the snapshot's name, at any time until
@@ -701,9 +694,7 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
 			t.Errorf("restore status = %+v", rs.Status)
 		}
-		if activeVolume(t, base) != "committing-data" || !optest.VolumeExists(t, base, "committing-data") {
-			t.Errorf("active %s, original kept %v", activeVolume(t, base), optest.VolumeExists(t, base, "committing-data"))
-		}
+		keepsItsVolume(t, base)
 	})
 	t.Run("a bound volume standing in for the restore's", func(t *testing.T) {
 		rs, c := objects(t, optest.VolumeSnapshot("committing-snap", snapUID, ""), func(pvc *corev1.PersistentVolumeClaim) {
@@ -711,8 +702,9 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 			pvc.Status.Phase = corev1.ClaimBound
 		})
 		reconcileRestore(t, c, rs)
-		if rs.Status.Phase != v1alpha1.OperationFailed || activeVolume(t, c) != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("phase %s %+v, active %s, original kept %v", rs.Status.Phase, rs.Status.Conditions, activeVolume(t, c), optest.VolumeExists(t, c, "committing-data"))
+		keepsItsVolume(t, c)
+		if rs.Status.Phase != v1alpha1.OperationFailed {
+			t.Errorf("phase %s %+v, want Failed", rs.Status.Phase, rs.Status.Conditions)
 		}
 	})
 }
