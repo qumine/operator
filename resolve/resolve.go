@@ -192,11 +192,7 @@ type Result struct {
 func Compute(in Input) Result {
 	srv, class := in.Server, in.Class
 	if class == nil {
-		msg := in.ClassProblem
-		if msg == "" {
-			msg = fmt.Sprintf("MinecraftServerClass %q does not exist", srv.Spec.ClassName)
-		}
-		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonClassNotFound, Message: msg}}
+		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonClassNotFound, Message: in.ClassProblem}}
 	}
 	if in.GatewayProblem != "" && Gateway(class) != nil {
 		return Result{Blocked: &Violation{Path: "spec.className", Reason: v1alpha1.ServerReasonGatewayUnavailable, Message: in.GatewayProblem}}
