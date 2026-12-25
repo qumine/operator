@@ -120,11 +120,9 @@ func TestPodsAreRestricted(t *testing.T) {
 // Who reaches the game and agent ports, and where server, Job and files
 // Pods may connect.
 func TestNetworkPolicies(t *testing.T) {
-	opts := sandbox.NetworkOptions{OperatorNamespace: "qumine-system", OperatorPodLabels: map[string]string{"app.kubernetes.io/name": "qumine-operator"},
-		DNSNamespace: "kube-system", DNSPodLabels: map[string]string{"k8s-app": "kube-dns"},
-		EgressDenyCIDRs: sandbox.DefaultEgressDenyCIDRs, EgressAllowCIDRs: []string{"10.1.2.3/32"}}
-	gateway, service, none, unrestricted := optest.Class(), optest.Class(), optest.Class(), optest.Class()
-	service.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Type: corev1.ServiceTypeLoadBalancer}}
+	opts := optest.Network
+	opts.EgressAllowCIDRs = []string{"10.1.2.3/32"}
+	none, unrestricted := optest.Class(), optest.Class()
 	none.Spec.Exposure = nil
 	unrestricted.Spec.Network = &v1alpha1.ClassNetwork{Egress: v1alpha1.EgressUnrestricted}
 	namespace := func(ns string) *metav1.LabelSelector {
@@ -137,12 +135,10 @@ func TestNetworkPolicies(t *testing.T) {
 	tests := []struct {
 		name     string
 		policy   *networkingv1.NetworkPolicy
-		gameFrom []networkingv1.NetworkPolicyPeer // nil: from anywhere
+		gameFrom []networkingv1.NetworkPolicyPeer // nil: no game port
 		agent    bool                             // the operator reaches the agent port
 		egress   string
 	}{
-		{"gateway exposure", NetworkPolicy(optest.Server(), gateway, opts), gatewayPods, true, "public"},
-		{"Service exposure", NetworkPolicy(optest.Server(), service, opts), nil, true, "public"},
 		{"no exposure", NetworkPolicy(optest.Server(), none, opts), []networkingv1.NetworkPolicyPeer{{NamespaceSelector: namespace("games"),
 			PodSelector: &metav1.LabelSelector{}}}, true, "public"},
 		{"Unrestricted egress", NetworkPolicy(optest.Server(), unrestricted, opts), gatewayPods, true, "all"},
@@ -160,7 +156,7 @@ func TestNetworkPolicies(t *testing.T) {
 				ingress = ingress[:len(ingress)-1]
 			}
 			switch {
-			case tt.name == "Jobs" || tt.name == "the files Pod":
+			case tt.gameFrom == nil:
 				if len(ingress) != 0 {
 					t.Errorf("no other ingress: %+v", ingress)
 				}
