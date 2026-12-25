@@ -418,8 +418,8 @@ type Access struct {
 	Allowlist *Allowlist `json:"allowlist,omitempty"`
 	// Generation is the MinecraftServer's metadata.generation when the
 	// access content last changed. The runtime re-asserts the lists when it
-	// changes and leaves in-game changes standing otherwise; 0 (an older
-	// operator) means "re-assert on any change".
+	// changes and leaves in-game changes standing otherwise; 0 (the
+	// standalone chart) means "re-assert on any change".
 	Generation int64 `json:"generation,omitempty"`
 }
 
@@ -446,8 +446,8 @@ type Player struct {
 }
 
 // The lists repeat the CEL rules on the qumine.io/v1alpha1 ServerProperty
-// and SystemProperty, which cannot refer to Go; a test checks that both hold
-// the same names.
+// and SystemProperty, which cannot refer to Go. A test in the operator
+// repository checks its copy against the CEL rules.
 var (
 	reservedProperties = []string{
 		"server-ip", "server-port", "enable-rcon", "enable-query", "enable-jmx-monitoring",
@@ -527,11 +527,11 @@ const MaxConfigPathLength = 128
 
 // ConfigPathAllowed reports whether a ConfigFile may name path in format:
 // the CEL rules on the qumine.io/v1alpha1 ConfigFile, repeated for the
-// runtime, which checks again before it writes (a test checks both agree).
-// A path is relative to the data directory, under plugins/ or config/, with
-// segments that start with a letter, digit, "_" or "-" (so no "." or ".."
-// and no hidden files), ends in the format's extension, and is not a file
-// the runtime manages.
+// runtime, which checks again before it writes. A test in the operator
+// repository checks its copy against the CEL rules. A path is relative to
+// the data directory, under plugins/ or config/, with segments that start
+// with a letter, digit, "_" or "-" (so no "." or ".." and no hidden files),
+// ends in the format's extension, and is not a file the runtime manages.
 func ConfigPathAllowed(path string, format ConfigFormat) bool {
 	return len(path) <= MaxConfigPathLength && configPathPattern.MatchString(path) &&
 		slices.ContainsFunc(configExtensions[format], func(ext string) bool { return strings.HasSuffix(path, ext) }) &&

@@ -4,7 +4,9 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-Upgrade to manage players, settings and Bedrock on Pumpkin. **If you run Pumpkin, apply the catalog from the next Server release first.** With `proxyProtocol: V2` on the class, Pumpkin servers from 26.4 get a PROXY header from their next start, and older native images refuse to start with it. Remove the flags named below from `extraArgs`, and update the CRDs before the controller. Existing worlds need no migration, and upgrading Operator restarts no running server.
+## 0.10.0 · 2026-12-25
+
+Upgrade to manage players, settings and Bedrock on Pumpkin. **If you run Pumpkin, apply the catalog from Server v0.6.0 or later first.** With `proxyProtocol: V2` on the class, Pumpkin servers from 26.4 get a PROXY header from their next start, and older native images refuse to start with it. Remove the flags named below from `extraArgs`, and update the CRDs before the controller. Existing worlds need no migration, and upgrading Operator restarts no running server.
 
 - Pumpkin servers accept [`spec.access`](docs/access.md). `status.access` reports operators and players changed in game, and those from before, once `spec.access` lists something.
 - `spec.properties` on Pumpkin sets [`pumpkin.toml` by dotted key](docs/software.md#pumpkin), such as `networking.java.view_distance`.
