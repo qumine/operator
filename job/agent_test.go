@@ -29,6 +29,6 @@ func TestJobPodSettingsWithoutStatefulSet(t *testing.T) {
 	s, err := PodSettingsFor(t.Context(), c, optest.Server(), class, workload.Volume{})
 	if err != nil || s.PullSecret != "qumine-pull-private" || s.RuntimeClassName != "gvisor" ||
 		s.NodeSelector[corev1.LabelTopologyZone] != "zone-a" || !reflect.DeepEqual(s.Tolerations, tolerations) {
-		t.Errorf("jobPodSettings = %+v, %v", s, err)
+		t.Errorf("PodSettingsFor = %+v, %v", s, err)
 	}
 }
