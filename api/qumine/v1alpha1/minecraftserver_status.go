@@ -615,8 +615,10 @@ type PlayersStatus struct {
 // StorageStatus reports the data volume.
 type StorageStatus struct {
 	// claimName is the PersistentVolumeClaim of the data volume. It has no
-	// owner reference: the operator deletes it after the final backup is
-	// verified.
+	// owner reference, but the operator deletes it when the server is
+	// deleted. A final backup is taken first only if
+	// spec.backups.finalBackup is on, the class has a backup location and
+	// the data was initialized. Deleting the namespace can skip it.
 	// +optional
 	ClaimName ObjectName `json:"claimName,omitempty"`
 

@@ -950,8 +950,11 @@ type BackupPolicy struct {
 	// +optional
 	RequireBeforeUpdate bool `json:"requireBeforeUpdate,omitempty"`
 
-	// finalBackup takes a backup when the server is deleted. It is kept for
-	// the class's backups.finalBackupRetention. Defaults to true.
+	// finalBackup takes a backup when the server is deleted, and keeps the
+	// data volume until that backup is complete. Without a backup location in
+	// the class, or before the data was initialized, the volume is deleted
+	// without a backup. Deleting the namespace can also skip it. The backup
+	// is kept for the class's backups.finalBackupRetention. Defaults to true.
 	// +optional
 	// +kubebuilder:default=true
 	FinalBackup *bool `json:"finalBackup,omitempty"`

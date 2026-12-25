@@ -271,8 +271,11 @@ spec:
                   finalBackup:
                     default: true
                     description: |-
-                      finalBackup takes a backup when the server is deleted. It is kept for
-                      the class's backups.finalBackupRetention. Defaults to true.
+                      finalBackup takes a backup when the server is deleted, and keeps the
+                      data volume until that backup is complete. Without a backup location in
+                      the class, or before the data was initialized, the volume is deleted
+                      without a backup. Deleting the namespace can also skip it. The backup
+                      is kept for the class's backups.finalBackupRetention. Defaults to true.
                     type: boolean
                   keep:
                     default: 7
@@ -2245,8 +2248,10 @@ spec:
                   claimName:
                     description: |-
                       claimName is the PersistentVolumeClaim of the data volume. It has no
-                      owner reference: the operator deletes it after the final backup is
-                      verified.
+                      owner reference, but the operator deletes it when the server is
+                      deleted. A final backup is taken first only if
+                      spec.backups.finalBackup is on, the class has a backup location and
+                      the data was initialized. Deleting the namespace can skip it.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
