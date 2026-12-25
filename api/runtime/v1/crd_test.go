@@ -35,6 +35,15 @@ func TestReservedNamesMatchCRD(t *testing.T) {
 		}
 		return slices.Sorted(slices.Values(out))
 	}
+	pumpkin := func(re string) []string {
+		var rules apiextensionsv1.ValidationRules
+		for _, r := range spec.XValidations {
+			if strings.Contains(r.Rule, "self.properties.all(p, ") {
+				rules = append(rules, r)
+			}
+		}
+		return literals(apiextensionsv1.JSONSchemaProps{Items: &apiextensionsv1.JSONSchemaPropsOrArray{Schema: &apiextensionsv1.JSONSchemaProps{XValidations: rules}}}, re)
+	}
 	props, sysProps := spec.Properties["properties"], spec.Properties["jvm"].Properties["systemProperties"]
 	for _, tc := range []struct {
 		name        string
@@ -42,6 +51,8 @@ func TestReservedNamesMatchCRD(t *testing.T) {
 	}{
 		{"reservedProperties", literals(props, `self\.name in (\[[^\]]*\])|self\.name != ('[^']*')`), reservedProperties},
 		{"reservedPropertyPrefixes", literals(props, `self\.name\.startsWith\(('[^']*')\)`), reservedPropertyPrefixes},
+		{"reservedPumpkinProperties", pumpkin(`p\.name in (\[[^\]]*\])`), reservedPumpkinProperties},
+		{"reservedPumpkinPropertyPrefixes", pumpkin(`p\.name\.startsWith\(('[^']*')\)`), reservedPumpkinPropertyPrefixes},
 		{"reservedSystemPropertyPrefixes", literals(sysProps, `(\[[^\]]*\])\.exists\(p, self\.name\.lowerAscii\(\)\.startsWith\(p\)\)`), reservedSystemPropertyPrefixes},
 		{"reservedSystemPropertySubstrings", literals(sysProps, `self\.name\.lowerAscii\(\)\.contains\(('[^']*')\)`), reservedSystemPropertySubstrings},
 	} {

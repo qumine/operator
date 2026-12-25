@@ -32,6 +32,10 @@ bedrockPacks:
 
 Back up Bedrock offline. Include the activation files in the world and the agent's archived pack bytes under `.qumine`. For Geyser on a Java server use `spec.bedrock` instead.
 
+## Pumpkin
+
+Set `spec.bedrock: {}` on a Pumpkin server to open its own Bedrock listener at the next start. No Geyser runs, and `geyserURL` is refused. Routing, `BedrockPublished` and `BedrockReady` work as for Geyser, and one hostname serves both editions. Names of Bedrock players start with a dot. Behind a gateway, Bedrock players share the gateway's address, so don't ban one by IP.
+
 ## Connecting through Gateway
 
 For [Gateway routing](https://gateway.qumine.io/docs/bedrock/), set `spec.exposure.gateway.bedrockSectionName` to use a listener on the Java Gateway. To scale Java separately, use `bedrockParentRef` instead, which needs Operator v0.3.0 or later with its CRDs. Both listeners must allow routes from the world’s namespace.

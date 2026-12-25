@@ -108,6 +108,39 @@ func TestMinecraftServerExtensionsValid(t *testing.T) {
 	}))
 }
 
+// pumpkin turns validServer into a Pumpkin server, which keeps its access.
+func pumpkin(o map[string]any) {
+	set(o, map[string]any{"type": "Pumpkin", "version": "26.4"}, "spec", "software")
+	for _, f := range []string{"addons", "configs", "jvm", "properties"} {
+		unstructured.RemoveNestedField(o, "spec", f)
+	}
+}
+
+func pumpkinProperty(names ...string) func(map[string]any) {
+	return func(o map[string]any) {
+		pumpkin(o)
+		var props []any
+		for _, n := range names {
+			props = append(props, map[string]any{"name": n, "value": "1"})
+		}
+		set(o, props, "spec", "properties")
+	}
+}
+
+func TestPumpkinServer(t *testing.T) {
+	names := []string{"networking.java.view_distance", "spawn_protection", "pvp.enabled"}
+	for i := len(names); i < 64; i++ {
+		names = append(names, fmt.Sprintf("commands.overrides.command_%d.permission_level", i))
+	}
+	u := mustCreate(t, variant(t, validServer, "srv-pumpkin", func(o map[string]any) {
+		pumpkinProperty(names...)(o)
+		set(o, map[string]any{}, "spec", "bedrock")
+	}))
+	if ops, _, _ := unstructured.NestedSlice(u.Object, "spec", "access", "operators"); len(ops) == 0 {
+		t.Error("Pumpkin lost its operators")
+	}
+}
+
 func TestMinecraftServerExtensionsInvalid(t *testing.T) {
 	ports := func(p ...any) func(map[string]any) {
 		return func(o map[string]any) { set(o, p, "spec", "ports") }
@@ -170,6 +203,13 @@ func TestMinecraftServerExtensionsInvalid(t *testing.T) {
 			set(o, "Pumpkin", "spec", "software", "type")
 			set(o, map[string]any{"heapPercentage": int64(60)}, "spec", "jvm")
 		}, "have no JVM"},
+		{"Pumpkin with a Geyser build", func(o map[string]any) {
+			pumpkin(o)
+			set(o, map[string]any{"geyserURL": "https://download.geysermc.org/v2/projects/geyser/versions/2.9.0/builds/1/downloads/standalone", "geyserChecksum": "sha256:" + strings.Repeat("a", 64)}, "spec", "bedrock")
+		}, "Pumpkin serves Bedrock players itself"},
+		{"Pumpkin sign-in", pumpkinProperty("networking.java.online_mode"), "is managed by the operator"},
+		{"Pumpkin forwarding", pumpkinProperty("networking.proxy.velocity.enabled"), "is managed by the operator"},
+		{"Pumpkin key with an empty segment", pumpkinProperty("networking..java"), "is a dotted pumpkin.toml key"},
 		{"unknown format", configs(configFile("config/a.toml", "TOML", "a", "1")), "spec.configs[0].format: Unsupported value"},
 		{"no keys", configs(configFile("config/a.yml", "YAML")), "spec.configs[0].set"},
 		{"HOCON nested key", configs(configFile("config/a.conf", "HOCON", "webserver.port", "1")), "HOCON keys must be top-level keys, without dots"},

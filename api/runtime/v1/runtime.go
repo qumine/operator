@@ -36,9 +36,9 @@ const (
 	GamePort = 25565
 	// AgentPort is where the agent's HTTP API listens.
 	AgentPort = 8080
-	// BedrockPort is the Bedrock Dedicated Server port. A translator (Geyser)
-	// listens when the server has spec.bedrock: signaling over TCP and
-	// NetherNet (WebRTC) media over UDP.
+	// BedrockPort is the Bedrock Dedicated Server port. With spec.bedrock a
+	// translator (Geyser) listens there, or Pumpkin itself: signaling over
+	// TCP and NetherNet (WebRTC) media over UDP.
 	BedrockPort = 19132
 )
 
@@ -191,7 +191,13 @@ type Software struct {
 // header. The agent and the route must agree on the very first byte.
 var legacyPaper = regexp.MustCompile(`^1\.([0-9]|1[0-7])(\.|$)`)
 
+// Pumpkin parses a PROXY header since its releases for Minecraft 26.4.
+var legacyPumpkin = regexp.MustCompile(`^(1|26\.[0-3])(\.|$)`)
+
 func (s Software) SupportsProxyV2() bool {
+	if s.Type == SoftwarePumpkin {
+		return !legacyPumpkin.MatchString(s.Version)
+	}
 	return s.Type.PaperLike() && !legacyPaper.MatchString(s.Version)
 }
 
@@ -213,8 +219,13 @@ type ServerConfig struct {
 	WorldPolicy  WorldPolicy `json:"worldPolicy,omitempty"`
 	Software     Software    `json:"software"`
 	Game         Game        `json:"game"`
-	Properties   []Property  `json:"properties,omitempty"`
-	Addons       []Addon     `json:"addons,omitempty"`
+	// Properties are server.properties entries, or for Pumpkin the settings
+	// of pumpkin.toml by their dotted key (see PumpkinPropertyName).
+	Properties []Property `json:"properties,omitempty"`
+	// Bedrock opens Pumpkin's own listener for Bedrock Edition. Other Java
+	// servers have a translator beside them, which the runtime config omits.
+	Bedrock bool    `json:"bedrock,omitempty"`
+	Addons  []Addon `json:"addons,omitempty"`
 	// Modpack is a Java modpack the runtime installs, on Fabric, Quilt, Forge and
 	// NeoForge only.
 	Modpack *Modpack `json:"modpack,omitempty"`
@@ -458,6 +469,36 @@ var (
 func ReservedProperty(name string) bool {
 	return slices.Contains(reservedProperties, name) ||
 		slices.ContainsFunc(reservedPropertyPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
+}
+
+// The Pumpkin lists repeat the CEL rule on spec.properties, as above.
+var (
+	pumpkinPropertyName       = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
+	reservedPumpkinProperties = []string{
+		"seed", "default_level_name", "default_difficulty", "default_gamemode", "white_list", "enforce_whitelist",
+		"accepts_transfers", "world.chunk.type", "commands.use_console", "commands.use_tty",
+		"networking.java.enabled", "networking.java.address", "networking.java.encryption",
+		"networking.java.online_mode", "networking.java.max_players", "networking.java.motd",
+		"networking.bedrock.enabled", "networking.bedrock.online_mode", "networking.bedrock.max_players",
+		"networking.bedrock.motd", "networking.bedrock.username_prefix", "networking.bedrock.replace_username_spaces",
+	}
+	reservedPumpkinPropertyPrefixes = []string{
+		"networking.java.authentication.", "networking.bedrock.authentication.", "networking.bedrock.nethernet.",
+		"networking.proxy.", "networking.query.", "networking.management.", "networking.lan_broadcast.",
+		"logging.", "telemetry.", "update_checker.",
+	}
+)
+
+// PumpkinPropertyName reports whether name is a dotted pumpkin.toml key,
+// such as networking.java.view_distance.
+func PumpkinPropertyName(name string) bool { return pumpkinPropertyName.MatchString(name) }
+
+// ReservedPumpkinProperty is ReservedProperty for pumpkin.toml: listeners,
+// sign-in, proxies and logging, what a typed field sets, and the chunk
+// format, as Pumpkin would generate an existing world anew in another one.
+func ReservedPumpkinProperty(name string) bool {
+	return ReservedProperty(name) || slices.Contains(reservedPumpkinProperties, name) ||
+		slices.ContainsFunc(reservedPumpkinPropertyPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 // ReservedSystemProperty reports whether a JVM system property is managed by

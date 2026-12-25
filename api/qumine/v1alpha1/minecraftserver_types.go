@@ -114,10 +114,13 @@ type MinecraftServer struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.modpack) || !has(self.modpack.format) || self.modpack.format != 'ServerZip' || (has(self.software.loaderVersion) && !(self.software.loaderVersion in ['latest', 'recommended']))`,message="ServerZip requires an exact software.loaderVersion"
 // +kubebuilder:validation:XValidation:rule=`!has(self.bootstrap) || has(oldSelf.bootstrap)`,message="bootstrap can only be set when the server is created. Use a MinecraftRestore to replace the data of an existing server"
 // +kubebuilder:validation:XValidation:rule=`(!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports) || self.ports.all(p, p.port != 19132)`,message="port 19132 is reserved when Bedrock is enabled"
-// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || (!has(self.bedrock) && !has(self.access) && (!has(self.addons) || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))`,message="native servers manage their own access and cannot use Geyser or Java addons and configs"
+// +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || ((!has(self.addons) || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))`,message="native servers cannot use Java addons and configs"
+// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || (!has(self.bedrock) && !has(self.access))`,message="Bedrock Dedicated Server manages its own access and cannot use Geyser"
+// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.bedrock) || !has(self.bedrock.geyserURL)`,message="Pumpkin serves Bedrock players itself. Leave geyserURL and geyserChecksum out"
 // +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore) || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode != 'Spectator'))`,message="Bedrock supports Survival, Creative and Adventure as default modes and cannot create hardcore worlds"
-// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || size(self.properties)==0`,message="Pumpkin uses pumpkin.toml instead of server.properties"
+// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || self.properties.all(p, !(p.name in ['seed', 'default_level_name', 'default_difficulty', 'default_gamemode', 'white_list', 'enforce_whitelist', 'accepts_transfers', 'world.chunk.type', 'commands.use_console', 'commands.use_tty', 'networking.java.enabled', 'networking.java.address', 'networking.java.encryption', 'networking.java.online_mode', 'networking.java.max_players', 'networking.java.motd', 'networking.bedrock.enabled', 'networking.bedrock.online_mode', 'networking.bedrock.max_players', 'networking.bedrock.motd', 'networking.bedrock.username_prefix', 'networking.bedrock.replace_username_spaces']) && !p.name.startsWith('networking.java.authentication.') && !p.name.startsWith('networking.bedrock.authentication.') && !p.name.startsWith('networking.bedrock.nethernet.') && !p.name.startsWith('networking.proxy.') && !p.name.startsWith('networking.query.') && !p.name.startsWith('networking.management.') && !p.name.startsWith('networking.lan_broadcast.') && !p.name.startsWith('logging.') && !p.name.startsWith('telemetry.') && !p.name.startsWith('update_checker.'))`,message="a Pumpkin property is managed by the operator or by a typed field"
+// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || self.properties.all(p, p.name.matches('^[a-z0-9_-]+([.][a-z0-9_-]+)*$'))`,message="a Pumpkin property is a dotted pumpkin.toml key, such as networking.java.view_distance"
 // +kubebuilder:validation:XValidation:rule=`!has(self.voiceChat) || !self.voiceChat || (!(self.software.type in ['Bedrock','Pumpkin','Vanilla']) && (!has(self.ports) || self.ports.all(p, p.port != 24454 && p.port != 24455 && p.name != 'voice-reg' && p.name != 'voice-udp')))`,message="shared voice requires plugin or mod software and reserves ports 24454 and 24455"
 type MinecraftServerSpec struct {
 	// voiceChat enables the internal Simple Voice Chat relay. Requires
@@ -211,7 +214,9 @@ type MinecraftServerSpec struct {
 	// properties are additional server.properties entries, at most 64. Keys
 	// covered by a typed field, or managed by the operator (ports, RCON,
 	// query, the management server, transfers and world location), are
-	// rejected.
+	// rejected. On Pumpkin they set pumpkin.toml by dotted key, such as
+	// networking.java.view_distance, and a removed one returns to Pumpkin's
+	// default at the next start.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -283,7 +288,8 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:XValidation:rule=`self.map(f, f.set.map(k, k.value.size()).sum()).sum() <= 1024`,message="config values may have at most 1024 characters in all"
 	Configs []ConfigFile `json:"configs,omitempty"`
 
-	// bedrock starts a Geyser Standalone sidecar on a Java server.
+	// bedrock starts a Geyser Standalone sidecar on a Java server. Pumpkin
+	// opens its own Bedrock listener instead, without a sidecar.
 	// The operator publishes TCP and UDP 19132 through the class's
 	// Bedrock listener or LoadBalancer. Native Bedrock omits this field.
 	// +optional
@@ -608,7 +614,7 @@ type ServerProperty struct {
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
-	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]*$`
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9._-]*$`
 	Name string `json:"name"`
 
 	// value of the property. Backslashes and non-ASCII characters are kept
@@ -826,7 +832,8 @@ type BlueMap struct {
 	AcceptDownload bool `json:"acceptDownload"`
 }
 
-// Bedrock starts a private Geyser Standalone process alongside Java.
+// Bedrock starts a private Geyser Standalone process alongside Java, or
+// Pumpkin's own listener, which takes neither field.
 // Omit both fields to use the server image's verified default.
 // +kubebuilder:validation:XValidation:rule="has(self.geyserURL) == has(self.geyserChecksum)",message="set geyserURL and geyserChecksum together"
 type Bedrock struct {

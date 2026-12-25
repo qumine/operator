@@ -4,7 +4,7 @@
 
 Each `MinecraftRuntimeCatalog` entry names a game, version, world data version and image digest. Mod loaders also pin `loaderVersion`. The same digest can serve several games. The effective Pod config includes the game selection so changing it still follows the update policy. For a shared download cache, [configure the operator chart](helm.md#runtime-downloads).
 
-Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565. The operator keeps both on offline backups. Native servers take no JVM settings or Java addons. The optional [`spec.bedrock` translator](bedrock.md#bedrock-players-on-java) is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
+Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565, and [Bedrock clients](bedrock.md#pumpkin) when you ask for it. The operator keeps both on offline backups. Native servers take no JVM settings or Java addons. The optional [`spec.bedrock` translator](bedrock.md#bedrock-players-on-java) is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
 
 ## Java heap sizing
 
@@ -102,4 +102,17 @@ Inspect a pending update with the following command.
 ```sh
 kubectl -n default get minecraftserver survival \
   -o jsonpath='{range .status.conditions[?(@.type=="UpdatePending")]}{.reason}{"  "}{.message}{"\n"}{end}'
+```
+
+## Pumpkin
+
+On Pumpkin, `spec.properties` are settings of `pumpkin.toml` by their dotted key. They apply at the next start, and a removed one returns to Pumpkin's default. The API refuses keys the runtime manages, such as listeners, sign-in and proxies. See [how the agent applies them](https://server.qumine.io/docs/runtime/#pumpkin).
+
+```yaml
+# MinecraftServer.spec
+properties:
+  - name: networking.java.view_distance
+    value: "10"
+  - name: pvp.enabled
+    value: "false"
 ```

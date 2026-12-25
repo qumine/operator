@@ -306,7 +306,8 @@ spec:
                 type: object
               bedrock:
                 description: |-
-                  bedrock starts a Geyser Standalone sidecar on a Java server.
+                  bedrock starts a Geyser Standalone sidecar on a Java server. Pumpkin
+                  opens its own Bedrock listener instead, without a sidecar.
                   The operator publishes TCP and UDP 19132 through the class's
                   Bedrock listener or LoadBalancer. Native Bedrock omits this field.
                 properties:
@@ -1055,7 +1056,9 @@ spec:
                   properties are additional server.properties entries, at most 64. Keys
                   covered by a typed field, or managed by the operator (ports, RCON,
                   query, the management server, transfers and world location), are
-                  rejected.
+                  rejected. On Pumpkin they set pumpkin.toml by dotted key, such as
+                  networking.java.view_distance, and a removed one returns to Pumpkin's
+                  default at the next start.
                 items:
                   description: |-
                     ServerProperty is a single server.properties entry. Reserved keys are
@@ -1071,7 +1074,7 @@ spec:
                       description: name of the property, for example "spawn-protection".
                       maxLength: 64
                       minLength: 1
-                      pattern: ^[a-z0-9][a-z0-9.-]*$
+                      pattern: ^[a-z0-9][a-z0-9._-]*$
                       type: string
                     value:
                       description: |-
@@ -1471,11 +1474,15 @@ spec:
             - message: port 19132 is reserved when Bedrock is enabled
               rule: (!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports)
                 || self.ports.all(p, p.port != 19132)
-            - message: native servers manage their own access and cannot use Geyser
-                or Java addons and configs
-              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || (!has(self.bedrock)
-                && !has(self.access) && (!has(self.addons) || size(self.addons)==0)
-                && (!has(self.configs) || size(self.configs)==0))'
+            - message: native servers cannot use Java addons and configs
+              rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || ((!has(self.addons)
+                || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))'
+            - message: Bedrock Dedicated Server manages its own access and cannot
+                use Geyser
+              rule: self.software.type != 'Bedrock' || (!has(self.bedrock) && !has(self.access))
+            - message: Pumpkin serves Bedrock players itself. Leave geyserURL and
+                geyserChecksum out
+              rule: self.software.type != 'Pumpkin' || !has(self.bedrock) || !has(self.bedrock.geyserURL)
             - message: Bedrock and Pumpkin have no JVM settings to override
               rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || ((!has(self.jvm.heapPercentage)
                 || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector ==
@@ -1486,8 +1493,24 @@ spec:
               rule: self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore)
                 || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode
                 != 'Spectator'))
-            - message: Pumpkin uses pumpkin.toml instead of server.properties
-              rule: self.software.type != 'Pumpkin' || !has(self.properties) || size(self.properties)==0
+            - message: a Pumpkin property is managed by the operator or by a typed
+                field
+              rule: self.software.type != 'Pumpkin' || !has(self.properties) || self.properties.all(p,
+                !(p.name in ['seed', 'default_level_name', 'default_difficulty', 'default_gamemode',
+                'white_list', 'enforce_whitelist', 'accepts_transfers', 'world.chunk.type',
+                'commands.use_console', 'commands.use_tty', 'networking.java.enabled',
+                'networking.java.address', 'networking.java.encryption', 'networking.java.online_mode',
+                'networking.java.max_players', 'networking.java.motd', 'networking.bedrock.enabled',
+                'networking.bedrock.online_mode', 'networking.bedrock.max_players',
+                'networking.bedrock.motd', 'networking.bedrock.username_prefix', 'networking.bedrock.replace_username_spaces'])
+                && !p.name.startsWith('networking.java.authentication.') && !p.name.startsWith('networking.bedrock.authentication.')
+                && !p.name.startsWith('networking.bedrock.nethernet.') && !p.name.startsWith('networking.proxy.')
+                && !p.name.startsWith('networking.query.') && !p.name.startsWith('networking.management.')
+                && !p.name.startsWith('networking.lan_broadcast.') && !p.name.startsWith('logging.')
+                && !p.name.startsWith('telemetry.') && !p.name.startsWith('update_checker.'))
+            - message: a Pumpkin property is a dotted pumpkin.toml key, such as networking.java.view_distance
+              rule: self.software.type != 'Pumpkin' || !has(self.properties) || self.properties.all(p,
+                p.name.matches('^[a-z0-9_-]+([.][a-z0-9_-]+)*$'))
             - message: shared voice requires plugin or mod software and reserves ports
                 24454 and 24455
               rule: '!has(self.voiceChat) || !self.voiceChat || (!(self.software.type

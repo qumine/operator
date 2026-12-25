@@ -73,9 +73,19 @@ func sidecarURL(pod *corev1.Pod, container string, port int, path string) string
 	return "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(port)) + path
 }
 
-// geyserURL is the server card, which a Bedrock client's list asks for.
+// geyserURL is the server card, which a Bedrock client's list asks for: from
+// the Geyser sidecar, or from Pumpkin itself.
 func geyserURL(pod *corev1.Pod) string {
-	return sidecarURL(pod, "geyser", runtimev1.BedrockPort, "/v1/join")
+	container := "geyser"
+	if slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool {
+		has := func(name string) bool {
+			return slices.ContainsFunc(c.Ports, func(p corev1.ContainerPort) bool { return p.Name == name })
+		}
+		return c.Name == "server" && has(javaPortName) && has(bedrockPortName)
+	}) {
+		container = "server"
+	}
+	return sidecarURL(pod, container, runtimev1.BedrockPort, "/v1/join")
 }
 
 var sidecarClient = &http.Client{
@@ -120,9 +130,16 @@ func (b *statusBuilder) bedrockReady() {
 		return
 	}
 	ready := meta.FindStatusCondition(b.next.Conditions, v1alpha1.ServerConditionReady)
+	pumpkin := b.srv.Spec.Software.Type == v1alpha1.SoftwarePumpkin
 	switch {
 	case ready.Status != metav1.ConditionTrue:
 		b.setCondition(typ, metav1.ConditionFalse, ready.Reason, ready.Message)
+	case !b.geyser.checked && pumpkin:
+		b.setCondition(typ, metav1.ConditionUnknown, "BedrockCheckPending", "waiting for the first check of Pumpkin's Bedrock listener")
+	case !b.geyser.ready && pumpkin:
+		b.setCondition(typ, metav1.ConditionFalse, "BedrockUnavailable", "Pumpkin does not answer Bedrock clients; Java players are not affected. Restart the server if spec.bedrock was just set, else check its log")
+	case pumpkin:
+		b.setCondition(typ, metav1.ConditionTrue, reasonReady, "Pumpkin answers Bedrock clients")
 	case !b.geyser.checked:
 		b.setCondition(typ, metav1.ConditionUnknown, "GeyserCheckPending", "waiting for the first check of Geyser")
 	case !b.geyser.ready:
