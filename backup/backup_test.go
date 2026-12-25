@@ -42,10 +42,8 @@ func TestBackupWaitsForADrain(t *testing.T) {
 	}
 }
 
-// The newest world format known decides what may open a world: a capture
-// of a stopped volume records the volume's world, not a runtime applied
-// while it stayed stopped, and a restore checks the world found in the
-// archive even when the backup recorded an older one.
+// A capture of a stopped volume records the volume's world, not a runtime
+// applied while it stayed stopped.
 func TestNewestWorldFormatDecides(t *testing.T) {
 	captures := []struct {
 		name    string

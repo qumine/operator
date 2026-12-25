@@ -325,10 +325,8 @@ func TestFailedRestoreKeepsItsReason(t *testing.T) {
 	}
 }
 
-// The newest world format known decides what may open a world: a capture
-// of a stopped volume records the volume's world, not a runtime applied
-// while it stayed stopped, and a restore checks the world found in the
-// archive even when the backup recorded an older one.
+// A restore checks the world found in the archive, even when the backup
+// recorded an older one.
 func TestNewestWorldFormatDecides(t *testing.T) {
 	t.Run("a restore from a backup that recorded an older world", func(t *testing.T) {
 		srv, rs, objs := restoreObjects(t)
