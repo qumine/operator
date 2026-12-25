@@ -31,8 +31,8 @@ import (
 const (
 	defaultMaxPlayers      = 20
 	defaultIdleTimeout     = 15 * time.Minute
-	DefaultStopGracePeriod = 2 * time.Minute
-	DefaultStartupTimeout  = 10 * time.Minute
+	defaultStopGracePeriod = 2 * time.Minute
+	defaultStartupTimeout  = 10 * time.Minute
 	defaultTimeZone        = "UTC"
 )
 
@@ -506,11 +506,27 @@ func configsOf(files []v1alpha1.ConfigFile) []runtimev1.ConfigFile {
 	return out
 }
 
+// StopGracePeriod bounds how long a server of class may take to stop.
+func StopGracePeriod(class *v1alpha1.MinecraftServerClass) time.Duration {
+	if lc := class.Spec.Lifecycle; lc != nil && lc.StopGracePeriod != nil {
+		return lc.StopGracePeriod.Duration
+	}
+	return defaultStopGracePeriod
+}
+
+// StartupTimeout bounds how long a server of class may take to become ready.
+func StartupTimeout(class *v1alpha1.MinecraftServerClass) time.Duration {
+	if lc := class.Spec.Lifecycle; lc != nil && lc.StartupTimeout != nil {
+		return lc.StartupTimeout.Duration
+	}
+	return defaultStartupTimeout
+}
+
 func podSettings(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, pullSecret string) PodSettings {
 	p := PodSettings{
 		Memory: defaultMemory, CPU: defaultCPU, EphemeralStorage: defaultEphemeralStorage,
-		StopGracePeriodSeconds: int64(DefaultStopGracePeriod.Seconds()),
-		StartupTimeoutSeconds:  int64(DefaultStartupTimeout.Seconds()),
+		StopGracePeriodSeconds: int64(StopGracePeriod(class).Seconds()),
+		StartupTimeoutSeconds:  int64(StartupTimeout(class).Seconds()),
 		ImagePullSecret:        pullSecret,
 	}
 	if res := srv.Spec.Resources; res != nil {
@@ -532,14 +548,6 @@ func podSettings(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 		}
 		if pl.PriorityClassName != nil {
 			p.PriorityClassName = string(*pl.PriorityClassName)
-		}
-	}
-	if lc := class.Spec.Lifecycle; lc != nil {
-		if lc.StopGracePeriod != nil {
-			p.StopGracePeriodSeconds = int64(lc.StopGracePeriod.Seconds())
-		}
-		if lc.StartupTimeout != nil {
-			p.StartupTimeoutSeconds = int64(lc.StartupTimeout.Seconds())
 		}
 	}
 	return p

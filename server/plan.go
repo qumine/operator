@@ -22,18 +22,7 @@ const overdueGrace = time.Hour
 const maxHold = 5 * time.Minute
 
 func holdTimeout(class *v1alpha1.MinecraftServerClass) time.Duration {
-	d := resolve.DefaultStartupTimeout
-	if lc := class.Spec.Lifecycle; lc != nil && lc.StartupTimeout != nil {
-		d = lc.StartupTimeout.Duration
-	}
-	return min(d, maxHold)
-}
-
-func stopGracePeriod(class *v1alpha1.MinecraftServerClass) time.Duration {
-	if lc := class.Spec.Lifecycle; lc != nil && lc.StopGracePeriod != nil {
-		return lc.StopGracePeriod.Duration
-	}
-	return resolve.DefaultStopGracePeriod
+	return min(resolve.StartupTimeout(class), maxHold)
 }
 
 // The BeforeUpdate backup an update waits for.
