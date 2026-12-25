@@ -24,7 +24,10 @@ const gatewayNameLabel = "gateway.networking.k8s.io/gateway-name"
 // from the server's namespace (no exposure); the published spec.ports from
 // anywhere when the class publishes them and from the namespace otherwise;
 // ports with appProtocol http from the namespace and the operator, whose
-// proxy forwards to them; and the agent port from the operator only.
+// proxy forwards to them; the voice bridge from the gateway's Pods, with
+// spec.voiceChat; the metrics port from the scraping Pods of
+// ServerMetricsNamespace, when set; Geyser's port from the operator too, for
+// BedrockReady; and the agent port from the operator only.
 func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
 	game := networkingv1.NetworkPolicyIngressRule{Ports: []networkingv1.NetworkPolicyPort{sandbox.Port(runtimev1.GamePort, corev1.ProtocolTCP)}}
 	if nativeBedrock(srv) {

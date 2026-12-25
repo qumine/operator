@@ -58,7 +58,6 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	srv, obs, st, plan, run := p.srv, p.obs, p.st, &p.plan, &p.run
 	*run = r.decideRun(srv, obs, p.spec, stopGracePeriod(obs.class), p.agentCapturing)
 	if p.captureHeld && run.replicas > 0 {
-		// A Job reads the volume; a start (a wake) waits for it.
 		p.wait("waiting for the backup to release the data volume")
 	}
 	if run.persistWakeFirst {

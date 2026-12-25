@@ -131,8 +131,6 @@ func newRunDecider(srv *v1alpha1.MinecraftServer, obs *observed, p resolve.Resul
 		// Under OnRequest the gateway neither counts joins nor holds them. A
 		// count from before the policy changed must not wake the server either.
 		onJoin: srv.Spec.WakePolicy != v1alpha1.WakeOnRequest,
-		// An in-game /stop restarts the container, so its Pod is not ready when
-		// the exit shows.
 		// Some distributions exit zero on invalid configuration. Until a
 		// replacement accepts players, this is a startup failure, not /stop.
 		exited: srv.Status.Upgrade == nil && len(p.Hostnames) > 0 && cleanExit(srv, obs.pod),
@@ -270,6 +268,8 @@ func (r *Reconciler) awake(s *runDecider) {
 	if s.sleepNew && s.sleepOnRequest() {
 		return
 	}
+	// The exit of an in-game /stop shows while the restarted container is not
+	// ready yet.
 	if s.obs.route == nil || !s.exited && !workload.Ready(s.obs.pod) {
 		return
 	}

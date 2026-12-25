@@ -177,7 +177,6 @@ func bedrockPodFor(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 		{Name: "GEYSER_BEDROCK_SIGNALING_MODE", Value: "builtin"},
 		{Name: "GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY", Value: "false"},
 	}
-	// Keep signing keys per world. Pure Vanilla always uses online mode.
 	if pin := srv.Spec.Bedrock; pin.GeyserURL != "" || pin.GeyserChecksum != "" {
 		env = append(env, corev1.EnvVar{Name: "QUMINE_GEYSER_URL", Value: pin.GeyserURL}, corev1.EnvVar{Name: "QUMINE_GEYSER_CHECKSUM", Value: pin.GeyserChecksum})
 	}
