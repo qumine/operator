@@ -331,10 +331,6 @@ func TestRestoreFromBackup(t *testing.T) {
 		return nil
 	})
 
-	// Under foreground cascading deletion the garbage collector deletes the
-	// StatefulSet, and with it the volume annotation, while the finalizer
-	// holds the server. The final backup must still capture the restored
-	// volume, and the volume must stay until it completed.
 	// A completed manual backup has no scheduled requeue. Only its
 	// server's deletion should wake it and bound its retention.
 	manual := optest.Key(b.Name)
@@ -368,6 +364,10 @@ func TestRestoreFromBackup(t *testing.T) {
 		}
 		return nil
 	})
+	// Under foreground cascading deletion the garbage collector deletes the
+	// StatefulSet, and with it the volume annotation, while the finalizer
+	// holds the server. The final backup must still capture the restored
+	// volume, and the volume must stay until it completed.
 	if err := k8s.Delete(ctx, &appsv1.StatefulSet{Namespace: "games", Name: name}); err != nil {
 		t.Fatal(err)
 	}
