@@ -14,7 +14,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata" // time zones are validated without relying on the host
 
@@ -448,17 +447,10 @@ func jvm(in Input) runtimev1.JVM {
 	return j
 }
 
-// Keep successful IANA lookups for the lifetime of the embedded tzdata.
-// Invalid names are user input and never enter the cache.
-var validZones sync.Map
-
 func timeZone(in Input, r *Result) string {
 	tz := in.Server.Spec.TimeZone
 	if tz == "" || tz == defaultTimeZone {
 		return defaultTimeZone
-	}
-	if _, ok := validZones.Load(tz); ok {
-		return tz
 	}
 	// LoadLocation also accepts "Local" and file paths on some systems;
 	// the API pattern already rules out paths.
@@ -467,7 +459,6 @@ func timeZone(in Input, r *Result) string {
 			Message: fmt.Sprintf("unknown time zone %q", tz), EffectiveValue: defaultTimeZone})
 		return defaultTimeZone
 	}
-	validZones.Store(tz, struct{}{})
 	return tz
 }
 
