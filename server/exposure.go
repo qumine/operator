@@ -330,10 +330,7 @@ func (b *statusBuilder) listenerAddresses(bedrock bool, port int32) ([]v1alpha1.
 				conflicts = append(conflicts, string(h))
 				continue
 			}
-			addr := v1alpha1.ServerAddress{Hostname: string(h), Port: port}
-			if !slices.Contains(addresses, addr) && (!bedrock || len(addresses) < maxBedrockAddresses) {
-				addresses = append(addresses, addr)
-			}
+			addresses = append(addresses, v1alpha1.ServerAddress{Hostname: string(h), Port: port})
 		}
 		return addresses, conflicts, nil
 	}

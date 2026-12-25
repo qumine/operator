@@ -37,9 +37,6 @@ func revokedImport(volumes []corev1.Volume, class *v1alpha1.MinecraftServerClass
 
 func (p *updatePlan) contentDecision(obs *observed) (prepared, check bool) {
 	next := p.desired
-	if next == nil {
-		return false, false
-	}
 	if obs.pvc != nil {
 		receipt := obs.pvc.Annotations[workload.AnnotationPreparedSelection]
 		if receipt != "" {

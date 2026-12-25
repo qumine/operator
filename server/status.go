@@ -455,14 +455,14 @@ var runtimeReasons = map[string]bool{
 // of the server container's last exit.
 func exitReason(pod *corev1.Pod) (string, string) {
 	t := lastTermination(pod)
-	if t == nil || t.Message == "" {
+	if t == nil {
 		return "", ""
 	}
 	reason, msg, ok := strings.Cut(t.Message, ": ")
 	if !ok || !runtimeReasons[reason] {
 		return "", ""
 	}
-	return reason, kube.Truncate(msg, kube.MaxConditionMessage)
+	return reason, msg
 }
 
 func degradedReason(obs *observed, run runDecision, sched scheduleResult) (string, string) {
