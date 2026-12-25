@@ -489,12 +489,13 @@ func TestFailedSnapshotNeverCompletes(t *testing.T) {
 		expired    bool // the agent answers the resume so
 		gone       bool // the paused Pod is deleted before the resume
 		notFound   bool // the agent answers the resume 404
+		message    string
 	}{
-		{name: "a failure whose snapshot is deleted on a retry", cut: -time.Minute, deleteFail: true},
-		{name: "a cut after the pause's deadline", cut: time.Second, now: time.Hour},
-		{name: "a pause the agent's deadline ended", cut: -4 * time.Minute, now: 10 * time.Minute, expired: true},
-		{name: "a paused Pod gone before the resume", cut: -4 * time.Minute, now: 10 * time.Minute, gone: true},
-		{name: "a resume answered 404", cut: -4 * time.Minute, now: -3 * time.Minute, notFound: true},
+		{name: "a failure whose snapshot is deleted on a retry", cut: -time.Minute, deleteFail: true, message: "was not cut within"},
+		{name: "a cut after the pause's deadline", cut: time.Second, now: time.Hour, message: "was not cut within"},
+		{name: "a pause the agent's deadline ended", cut: -4 * time.Minute, now: 10 * time.Minute, expired: true, message: "own deadline"},
+		{name: "a paused Pod gone before the resume", cut: -4 * time.Minute, now: 10 * time.Minute, gone: true, message: "was gone"},
+		{name: "a resume answered 404", cut: -4 * time.Minute, now: -3 * time.Minute, notFound: true, message: "predates the pause API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -552,13 +553,8 @@ func TestFailedSnapshotNeverCompletes(t *testing.T) {
 				if b.Status.Phase != v1alpha1.OperationFailed || (b.Status.VolumeSnapshot != nil) != (tt.expired || tt.gone || tt.notFound) {
 					t.Errorf("phase %s %+v, cut %+v; want Failed", b.Status.Phase, b.Status.Conditions, b.Status.VolumeSnapshot)
 				}
-				if cond := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); tt.expired &&
-					(cond == nil || !strings.Contains(cond.Message, "own deadline")) {
-					t.Errorf("conditions %+v, want the agent's deadline named", b.Status.Conditions)
-				}
-				if cond := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); tt.gone &&
-					(cond == nil || !strings.Contains(cond.Message, "was gone")) {
-					t.Errorf("conditions %+v, want the paused process named gone", b.Status.Conditions)
+				if cond := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); cond == nil || !strings.Contains(cond.Message, tt.message) {
+					t.Errorf("conditions %+v, want %q", b.Status.Conditions, tt.message)
 				}
 				if cmds, want := fa.Sent(optest.Keyring.Token(srv)), []string{"resume"}; !tt.gone && !tt.notFound && !slices.Equal(cmds, want) ||
 					tt.gone && len(cmds) != 0 {
