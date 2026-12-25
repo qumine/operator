@@ -63,6 +63,16 @@ func drive(t *testing.T, cached, fresh client.Client, rs *v1alpha1.MinecraftRest
 	}
 }
 
+// failedFor checks that rs failed for reason, with a condition whose message
+// contains message.
+func failedFor(t *testing.T, rs *v1alpha1.MinecraftRestore, reason, message string) {
+	t.Helper()
+	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
+		c == nil || c.Reason != reason || !strings.Contains(c.Message, message) {
+		t.Errorf("phase %s %+v, want Failed: %s, saying %q", rs.Status.Phase, rs.Status.Conditions, reason, message)
+	}
+}
+
 // activeVolume is the volume the server's StatefulSet runs on.
 func activeVolume(t *testing.T, c client.Client) string {
 	t.Helper()
@@ -323,10 +333,10 @@ func TestFailedRestoreKeepsItsReason(t *testing.T) {
 	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 		t.Fatal(err)
 	}
-	if cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); !conflicted ||
-		rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonIncompatibleSoftware {
-		t.Errorf("phase %s %+v, want Failed with IncompatibleSoftware", rs.Status.Phase, rs.Status.Conditions)
+	if !conflicted {
+		t.Error("no Failed write conflicted")
 	}
+	failedFor(t, rs, v1alpha1.RestoreReasonIncompatibleSoftware, "")
 }
 
 // A restore checks the world found in the archive, even when the backup
@@ -343,9 +353,7 @@ func TestNewestWorldFormatDecides(t *testing.T) {
 	sts := optest.ServerStatefulSet(srv, "committing-data")
 	c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
 	reconcileRestore(t, c, rs)
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
-		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonDowngradeRejected, "")
 	keepsItsVolume(t, c)
 }
 
@@ -378,9 +386,7 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 	objs = append(optest.WithoutJob(objs), restoreJob, pod, sts)
 	c := fakeClient(objs...)
 	drive(t, c, fakeClient(append(objs, cm)...), rs, 1)
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
-		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonDowngradeRejected, "")
 	keepsItsVolume(t, c)
 }
 
@@ -494,10 +500,7 @@ func TestDeletingServerFailsItsRestore(t *testing.T) {
 	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil {
 		t.Fatal(err)
 	}
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-		c == nil || c.Reason != v1alpha1.RestoreReasonServerNotFound {
-		t.Errorf("restore phase %s %+v, want Failed: ServerNotFound", rs.Status.Phase, rs.Status.Conditions)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonServerNotFound, "")
 	b := optest.GetBackupFrom(t, c, final)
 	if b.Status.Phase != v1alpha1.OperationRunning || !optest.VolumeExists(t, c, "committing-data") {
 		t.Errorf("final backup phase %s %+v, volume kept %v; want it to capture the server's volume", b.Status.Phase, b.Status.Conditions,
@@ -516,9 +519,7 @@ func TestRestoreWithoutTheBackupsLocationDiscardsItsVolume(t *testing.T) {
 	rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
 	c := fakeClient(append(optest.WithoutJob(objs), b, optest.ServerStatefulSet(srv, ""))...)
 	reconcileRestore(t, c, rs)
-	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonNoBackupLocation {
-		t.Fatalf("restore status = %+v", rs.Status)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonNoBackupLocation, "")
 	if optest.VolumeExists(t, c, "committing-data-11111111") || !optest.VolumeExists(t, c, "committing-data") {
 		t.Errorf("restore volume kept %v, original kept %v", optest.VolumeExists(t, c, "committing-data-11111111"), optest.VolumeExists(t, c, "committing-data"))
 	}
@@ -587,10 +588,9 @@ func TestFirstVolumeRestores(t *testing.T) {
 			t.Fatal(err)
 		}
 		reconcileRestore(t, c, rs)
-		cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded)
-		if rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonServerNotFound ||
-			!optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("phase %s %+v, its default volume kept %v; want ServerNotFound", rs.Status.Phase, rs.Status.Conditions, optest.VolumeExists(t, c, "committing-data"))
+		failedFor(t, rs, v1alpha1.RestoreReasonServerNotFound, "")
+		if !optest.VolumeExists(t, c, "committing-data") {
+			t.Error("the server's default volume was deleted")
 		}
 	})
 }
@@ -652,9 +652,7 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 	t.Run("replaced", func(t *testing.T) {
 		rs, c := objects(t, optest.VolumeSnapshot("committing-snap", "66666666-7777-4888-8999-000000000000", ""), nil)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
-			t.Errorf("restore status = %+v", rs.Status)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonBackupUIDMismatch, "")
 		keepsItsVolume(t, c)
 		if optest.VolumeExists(t, c, "committing-data-11111111") {
 			t.Error("the restore volume was kept")
@@ -691,9 +689,7 @@ func TestSnapshotRestoreWaitsForTheVolume(t *testing.T) {
 				return nil
 			}})
 		drive(t, cached, base, rs, 1)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonBackupUIDMismatch {
-			t.Errorf("restore status = %+v", rs.Status)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonBackupUIDMismatch, "")
 		keepsItsVolume(t, base)
 	})
 	t.Run("a bound volume standing in for the restore's", func(t *testing.T) {
@@ -736,18 +732,12 @@ func TestRestoreVolumeSize(t *testing.T) {
 	t.Run("larger than the server's volume", func(t *testing.T) {
 		rs, c := objects(t, false, v1alpha1.BackupVolumeSnapshot)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-			c == nil || !strings.Contains(c.Message, "100Gi") {
-			t.Errorf("phase %s %+v; want Failed, saying the snapshot needs 100Gi", rs.Status.Phase, rs.Status.Conditions)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonDownloadFailed, "100Gi")
 	})
 	t.Run("an archive", func(t *testing.T) {
 		rs, c := objects(t, false, v1alpha1.BackupObjectStore)
 		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); rs.Status.Phase != v1alpha1.OperationFailed ||
-			c == nil || !strings.Contains(c.Message, "12Gi") {
-			t.Errorf("phase %s %+v; want Failed, saying the 6Gi archive needs 12Gi", rs.Status.Phase, rs.Status.Conditions)
-		}
+		failedFor(t, rs, v1alpha1.RestoreReasonDownloadFailed, "12Gi")
 	})
 	t.Run("a running restore", func(t *testing.T) {
 		rs, c := objects(t, true, v1alpha1.BackupVolumeSnapshot)
@@ -816,11 +806,7 @@ func TestRefusedSafetyBackupFailsTheRestore(t *testing.T) {
 	rs.Spec.SafetyBackup = new(true)
 	c := fakeClientWith(optest.RefusedBackups(), append(optest.WithoutJob(objs), optest.ServerStatefulSet(srv, "committing-data"))...)
 	reconcileRestore(t, c, rs)
-	cond := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded)
-	if rs.Status.Phase != v1alpha1.OperationFailed || cond == nil || cond.Reason != v1alpha1.RestoreReasonSafetyBackupFailed ||
-		!strings.Contains(cond.Message, "only the QuMine operator") {
-		t.Errorf("phase %s, condition %+v", rs.Status.Phase, cond)
-	}
+	failedFor(t, rs, v1alpha1.RestoreReasonSafetyBackupFailed, "only the QuMine operator")
 }
 
 // Only the operator creates BeforeRestore backups (the api's admission
