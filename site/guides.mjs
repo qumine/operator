@@ -47,11 +47,12 @@ const pages = {
   'docs/ci.md': ['ci', 'Pull request checks', 'Understand the CI and merge queue checks.'],
 };
 
-export const assets = [
-  'charts/operator/values.yaml',
-  'docs/assets/logo.png',
-  'docs/assets/operator-icon.png',
-];
+// Source files and their public paths.
+export const assets = {
+  'charts/operator/values.yaml': 'downloads/values.yaml',
+  'docs/assets/logo.png': 'images/logo.png',
+  'docs/assets/operator-icon.png': 'images/operator-icon.png',
+};
 
 function link(source, href) {
   if (/^(?:https?:|mailto:|#|\/)/.test(href)) return href;
@@ -59,9 +60,7 @@ function link(source, href) {
   const name = path.normalize(path.join(path.dirname(source), file));
   const hash = fragment ? '#' + fragment : '';
   if (pages[name]) return '/' + docSlug(pages[name][0]) + '/' + hash;
-  if (assets.includes(name)) {
-    return (name.startsWith('docs/') ? '/images/' : '/downloads/') + path.basename(name);
-  }
+  if (assets[name]) return '/' + assets[name];
   return repo + '/blob/main/' + name + hash;
 }
 
