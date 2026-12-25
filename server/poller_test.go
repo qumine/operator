@@ -109,8 +109,7 @@ func (a *crashingAgents) Status(context.Context, agent.Endpoint) (agentv1.Status
 
 // A tick counts running time only once the agent answered, and only for
 // the session its poll started for: the time between a session's last tick
-// and its stop is lost when a pass sees the stop, as it was when only passes
-// counted.
+// and its stop is lost when a pass sees the stop.
 func TestTicksNeedTheAgentsAnswer(t *testing.T) {
 	for _, c := range []struct {
 		name string
