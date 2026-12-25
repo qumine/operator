@@ -91,12 +91,10 @@ func (c *cluster) get(name string, obj client.Object, ns string) {
 	}
 }
 
-func (c *cluster) create(objs ...client.Object) {
+func (c *cluster) create(o client.Object) {
 	c.t.Helper()
-	for _, o := range objs {
-		if err := c.Create(c.t.Context(), o); err != nil {
-			c.t.Fatal(err)
-		}
+	if err := c.Create(c.t.Context(), o); err != nil {
+		c.t.Fatal(err)
 	}
 }
 
@@ -315,15 +313,13 @@ func (c *cluster) createBucket() {
 	}
 }
 
-func (c *cluster) remove(objs ...client.Object) {
+func (c *cluster) remove(o client.Object) {
 	c.t.Helper()
-	for _, o := range objs {
-		if err := c.Delete(c.t.Context(), o); err != nil && !apierrors.IsNotFound(err) {
-			c.t.Fatal(err)
-		}
-		c.waitFor(5*time.Minute, o.GetName()+" gone", func() (bool, string) {
-			err := c.Get(c.t.Context(), client.ObjectKeyFromObject(o), o)
-			return apierrors.IsNotFound(err), fmt.Sprint(err)
-		})
+	if err := c.Delete(c.t.Context(), o); err != nil && !apierrors.IsNotFound(err) {
+		c.t.Fatal(err)
 	}
+	c.waitFor(5*time.Minute, o.GetName()+" gone", func() (bool, string) {
+		err := c.Get(c.t.Context(), client.ObjectKeyFromObject(o), o)
+		return apierrors.IsNotFound(err), fmt.Sprint(err)
+	})
 }
