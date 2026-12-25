@@ -105,7 +105,7 @@ func TestServerLifecycle(t *testing.T) {
 	mustCreate(t, srv)
 
 	var firstHash string
-	t.Run("provisions every object", func(t *testing.T) {
+	t.Run("is accepted and provisioning", func(t *testing.T) {
 		eventually(t, "the server is provisioned", func() error {
 			s := getServer(t, name)
 			if s.Status.Phase != v1alpha1.ServerProvisioning || s.Status.AppliedGeneration != 1 || s.Status.Runtime == nil {
