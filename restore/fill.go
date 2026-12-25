@@ -35,8 +35,7 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 	if err != nil {
 		return nil, world, err
 	}
-	jobName := JobName(rs)
-	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: rs.Namespace, Name: jobName}, &batchv1.Job{})
+	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: rs.Namespace, Name: JobName(rs)}, &batchv1.Job{})
 	if err != nil {
 		return nil, world, err
 	}
@@ -92,7 +91,7 @@ func (r *Reconciler) fill(ctx context.Context, rs *v1alpha1.MinecraftRestore, sr
 	}
 
 	if !started {
-		if failed, err := r.createRestoreRequest(ctx, rs, srv, claim, backup, jobName); err != nil || failed {
+		if failed, err := r.createRestoreRequest(ctx, rs, srv, claim, backup); err != nil || failed {
 			return nil, world, err
 		}
 	}
@@ -212,7 +211,7 @@ func (r *Reconciler) provision(ctx context.Context, rs *v1alpha1.MinecraftRestor
 // createRestoreRequest signs the download URL once, for the request Secret,
 // or fails the restore when the backup's location is gone.
 func (r *Reconciler) createRestoreRequest(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer,
-	claim *corev1.PersistentVolumeClaim, backup *v1alpha1.MinecraftBackup, name string) (failed bool, err error) {
+	claim *corev1.PersistentVolumeClaim, backup *v1alpha1.MinecraftBackup) (failed bool, err error) {
 	req := agentv1.RestoreRequest{ResetDimension: rs.Spec.ResetDimension, MaxBytes: claim.Spec.Resources.Requests.Storage().Value()}
 	if backup != nil {
 		loc := &v1alpha1.MinecraftBackupLocation{}
@@ -236,7 +235,7 @@ func (r *Reconciler) createRestoreRequest(ctx context.Context, rs *v1alpha1.Mine
 		req.URL, req.Checksum = string(rs.Spec.Source.Archive.URL), string(rs.Spec.Source.Archive.Checksum)
 	}
 	labels := job.PodLabels(string(srv.UID), srv.Name, string(rs.UID))
-	secret, err := job.RequestSecret(name, rs.Namespace, rs, restoreGVK, labels, agentv1.JobRequest{Restore: &req})
+	secret, err := job.RequestSecret(JobName(rs), rs.Namespace, rs, restoreGVK, labels, agentv1.JobRequest{Restore: &req})
 	if err != nil {
 		return false, err
 	}
