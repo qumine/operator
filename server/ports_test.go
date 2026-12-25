@@ -566,6 +566,59 @@ func TestTakenPortsServiceNameIsReported(t *testing.T) {
 	}
 }
 
+// A user's Service with the server's own name keeps its selector and ports.
+// Players would reach the wrong Pods through it, so Routable names it, and
+// the server is published once the name is free.
+func TestTakenServiceNameIsReported(t *testing.T) {
+	t.Parallel()
+	for name, gateway := range map[string]bool{"gateway": true, "load balancer": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := optest.NewCluster(t, indexes)
+			r := scenarioReconciler(c, &events.FakeRecorder{})
+			r.Client = managedServicesOnly(c.Client)
+			c.Run(&v1alpha1.MinecraftServerList{}, r)
+			c.Fixtures("taken-class", false)
+			if !gateway {
+				optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "taken-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+					cl.Spec.Exposure = serviceClass(corev1.ServiceTypeLoadBalancer).Spec.Exposure
+				})
+			}
+			other := &corev1.Service{Namespace: "games", Name: "sv", Spec: corev1.ServiceSpec{
+				Selector: map[string]string{"app": "mine"}, Ports: []corev1.ServicePort{{Name: "web", Port: 80}}}}
+			c.MustCreate(other)
+			c.RunningServer("sv", "taken-class", func(*v1alpha1.MinecraftServer) {})
+
+			got := &corev1.Service{Namespace: "games", Name: "sv"}
+			c.Read(got)
+			if !reflect.DeepEqual(got.Spec, other.Spec) || len(got.OwnerReferences) != 0 {
+				t.Errorf("a user's Service was taken over: %+v", got)
+			}
+			s := c.Server("sv")
+			if err := optest.ExpectCondition(s, v1alpha1.ServerConditionRoutable, metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending); err != nil {
+				t.Fatal(err)
+			}
+			if msg := optest.Condition(s, v1alpha1.ServerConditionRoutable).Message; !strings.Contains(msg, "a Service named sv exists") {
+				t.Errorf("Routable does not name the Service: %q", msg)
+			}
+			res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("sv")})
+			if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > time.Minute {
+				t.Errorf("requeue after %s, %v; no event tells that the name is free", res.RequeueAfter, err)
+			}
+			c.MustDelete(other)
+			c.Settle()
+			own := &corev1.Service{Namespace: "games", Name: "sv"}
+			c.Read(own)
+			if !metav1.IsControlledBy(own, c.Server("sv")) {
+				t.Errorf("the server did not create its Service: %+v", own)
+			}
+			if msg := optest.Condition(c.Server("sv"), v1alpha1.ServerConditionRoutable).Message; strings.Contains(msg, "a Service named") {
+				t.Errorf("Routable after the name is free: %q", msg)
+			}
+		})
+	}
+}
+
 // managedServicesOnly reads Services like the manager's cache, which holds
 // only those with the operator's label.
 func managedServicesOnly(c client.Client) client.Client {

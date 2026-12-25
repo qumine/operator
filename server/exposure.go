@@ -28,6 +28,9 @@ func (b *statusBuilder) routable(hostnames []string, port int32) {
 		b.setCondition(v1alpha1.ServerConditionRoutable, status, reason, msg)
 	}
 	switch {
+	case b.obs.svcNameTaken:
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "the server has no Service: "+nameTaken(ServiceName(b.srv)))
+		return
 	case resolve.ServiceExposure(b.obs.class) != nil:
 		b.serviceRoutable(set)
 		return
@@ -68,6 +71,10 @@ func (b *statusBuilder) bedrock(hostnames []string, port int32) {
 	}
 	set := func(status metav1.ConditionStatus, reason, msg string) {
 		b.setCondition(v1alpha1.ServerConditionBedrockPublished, status, reason, msg)
+	}
+	if b.obs.svcNameTaken {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonNoAddress, "the server has no Service: "+nameTaken(ServiceName(b.srv)))
+		return
 	}
 	if e := resolve.ServiceExposure(b.obs.class); e != nil {
 		b.serviceBedrock(e, set)
@@ -144,6 +151,10 @@ func (b *statusBuilder) serviceBedrock(e *v1alpha1.ExposureService, set func(met
 	set(metav1.ConditionTrue, reasonPublished, "Bedrock players join on the load balancer's address, port 19132")
 }
 
+func nameTaken(service string) string {
+	return fmt.Sprintf("a Service named %s exists that does not belong to this server", service)
+}
+
 // ports sets PortsExposed and status.ports while spec.ports is set, and
 // removes them otherwise. Ports with appProtocol http are never published:
 // the operator's proxy reaches them.
@@ -166,14 +177,13 @@ func (b *statusBuilder) ports() {
 			"the class does not publish extra ports; Pods in namespace %s reach them on the server's Pod", b.srv.Namespace))
 		return
 	}
-	if b.obs.portsNameTaken {
-		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, fmt.Sprintf(
-			"the ports are not published: a Service named %s exists that does not belong to this server", PortsServiceName(b.srv)))
-		return
-	}
-	svc := b.obs.portsSvc
+	svc, name, taken := b.obs.portsSvc, PortsServiceName(b.srv), b.obs.portsNameTaken
 	if resolve.ServiceExposure(b.obs.class) != nil {
-		svc = b.obs.svc
+		svc, name, taken = b.obs.svc, ServiceName(b.srv), b.obs.svcNameTaken
+	}
+	if taken {
+		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "the ports are not published: "+nameTaken(name))
+		return
 	}
 	if svc == nil || IsHeadless(svc) {
 		set(metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending, "creating the Service")

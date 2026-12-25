@@ -227,6 +227,14 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err != nil {
 		return err
 	}
+	if obs.svc == nil {
+		// A Service the server does not own (a user's, or another server's
+		// ports Service) is never taken over. The cache holds only Services
+		// with the operator's label, so ask the API server.
+		if obs.svc, obs.svcNameTaken, err = ownService(ctx, r.APIReader, srv, ServiceName(srv)); err != nil {
+			return err
+		}
+	}
 	svc := Service(srv, obs.class, obs.svc, false)
 	if obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
 		// The cluster IP is immutable: switching exposure recreates the
@@ -246,8 +254,10 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
-	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
-		return fmt.Errorf("applying the Service: %w", err)
+	if !obs.svcNameTaken {
+		if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
+			return fmt.Errorf("applying the Service: %w", err)
+		}
 	}
 	obs.accessGeneration = generation
 	return r.reconcilePortsService(ctx, srv, obs)
@@ -270,22 +280,13 @@ func (r *Reconciler) reconcilePortsService(ctx context.Context, srv *v1alpha1.Mi
 		return nil
 	}
 	if obs.portsSvc == nil {
-		// A Service of that name the server does not own (a user's, or another
-		// server's own Service, named <server>-ports) is never taken over. The
-		// cache holds only Services with the operator's label, so ask the API
-		// server.
-		live := &corev1.Service{}
-		found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(svc), live)
-		if err != nil {
+		// Like the server's own Service. Another server can be named
+		// <server>-ports.
+		var err error
+		if obs.portsSvc, obs.portsNameTaken, err = ownService(ctx, r.APIReader, srv, svc.Name); err != nil || obs.portsNameTaken {
 			return err
 		}
-		if found && !metav1.IsControlledBy(live, srv) {
-			obs.portsNameTaken = true
-			return nil
-		}
-		if found {
-			obs.portsSvc, svc = live, PortsService(srv, obs.class, live, false)
-		}
+		svc = PortsService(srv, obs.class, obs.portsSvc, false)
 	}
 	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return PortsService(srv, obs.class, obs.portsSvc, true) }); err != nil {
 		return fmt.Errorf("applying the ports Service: %w", err)

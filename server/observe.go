@@ -32,6 +32,8 @@ type observed struct {
 	pod          *corev1.Pod
 	route        *gatewayv1alpha1.MinecraftRoute
 	svc          *corev1.Service
+	// svcNameTaken means a Service the server does not own has its name.
+	svcNameTaken bool
 	// portsSvc is the Service that publishes spec.ports beside a gateway.
 	portsSvc *corev1.Service
 	// portsNameTaken means a Service the server does not own has its name.
@@ -83,15 +85,11 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 			return nil, err
 		}
 	}
-	if obs.svc, err = cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}); err != nil {
+	if obs.svc, _, err = ownService(ctx, r.Client, srv, ServiceName(srv)); err != nil {
 		return nil, err
 	}
-	portsSvc, err := cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)})
-	if err != nil {
+	if obs.portsSvc, _, err = ownService(ctx, r.Client, srv, PortsServiceName(srv)); err != nil {
 		return nil, err
-	}
-	if portsSvc != nil && metav1.IsControlledBy(portsSvc, srv) {
-		obs.portsSvc = portsSvc
 	}
 
 	if obs.sts != nil {
@@ -115,6 +113,16 @@ func cached[T any, P interface {
 		return nil, err
 	}
 	return obj, nil
+}
+
+// ownService reads srv's Service of that name, nil when there is none. The
+// name is taken when a Service srv does not own has it.
+func ownService(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, name string) (svc *corev1.Service, taken bool, err error) {
+	svc, err = cached[corev1.Service](ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: name})
+	if svc != nil && !metav1.IsControlledBy(svc, srv) {
+		return nil, true, nil
+	}
+	return svc, false, err
 }
 
 // observeTemplate reads what the StatefulSet's Pod template runs.
