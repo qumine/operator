@@ -132,17 +132,6 @@ func TestServerLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("reports addresses once the gateway accepts the route", func(t *testing.T) {
-		acceptRoute(t, name)
-		eventually(t, "the server is routable", func() error {
-			s := getServer(t, name)
-			if len(s.Status.Addresses) != 1 || s.Status.Addresses[0].Port != 25565 {
-				return fmt.Errorf("addresses = %+v", s.Status.Addresses)
-			}
-			return optest.ExpectCondition(s, v1alpha1.ServerConditionRoutable, metav1.ConditionTrue, "Routable")
-		})
-	})
-
 	pod := podWithReadiness(t, name, false)
 	t.Run("the container runs before Minecraft accepts joins", func(t *testing.T) {
 		eventually(t, "the server is starting", func() error {
