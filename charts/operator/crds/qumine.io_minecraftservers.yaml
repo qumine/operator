@@ -1323,8 +1323,8 @@ spec:
                     type: string
                   version:
                     description: |-
-                      version is an exact Minecraft version. Flexible catalogs can
-                      resolve additional versions within supported Java families.
+                      version is an exact Minecraft version. A catalog with javaRuntimes can
+                      also resolve versions it does not list, for Java software and Pumpkin.
                     maxLength: 64
                     minLength: 1
                     pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$

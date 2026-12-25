@@ -455,8 +455,8 @@ type Software struct {
 	// +required
 	Type SoftwareType `json:"type"`
 
-	// version is an exact Minecraft version. Flexible catalogs can
-	// resolve additional versions within supported Java families.
+	// version is an exact Minecraft version. A catalog with javaRuntimes can
+	// also resolve versions it does not list, for Java software and Pumpkin.
 	// +required
 	Version GameVersion `json:"version"`
 	// loaderVersion selects an exact build. By default a modpack's
