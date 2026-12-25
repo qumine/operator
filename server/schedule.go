@@ -160,5 +160,5 @@ func lastBackup(backups []v1alpha1.MinecraftBackup) *v1alpha1.BackupReferenceSta
 		return nil
 	}
 	return &v1alpha1.BackupReferenceStatus{Name: v1alpha1.ObjectName(last.Name), UID: v1alpha1.UID(last.UID),
-		CompletionTime: last.Status.CompletionTime.DeepCopy()}
+		CompletionTime: last.Status.CompletionTime}
 }

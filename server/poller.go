@@ -123,12 +123,9 @@ func accessStatus(rep *agentv1.AccessReport, now time.Time) *v1alpha1.AccessStat
 	if rep == nil || rep.Error != "" || rep.Generation < 0 {
 		return nil
 	}
-	a := &v1alpha1.AccessStatus{Generation: rep.Generation,
+	a := &v1alpha1.AccessStatus{Generation: rep.Generation, AllowlistEnabled: rep.AllowlistEnabled,
 		MoreAdded: max(rep.MoreAdded, 0), Invalid: max(rep.Invalid, 0),
 		ObservedTime: metav1.Time{Time: now.UTC().Truncate(time.Second)}}
-	if rep.AllowlistEnabled != nil {
-		a.AllowlistEnabled = new(*rep.AllowlistEnabled)
-	}
 	invalid := 0
 	for _, o := range rep.OperatorsAdded {
 		switch {

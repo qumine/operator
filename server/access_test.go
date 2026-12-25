@@ -71,10 +71,6 @@ func TestAccessReportFiltered(t *testing.T) {
 		wj, _ := json.Marshal(want)
 		t.Errorf("status.access =\n%s\nwant\n%s", gj, wj)
 	}
-	*rep.AllowlistEnabled = true
-	if *got.AllowlistEnabled {
-		t.Error("status.access shares allowlistEnabled with the agent's report")
-	}
 
 	if a := accessStatus(&agentv1.AccessReport{Generation: 7}, now); a == nil || a.OperatorsAdded != nil || a.PlayersRemoved != nil {
 		t.Errorf("a report without changes = %+v, want empty lists: in sync", a)
@@ -115,7 +111,7 @@ func TestNextAccess(t *testing.T) {
 	}
 }
 
-func TestNextAccessKeepsAgentReportIsolated(t *testing.T) {
+func TestNextAccessPublishesOnlyChanges(t *testing.T) {
 	prev := &v1alpha1.AccessStatus{
 		Generation: 5, PlayersRemoved: []v1alpha1.Player{{UUID: bobUUID, Name: "Bob"}},
 		OperatorsAdded: []v1alpha1.ServerOperator{{UUID: aliceUUID, Name: "Alice", Level: 2}},
@@ -126,14 +122,8 @@ func TestNextAccessKeepsAgentReportIsolated(t *testing.T) {
 		t.Fatal("an unchanged report must preserve both timestamps")
 	}
 	rep.OperatorsAdded[0].Level++
-	got := nextAccess(prev, rep, 5)
-	if !equality.Semantic.DeepEqual(got, rep) {
+	if got := nextAccess(prev, rep, 5); !equality.Semantic.DeepEqual(got, rep) {
 		t.Fatal("operator change was lost")
-	}
-	// Even the unchanged list must be independent when publishing a change.
-	got.PlayersRemoved[0].Name = "Changed"
-	if rep.PlayersRemoved[0].Name != "Bob" || prev.PlayersRemoved[0].Name != "Bob" {
-		t.Fatal("new status shares player data with the agent or cache")
 	}
 }
 

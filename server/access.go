@@ -68,7 +68,7 @@ func nextAccess(prev, rep *v1alpha1.AccessStatus, generation int64) *v1alpha1.Ac
 		if sameAccess(prev, rep) {
 			return prev
 		}
-		return rep.DeepCopy()
+		return rep
 	case prev != nil && prev.Generation != generation:
 		return nil
 	default:

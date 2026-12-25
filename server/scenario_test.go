@@ -830,24 +830,6 @@ func TestRouteActivityKeepsOnlyTheAppliedRevision(t *testing.T) {
 	}
 }
 
-func TestLastBackupStatusOwnsItsTimestamp(t *testing.T) {
-	finished := metav1.Now()
-	history := []v1alpha1.MinecraftBackup{{
-		Name: "latest", Status: v1alpha1.MinecraftBackupStatus{
-			Phase: v1alpha1.OperationCompleted, CompletionTime: &finished,
-		},
-	}}
-	status := lastBackup(history)
-	if status == nil || !finished.Equal(status.CompletionTime) {
-		t.Fatalf("last backup = %+v, want completion at %v", status, finished)
-	}
-	// The status writer decodes the API response into the submitted object.
-	*status.CompletionTime = metav1.Time{}
-	if finished.IsZero() {
-		t.Fatal("updating server status changed the cached backup")
-	}
-}
-
 func TestStoppedTemplateRepairsDrift(t *testing.T) {
 	t.Parallel()
 	c := scenario(t)

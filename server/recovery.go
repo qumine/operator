@@ -204,8 +204,9 @@ func (r *Reconciler) recoveryBackup(ctx context.Context, srv *v1alpha1.Minecraft
 func recoveryCandidate(in resolve.Input, newWorld *v1alpha1.NewWorld, saved *v1alpha1.RuntimeStatus) (candidate resolve.Result, problem string) {
 	in.Applied, in.World, in.NewWorld = nil, nil, newWorld
 	in.Initialized = newWorld == nil
-	in.Server = in.Server.DeepCopy()
-	in.Server.Status.CheckedRuntime = nil
+	srv := *in.Server
+	srv.Status.CheckedRuntime = nil
+	in.Server = &srv
 	candidate = resolve.Compute(in)
 	if v := candidate.Blocked; v != nil {
 		return candidate, v.Message
