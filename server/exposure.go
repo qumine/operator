@@ -348,7 +348,7 @@ func listenerFailure(conditions []metav1.Condition, generation int64, protocol s
 		if c.Status == metav1.ConditionTrue {
 			continue
 		}
-		// ResolvedRefs covers every port. Gateway v0.2 can prove this
+		// ResolvedRefs covers every port. Gateway v0.2 and later can prove this
 		// protocol resolved even when another port failed. Drained masks
 		// reference errors and older gateways only report the aggregate.
 		if typ == string(gwapiv1.RouteConditionResolvedRefs) && c.Status == metav1.ConditionFalse {
