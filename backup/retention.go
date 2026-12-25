@@ -197,6 +197,7 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 	}
 	if b.Status.Method != v1alpha1.BackupVolumeSnapshot {
 		verify := &batchv1.Job{Namespace: r.OperatorNamespace, Name: verifyJobName(b)}
+		// Best effort: the Job's own deadline and TTL end and delete it.
 		_ = r.Delete(ctx, verify, client.PropagationPolicy(metav1.DeletePropagationBackground))
 	}
 

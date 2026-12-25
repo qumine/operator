@@ -64,7 +64,8 @@ var backupGVK = v1alpha1.SchemeGroupVersion.WithKind("MinecraftBackup")
 
 type Reconciler struct {
 	client.Client
-	// APIReader reads Jobs the cache does not hold.
+	// APIReader reads, uncached, Leases and Jobs the cache does not hold, and
+	// the Pods and StatefulSet a capture must not see stale.
 	APIReader         client.Reader
 	Agents            *agent.Keyring
 	AgentClient       agentClient

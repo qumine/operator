@@ -73,7 +73,6 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 		size = obj.Size
 	}
 
-	// A Job verifies, so backup data never passes through the operator.
 	verifyJob := VerifyJob(VerifyJobInput{Name: verifyJobName(b), Namespace: r.OperatorNamespace, Operation: string(b.UID),
 		Image: r.OperatorImage, Location: loc, Key: staging, CABundle: r.CABundle})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, verifyJob, time.Now())
