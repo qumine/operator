@@ -129,7 +129,11 @@ const (
 	BackupReasonServerNotFound    = "ServerNotFound"
 	BackupReasonServerUIDMismatch = "ServerUIDMismatch"
 	BackupReasonNoBackupLocation  = "NoBackupLocation"
-	BackupReasonUploadFailed      = "UploadFailed"
+	// BackupReasonUploadFailed is the reason for every other failure,
+	// whether or not anything was uploaded: also for a snapshot that failed,
+	// an archive that did not verify and a backup deleted while it ran. The
+	// condition's message has the cause.
+	BackupReasonUploadFailed = "UploadFailed"
 )
 
 // MinecraftBackupStatus is the observed state of a MinecraftBackup. A
