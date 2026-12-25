@@ -1,7 +1,8 @@
 // Package scenario runs the operator's reconcilers together against an API
 // server (envtest), for what a fake API does not show: server-side apply by
 // two field owners, the optimistic lock, CRD defaults, the cache's field
-// indexes and status writes, and the watches that wake a reconciler. Other
+// indexes and status writes, the watches that wake a reconciler, and the
+// permissions of the shipped role, which the manager runs under. Other
 // scenarios run pass by pass on optest.Cluster, beside the code they test.
 package scenario
 
@@ -41,7 +42,7 @@ import (
 )
 
 var (
-	// ctx and k8s reach the envtest API server.
+	// ctx and k8s reach the envtest API server, k8s as an administrator.
 	ctx context.Context
 	k8s client.Client
 	// store is the backup bucket and agents the server agents of all tests.
@@ -95,7 +96,12 @@ func run(m *testing.M) int {
 	defer manager.Wait() // before env.Stop, after cancel
 	defer cancel()
 
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: optest.Scheme, Metrics: metricsserver.Options{BindAddress: "0"}})
+	operatorCfg, err := optest.InstallOperator(ctx, cfg, filepath.Join("..", "config"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "installing the operator's role: %v\n", err)
+		return 1
+	}
+	mgr, err := ctrl.NewManager(operatorCfg, ctrl.Options{Scheme: optest.Scheme, Metrics: metricsserver.Options{BindAddress: "0"}})
 	if err != nil {
 		panic(err)
 	}
@@ -128,10 +134,8 @@ func run(m *testing.M) int {
 		}
 	})
 
-	for _, ns := range []string{optest.OperatorNamespace, "games"} {
-		if err := k8s.Create(ctx, &corev1.Namespace{Name: ns}); err != nil {
-			panic(err)
-		}
+	if err := k8s.Create(ctx, &corev1.Namespace{Name: "games"}); err != nil {
+		panic(err)
 	}
 	// The backup location the test classes use.
 	if err := k8s.Create(ctx, &v1alpha1.MinecraftBackupLocation{
