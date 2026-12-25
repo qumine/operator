@@ -316,13 +316,7 @@ func TestSnapshotBackupsBoundTheSavePause(t *testing.T) {
 
 // headerTimeout is how the agent client fails a request whose answer
 // takes longer than its transport's ResponseHeaderTimeout.
-var headerTimeout = &url.Error{Op: "Post", URL: "http://10.0.0.12:8080", Err: timeoutError{}}
-
-type timeoutError struct{}
-
-func (timeoutError) Error() string   { return "net/http: timeout awaiting response headers" }
-func (timeoutError) Timeout() bool   { return true }
-func (timeoutError) Temporary() bool { return true }
+var headerTimeout = &url.Error{Op: "Post", URL: "http://10.0.0.12:8080", Err: context.DeadlineExceeded}
 
 // A live snapshot is requested only once the server's agent answered the
 // pause, its world flushed. A pause never answered fails the backup at the
