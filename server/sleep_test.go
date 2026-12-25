@@ -95,6 +95,38 @@ func TestSleepRequestWaitsForTheAgentCapture(t *testing.T) {
 	}
 }
 
+// An idle server does not sleep while its agent captures a backup, which
+// would fail when the server stops: the drain neither starts nor, once the
+// gateway applied it, finishes until the capture is done.
+func TestIdleSleepWaitsForTheAgentCapture(t *testing.T) {
+	c := newSleepCase("")
+	idle := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	c.srv.Status.Activity.ChangeTime = idle
+	c.obs.pod.Status.Conditions[0].LastTransitionTime = idle
+	// One reconciler: it remembers the gateway's last report.
+	r := &Reconciler{}
+	decide := func(capturing bool) runDecision { return r.decideRun(c.srv, c.obs, c.p, 2*time.Minute, capturing) }
+	decide(false)
+	c.route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 1}
+	if d := decide(true); d.replicas != 1 || drains(d) || d.persistWakeFirst {
+		t.Fatalf("the drain started during the capture: %+v", d)
+	}
+	d := decide(false)
+	if !drains(d) {
+		t.Fatalf("an idle server without a backup must drain: %+v", d)
+	}
+	c.obs.sts.Annotations = d.annotations
+	c.route.Spec.Drain = true
+	c.route.Generation = 0 // as parentStatus reports it
+	c.route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("java", true)}
+	if d := decide(true); d.replicas != 1 || d.sleeping {
+		t.Errorf("the server stopped during the capture: %+v", d)
+	}
+	if d := decide(false); !d.sleeping {
+		t.Errorf("the server does not stop after the capture: %+v", d)
+	}
+}
+
 // Without its route the request waits for the pass that applies it.
 func TestSleepRequestWaitsForTheRoute(t *testing.T) {
 	c := newSleepCase("now-1")

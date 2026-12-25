@@ -577,48 +577,6 @@ func TestDrainWaitsForTheGateway(t *testing.T) {
 	}
 }
 
-// An idle OnDemand server does not sleep while its agent captures a
-// backup, which would fail when the server stops: the drain neither starts
-// nor finishes until the capture is done.
-func TestAgentCaptureHoldsTheServerUp(t *testing.T) {
-	for _, draining := range []bool{false, true} {
-		t.Run(fmt.Sprintf("draining=%v", draining), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				idle := metav1.NewTime(time.Now().Add(-2 * time.Hour))
-				route := &gatewayv1alpha1.MinecraftRoute{UID: "route-1", Generation: 3, Spec: gatewayv1alpha1.MinecraftRouteSpec{Drain: true, ParentRefs: []gwapiv1.ParentReference{{Name: "minecraft"}}},
-					Status: gatewayv1alpha1.MinecraftRouteStatus{Parents: []gatewayv1alpha1.RouteParentStatus{{
-						ParentRef: gwapiv1.ParentReference{Name: "minecraft"}, ControllerName: gatewayv1alpha1.ControllerName,
-						Conditions: []metav1.Condition{{Type: gatewayv1alpha1.RouteConditionProgrammed, Status: metav1.ConditionTrue, ObservedGeneration: 3}}}}}}
-				pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning,
-					Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: idle}}}}
-				p := resolve.Result{Accepted: resolve.Accepted{RunStrategy: v1alpha1.RunOnDemand, IdleTimeout: metav1.Duration{Duration: time.Hour}},
-					Hostnames: []string{"idle.play.example.com"}}
-				srv := optest.NewServer("idle", "idle")
-				srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-				srv.Status.Activity = &v1alpha1.ActivityStatus{RouteUID: "route-1", ChangeTime: idle}
-				srv.Status.Wake = &v1alpha1.WakeStatus{RouteUID: "route-1"}
-				sts := &appsv1.StatefulSet{}
-				if draining {
-					sts.Annotations = map[string]string{AnnotationDrainStarted: time.Now().Add(-time.Minute).Format(time.RFC3339)}
-				}
-				r := &Reconciler{}
-				obs := &observed{route: route, pod: pod, sts: sts}
-				if !draining {
-					r.decideRun(srv, obs, p, 2*time.Minute, false)
-					route.Status.Activity = &gatewayv1alpha1.RouteActivity{ReportSequence: 1}
-				}
-				if d := r.decideRun(srv, obs, p, 2*time.Minute, false); d.replicas != 0 && d.annotations[AnnotationDrainStarted] == "" {
-					t.Fatalf("an idle server without a backup must drain: %+v", d)
-				}
-				d := r.decideRun(srv, obs, p, 2*time.Minute, true)
-				if d.replicas != 1 || d.sleeping || d.persistWakeFirst || (!draining && d.annotations[AnnotationDrainStarted] != "") {
-					t.Errorf("replicas %d, sleeping %v, drain started %q", d.replicas, d.sleeping, d.annotations[AnnotationDrainStarted])
-				}
-			})
-		})
-	}
-}
-
 // After downtime one backup is taken, for the newest missed slot, and the
 // checkpoint moves past every missed slot: the next pass must not replay
 // the downtime one slot at a time.
