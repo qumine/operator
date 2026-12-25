@@ -44,8 +44,6 @@ func (r *Reconciler) send(ctx context.Context, obj client.Object) (appliedObject
 		return appliedObject{}, err
 	}
 	unstructured.RemoveNestedField(u, "status")
-	unstructured.RemoveNestedField(u, "metadata", "creationTimestamp")
-	unstructured.RemoveNestedField(u, "spec", "template", "metadata", "creationTimestamp")
 	sent := &unstructured.Unstructured{Object: u}
 	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(sent), client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
 		return appliedObject{}, err
@@ -179,9 +177,7 @@ func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftS
 		"metadata": map[string]any{"name": workload.StatefulSetName(srv), "namespace": srv.Namespace, "annotations": ann},
 		"spec":     map[string]any{"replicas": int64(replicas)},
 	}}
-	if resourceVersion != "" {
-		u.SetResourceVersion(resourceVersion)
-	}
+	u.SetResourceVersion(resourceVersion)
 	err = r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(stateFieldOwner), client.ForceOwnership)
 	r.recordApply(srv, key, sum, appliedObject{resourceVersion: u.GetResourceVersion()}, err)
 	return err
