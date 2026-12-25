@@ -62,10 +62,10 @@ const (
 	AddonMod AddonKind = "Mod"
 )
 
-// MinecraftServer is a single Minecraft: Java Edition server with its own
-// persistent world. Write its spec and read its status; the StatefulSet,
-// volume, ConfigMaps, Services, NetworkPolicies and MinecraftRoute the
-// operator creates for it are implementation details.
+// MinecraftServer is a single Minecraft server, for Java Edition or Bedrock
+// Edition, with its own persistent world. Write its spec and read its
+// status; the StatefulSet, volume, ConfigMaps, Services, NetworkPolicies and
+// MinecraftRoute the operator creates for it are implementation details.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
