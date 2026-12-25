@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { parse } from 'parse5';
 import { site, docSlug } from './url.mjs';
 import { schemas } from './crds.mjs';
+import { sections } from './navigation.mjs';
 
 // Compare table entries (not incidental mentions) to every flag registration.
 // controller-runtime registers --kubeconfig.
@@ -50,6 +51,14 @@ for (const file of readdirSync('dist', { recursive: true })) {
   anchors.set(page, new Set());
   code.set(page, new Set());
   inspect(parse(readFileSync('dist/' + file, 'utf8')), page);
+}
+
+// Astro rejects a navigation entry without a page, but not the reverse.
+const listed = sections.flatMap(({ items }) => items.map(item => new URL(item + '/', site).href));
+for (const page of anchors.keys()) {
+  if (page.startsWith(new URL('docs/', site).href) && !listed.includes(page)) {
+    throw new Error('Page missing from the section navigation: ' + page);
+  }
 }
 
 // A valid link check alone misses code that Markdown silently rewrites.
