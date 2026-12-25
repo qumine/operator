@@ -32,9 +32,11 @@ import (
 
 var ErrNotFound = errors.New("object not found")
 
-// ExpiresTag is the tag that recorded when an orphaned archive expires
-// (RFC 3339). Only read, for archives of Operator 0.7.0 and older.
-const ExpiresTag = "qumine-expires-at"
+// expiresTag is the tag that recorded when an orphaned archive expires
+// (RFC 3339). Only read, for archives of Operator 0.7.0 and older. Retention
+// is at most 8760h, so this and taggedExpiry can go once no installation ran
+// one of them for a year.
+const expiresTag = "qumine-expires-at"
 
 // checksumMeta is the metadata key of a final archive's verified checksum.
 const checksumMeta = "Qumine-Checksum"
@@ -337,7 +339,7 @@ func (s *S3) PresignGet(ctx context.Context, key string, ttl time.Duration) (str
 }
 
 // Expiry is when an orphaned archive may be deleted, or zero when none is
-// recorded. Operator 0.7.0 and older recorded it in the archive's ExpiresTag.
+// recorded. Operator 0.7.0 and older recorded it in the archive's expiresTag.
 func (s *S3) Expiry(ctx context.Context, key string) (time.Time, error) {
 	marker, ok := expiryKey(key)
 	if !ok {
@@ -401,7 +403,7 @@ func (s *S3) taggedExpiry(ctx context.Context, key string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, nil // not a tag set, so the archive
 	}
-	return parseExpiry(t.ToMap()[ExpiresTag]), nil
+	return parseExpiry(t.ToMap()[expiresTag]), nil
 }
 
 // parseExpiry returns zero for a value it cannot read, so that the sweep

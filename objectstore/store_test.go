@@ -196,7 +196,7 @@ func TestMinIO(t *testing.T) {
 		t.Fatalf("final = %+v %v", got, err)
 	}
 	// Older operators tagged the archive. A marker replaces that expiry.
-	older, err := tags.NewTags(map[string]string{ExpiresTag: "2029-01-01T00:00:00Z"}, true)
+	older, err := tags.NewTags(map[string]string{expiresTag: "2029-01-01T00:00:00Z"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
