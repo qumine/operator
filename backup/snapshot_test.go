@@ -409,7 +409,6 @@ func TestUnansweredSavesHoldNoWorker(t *testing.T) {
 // snapshot is requested, and one that appears after the request fails the
 // backup, which deletes that snapshot.
 func TestSnapshotPausesEveryProcess(t *testing.T) {
-	const ours = "33333333-4444-4555-8666-777777777777"   // backupObjects' backup UID
 	const podUID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb" // backupObjects' server Pod, restarted once below
 	paused := map[string]string{                          // the record of the paused process, by what runs now
 		"a replaced Pod":        "cccccccc-dddd-4eee-8fff-000000000000/0",
@@ -436,7 +435,7 @@ func TestSnapshotPausesEveryProcess(t *testing.T) {
 						queue.AnnotationSavesFlushConfirmed: now.Add(-time.Minute).Format(time.RFC3339)}
 					objs = append(objs, b, lease, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil))
 					if snap.status != nil {
-						vs := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", ours)
+						vs := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", string(b.UID))
 						vs.SetCreationTimestamp(metav1.NewTime(now.Add(-time.Second)))
 						status := maps.Clone(snap.status)
 						if _, cut := status["creationTime"]; cut {
@@ -481,7 +480,6 @@ func TestSnapshotPausesEveryProcess(t *testing.T) {
 // before the operator did (the operator was gone), or when the paused Pod is
 // gone before its agent answered the resume.
 func TestFailedSnapshotNeverCompletes(t *testing.T) {
-	const ours = "33333333-4444-4555-8666-777777777777" // backupObjects' backup UID
 	tests := []struct {
 		name       string
 		cut, now   time.Duration // after the pause's deadline
@@ -509,7 +507,7 @@ func TestFailedSnapshotNeverCompletes(t *testing.T) {
 				lease := queue.Lease(srv, string(b.UID))
 				lease.Annotations = map[string]string{queue.AnnotationSavesPaused: workload.Session(pod), queue.AnnotationSavesPauseDeadline: deadline.Format(time.RFC3339),
 					queue.AnnotationSavesFlushConfirmed: deadline.Add(-maxSavePause).Format(time.RFC3339)}
-				snap := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", ours)
+				snap := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", string(b.UID))
 				snap.SetCreationTimestamp(metav1.NewTime(deadline.Add(-4 * time.Minute)))
 				snap.Object["status"] = map[string]any{"readyToUse": false}
 				cut := func(after time.Duration) {
@@ -577,7 +575,6 @@ func TestFailedSnapshotNeverCompletes(t *testing.T) {
 // one a fraction of a second after it, in another clock, is a good cut.
 func TestSnapshotCutIsRecordedBeforeSavesResume(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const ours = "33333333-4444-4555-8666-777777777777" // backupObjects' backup UID
 		time.Sleep(10600 * time.Millisecond)
 		now := time.Now()
 		b, objs := runningSnapshotObjects()
@@ -585,7 +582,7 @@ func TestSnapshotCutIsRecordedBeforeSavesResume(t *testing.T) {
 		lease := queue.Lease(srv, string(b.UID))
 		lease.Annotations = map[string]string{queue.AnnotationSavesPaused: workload.Session(pod), queue.AnnotationSavesPauseDeadline: now.Add(4 * time.Minute).Format(time.RFC3339),
 			queue.AnnotationSavesFlushConfirmed: now.Add(-10 * time.Second).Format(time.RFC3339)}
-		snap := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", ours)
+		snap := optest.VolumeSnapshot(b.Name, "99999999-0000-4111-8222-333333333333", string(b.UID))
 		snap.SetCreationTimestamp(metav1.NewTime(now.Add(-5 * time.Second)))
 		snap.Object["status"] = map[string]any{"creationTime": now.Add(-100 * time.Millisecond).Format(time.RFC3339Nano), "readyToUse": false}
 		c := fakeBuilder(append(objs, b, lease, snap, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil),
