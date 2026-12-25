@@ -70,9 +70,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 
 func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
 	var srv v1alpha1.MinecraftServer
-	// The cache supplies the nested fields. Detach before finalization,
-	// patching metadata or decoding an API write into this object.
-	if err := r.Get(ctx, req.NamespacedName, &srv, client.UnsafeDisableDeepCopy); err != nil {
+	if err := r.Get(ctx, req.NamespacedName, &srv); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.pollAgent(ctx, req.NamespacedName, nil, nil)
 		}
@@ -80,13 +78,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if !srv.DeletionTimestamp.IsZero() {
 		r.pollAgent(ctx, req.NamespacedName, nil, nil)
-		return r.finalize(ctx, srv.DeepCopy())
+		return r.finalize(ctx, &srv)
 	}
-	if !slices.Contains(srv.Finalizers, Finalizer) {
-		srv = *srv.DeepCopy()
-		if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
-			return ctrl.Result{}, err
-		}
+	if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	obs, err := r.observe(ctx, &srv)

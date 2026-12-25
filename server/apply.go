@@ -84,9 +84,8 @@ func (r *Reconciler) ensureVersion(ctx context.Context, srv *v1alpha1.MinecraftS
 		return "", err
 	}
 	if prev := r.lastApplied(srv, key, sum); prev.resourceVersion != "" {
-		// Only read the version. Never mutate the informer-owned object.
 		live := reflect.New(reflect.TypeOf(obj).Elem()).Interface().(client.Object)
-		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), live, client.UnsafeDisableDeepCopy); err == nil && prev.matches(live, obj) {
+		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), live); err == nil && prev.matches(live, obj) {
 			return live.GetResourceVersion(), nil
 		}
 	}
@@ -351,7 +350,7 @@ func (r *Reconciler) applyRoute(ctx context.Context, srv *v1alpha1.MinecraftServ
 func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.MinecraftServer, current, desired string, pod *corev1.Pod) error {
 	var list corev1.ConfigMapList
 	if err := r.List(ctx, &list, client.InNamespace(srv.Namespace),
-		client.MatchingFields{workload.ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
+		client.MatchingFields{workload.ServerUIDIndex: string(srv.UID)}); err != nil {
 		return err
 	}
 	keep := map[string]bool{ConfigName(srv, current): true, ConfigName(srv, desired): true}
@@ -390,7 +389,6 @@ func (r *Reconciler) trackWorld(ctx context.Context, obs *observed, target *reso
 	if obs.world != nil && *obs.world == world && obs.dataInitialized != nil && obs.pvc.Annotations[workload.AnnotationSelection] == stamp && obs.pvc.Annotations[workload.AnnotationPreparedSelection] == "" {
 		return nil
 	}
-	obs.pvc = obs.pvc.DeepCopy()
 	if err := kube.PatchAnnotations(ctx, r.Client, obs.pvc, func(annotations map[string]string) {
 		delete(annotations, workload.AnnotationPreparedSelection)
 		annotations[workload.AnnotationSelection] = stamp
@@ -468,7 +466,7 @@ const filesPodIdle = 10 * time.Minute
 // still mounts the volume.
 func (r *Reconciler) reapFilesPod(ctx context.Context, srv *v1alpha1.MinecraftServer, volumeNeeded bool) (after time.Duration, gone bool, err error) {
 	pod := &corev1.Pod{}
-	if found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.FilesPodName(srv)}, pod); err != nil || !found {
+	if found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: srv.Namespace, Name: workload.FilesPodName(srv)}, pod); err != nil || !found {
 		return 0, err == nil, err
 	}
 	if pod.Labels[v1alpha1.LabelServerUID] != string(srv.UID) {

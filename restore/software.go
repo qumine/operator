@@ -30,7 +30,7 @@ func (r *Reconciler) checkSoftware(ctx context.Context, srv *v1alpha1.MinecraftS
 			fmt.Sprintf("the restored world was saved by %s, which %s cannot open; set spec.software to it first", world.SoftwareType, sw.Type), nil
 	}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{}
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog)
+	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog)
 	if err != nil {
 		return "", "", err
 	}

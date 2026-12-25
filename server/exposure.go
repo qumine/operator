@@ -285,7 +285,7 @@ func (r *Reconciler) listenerPort(ctx context.Context, ref *gwapiv1.ParentRefere
 		return 0, nil
 	}
 	obj := &gwapiv1.Gateway{}
-	found, err := kube.GetReadOnly(ctx, r.Client, gatewayKey(ref), obj)
+	found, err := kube.Get(ctx, r.Client, gatewayKey(ref), obj)
 	if meta.IsNoMatchError(err) {
 		return 0, nil
 	}

@@ -83,15 +83,14 @@ func nextAccess(prev, rep *v1alpha1.AccessStatus, generation int64) *v1alpha1.Ac
 func (r *Reconciler) accessConfigMap(ctx context.Context, srv *v1alpha1.MinecraftServer) (*corev1.ConfigMap, int64, error) {
 	key := types.NamespacedName{Namespace: srv.Namespace, Name: accessName(srv)}
 	live := &corev1.ConfigMap{}
-	found, err := kube.GetReadOnly(ctx, r.Client, key, live)
+	found, err := kube.Get(ctx, r.Client, key, live)
 	if err != nil {
 		return nil, 0, err
 	}
 	var applied string
 	r.mem.with(srv.UID, func(m *serverMemory) { applied = m.applied["ConfigMap/"+key.Name].resourceVersion })
 	if !found || live.ResourceVersion != applied {
-		// Do not decode an API response into informer-owned maps.
-		live = &corev1.ConfigMap{}
+		live = &corev1.ConfigMap{} // decoding would keep the cached copy's keys
 		if found, err = kube.Get(ctx, r.APIReader, key, live); err != nil {
 			return nil, 0, err
 		}

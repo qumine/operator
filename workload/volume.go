@@ -25,10 +25,10 @@ import (
 	"github.com/qumine/operator/resolve"
 )
 
-// ServerPod returns a read-only observation. Copy before mutating it.
+// ServerPod is the server's Pod, nil when there is none.
 func ServerPod(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (*corev1.Pod, error) {
 	pod := &corev1.Pod{}
-	found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: PodName(srv)}, pod)
+	found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: PodName(srv)}, pod)
 	if err != nil || !found || pod.Labels[v1alpha1.LabelServerUID] != string(srv.UID) {
 		return nil, err
 	}
@@ -78,33 +78,20 @@ func ComponentIndex(obj client.Object, component string) kube.Index {
 	}}
 }
 
-// ObserveVolumes borrows the cached objects for server reconciliation.
-// A write must first copy its target. Backup and restore Jobs use CachedVolumes
-// instead, since their requests inherit mutable fields from the template.
-func ObserveVolumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (Volume, error) {
-	return volumes(ctx, c, srv, client.MatchingFields{ServerUIDIndex: string(srv.UID)}, true)
-}
-
+// CachedVolumes reads through the manager's cache and its index.
 func CachedVolumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (Volume, error) {
-	return volumes(ctx, c, srv, client.MatchingFields{ServerUIDIndex: string(srv.UID)}, false)
+	return volumes(ctx, c, srv, client.MatchingFields{ServerUIDIndex: string(srv.UID)})
 }
 
 // Volumes also works with a live API reader, including during restore commit.
 func Volumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (Volume, error) {
-	return volumes(ctx, c, srv, client.MatchingLabels{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "data"}, false)
+	return volumes(ctx, c, srv, client.MatchingLabels{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "data"})
 }
 
-func volumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, owner client.ListOption, readOnly bool) (Volume, error) {
+func volumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, owner client.ListOption) (Volume, error) {
 	var v Volume
-	get := kube.Get
-	opts := make([]client.ListOption, 0, 3)
-	opts = append(opts, client.InNamespace(srv.Namespace), owner)
-	if readOnly {
-		get = kube.GetReadOnly
-		opts = append(opts, client.UnsafeDisableDeepCopy)
-	}
 	sts := &appsv1.StatefulSet{}
-	found, err := get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: StatefulSetName(srv)}, sts)
+	found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: StatefulSetName(srv)}, sts)
 	if err != nil {
 		return v, err
 	}
@@ -112,7 +99,7 @@ func volumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer
 		v.StatefulSet = sts
 	}
 	var pvcs corev1.PersistentVolumeClaimList
-	if err := c.List(ctx, &pvcs, opts...); err != nil {
+	if err := c.List(ctx, &pvcs, client.InNamespace(srv.Namespace), owner); err != nil {
 		return v, fmt.Errorf("listing the data volumes: %w", err)
 	}
 	v.PVCs = pvcs.Items

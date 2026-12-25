@@ -114,7 +114,7 @@ func voiceSection(gw *v1alpha1.ExposureGateway) gwapiv1.SectionName {
 func drainedRoute(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, route *gatewayv1alpha1.MinecraftRoute, state RouteState) *gatewayv1alpha1.MinecraftRoute {
 	m := workload.ObjectMeta(srv, RouteName(srv), "route", true)
 	m.ResourceVersion = route.ResourceVersion
-	spec := *route.Spec.DeepCopy()
+	spec := route.Spec
 	spec.Unavailable = unavailable(srv, class, RouteOptions{State: state}, spec.BedrockPort != nil)
 	spec.Drain, spec.ActivityReportInterval = true, nil
 	return &gatewayv1alpha1.MinecraftRoute{

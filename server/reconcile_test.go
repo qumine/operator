@@ -1204,7 +1204,7 @@ func TestProvisioningEndsAtTheServerContainer(t *testing.T) {
 	}
 }
 
-func TestStatusBuilderDoesNotChangeBorrowedServer(t *testing.T) {
+func TestStatusBuilderDoesNotChangeTheServer(t *testing.T) {
 	srv := optest.Server()
 	srv.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}
 	srv.Status.Storage = &v1alpha1.StorageStatus{UsedBytes: 42}
@@ -1216,7 +1216,7 @@ func TestStatusBuilderDoesNotChangeBorrowedServer(t *testing.T) {
 	st.usedBytes(64)
 	st.next.Upgrade.AttemptedContentSHA256 = "attempted"
 	if !reflect.DeepEqual(&srv.Status, before) {
-		t.Fatal("building status modified the cached server before the API write")
+		t.Fatal("building status modified the server it is compared with")
 	}
 }
 

@@ -202,7 +202,7 @@ func Image(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, 
 		return rt.Image, nil
 	}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{}
-	if found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog); err != nil || !found {
+	if found, err := kube.Get(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog); err != nil || !found {
 		return "", err
 	}
 	for _, img := range catalog.Spec.Images {

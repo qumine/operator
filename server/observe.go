@@ -66,7 +66,7 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 	obs.class, obs.classProblem = class, problem
 	if class != nil {
 		cat := &v1alpha1.MinecraftRuntimeCatalog{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, cat)
+		found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, cat)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +74,7 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 			obs.catalog = cat
 		}
 	}
-	vol, err := workload.ObserveVolumes(ctx, r.Client, srv)
+	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 	}
 	if r.gatewayProblem == "" {
 		route := &gatewayv1alpha1.MinecraftRoute{}
-		found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}, route)
+		found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}, route)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 		}
 	}
 	svc := &corev1.Service{}
-	found, err := kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}, svc)
+	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 		obs.svc = svc
 	}
 	portsSvc := &corev1.Service{}
-	found, err = kube.GetReadOnly(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)}, portsSvc)
+	found, err = kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)}, portsSvc)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func AppliedConfig(ctx context.Context, c client.Reader, srv *v1alpha1.Minecraft
 		return nil, "", nil
 	}
 	cm := &corev1.ConfigMap{}
-	found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: ConfigName(srv, hash)}, cm)
+	found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: ConfigName(srv, hash)}, cm)
 	if err != nil || !found {
 		return nil, "", err
 	}

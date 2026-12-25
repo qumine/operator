@@ -193,7 +193,7 @@ func PodSettingsFor(ctx context.Context, c client.Reader, class *v1alpha1.Minecr
 		s.RuntimeClassName = string(ptr.Deref(pl.RuntimeClassName, ""))
 	}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{}
-	found, err := kube.GetReadOnly(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog)
+	found, err := kube.Get(ctx, c, types.NamespacedName{Name: string(class.Spec.CatalogName)}, catalog)
 	if err != nil {
 		return s, err
 	}

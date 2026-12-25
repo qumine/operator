@@ -19,21 +19,7 @@ import (
 // acting on an object a failed read could not see would rewrite or delete
 // what is there.
 func Get(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object) (bool, error) {
-	return get(ctx, c, key, obj)
-}
-
-// Share the immutable option list so each read avoids a variadic slice allocation.
-var readOnlyGet = []client.GetOption{client.UnsafeDisableDeepCopy}
-
-// GetReadOnly avoids a deep copy when reading from the informer cache.
-// Neither obj nor any nested fields may be mutated. A live reader still
-// reads directly from the API server.
-func GetReadOnly(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object) (bool, error) {
-	return get(ctx, c, key, obj, readOnlyGet...)
-}
-
-func get(ctx context.Context, c client.Reader, key types.NamespacedName, obj client.Object, opts ...client.GetOption) (bool, error) {
-	err := c.Get(ctx, key, obj, opts...)
+	err := c.Get(ctx, key, obj)
 	if err == nil {
 		return true, nil
 	}
