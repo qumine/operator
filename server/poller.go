@@ -105,12 +105,8 @@ var (
 	playerNamePattern = regexp.MustCompile(`^\.?[A-Za-z0-9_]+$`)
 )
 
-// withAccess is r with the agent's access report rep read at now. The agent
-// is untrusted: entries the API would refuse (a UUID, name or level it does
-// not accept) are left out and counted in invalid, as one would fail the
-// whole status write; additions beyond the API's limit are counted in
-// moreAdded. A correct agent never reports more removals than spec.access
-// lists, so those beyond the limits are cut without a count.
+// withAccess is r with the agent's access report rep read at now. An
+// unchanged report keeps the pointer, so it does not count as a new reading.
 func (r agentReading) withAccess(rep *agentv1.AccessReport, now time.Time) agentReading {
 	a := accessStatus(rep, now)
 	if !sameAccess(r.access, a) {
@@ -119,6 +115,12 @@ func (r agentReading) withAccess(rep *agentv1.AccessReport, now time.Time) agent
 	return r
 }
 
+// accessStatus is rep, read at now, as status.access carries it. The agent
+// is untrusted: entries the API would refuse (a UUID, name or level it does
+// not accept) are left out and counted in invalid, as one would fail the
+// whole status write; additions beyond the API's limit are counted in
+// moreAdded. A correct agent never reports more removals than spec.access
+// lists, so those beyond the limits are cut without a count.
 func accessStatus(rep *agentv1.AccessReport, now time.Time) *v1alpha1.AccessStatus {
 	if rep == nil || rep.Error != "" || rep.Generation < 0 {
 		return nil
@@ -134,9 +136,6 @@ func accessStatus(rep *agentv1.AccessReport, now time.Time) *v1alpha1.AccessStat
 		case len(a.OperatorsAdded) == maxAccessAdded:
 			a.MoreAdded = addCount(a.MoreAdded, 1)
 		default:
-			if a.OperatorsAdded == nil {
-				a.OperatorsAdded = make([]v1alpha1.ServerOperator, 0, min(len(rep.OperatorsAdded), maxAccessAdded))
-			}
 			a.OperatorsAdded = append(a.OperatorsAdded, v1alpha1.ServerOperator{UUID: o.UUID, Name: v1alpha1.PlayerName(o.Name),
 				Level: o.Level, BypassesPlayerLimit: o.BypassesPlayerLimit})
 		}
@@ -162,9 +161,6 @@ func accessPlayers(ps []agentv1.AccessPlayer, limit int, more *int32, invalid in
 				*more = addCount(*more, 1)
 			}
 		default:
-			if out == nil {
-				out = make([]v1alpha1.Player, 0, min(len(ps), limit))
-			}
 			out = append(out, v1alpha1.Player{UUID: p.UUID, Name: v1alpha1.PlayerName(p.Name)})
 		}
 	}
