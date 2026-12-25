@@ -6,9 +6,7 @@ package test
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,13 +14,11 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,6 +26,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+
+	"github.com/qumine/operator/optest"
 )
 
 const namespace = "qumine-test"
@@ -86,22 +84,12 @@ func setup(ctx context.Context, cfg *rest.Config) error {
 	if err := k8s.Create(ctx, &corev1.Namespace{Name: namespace}); err != nil {
 		return fmt.Errorf("creating namespace %s: %w", namespace, err)
 	}
-	if err := k8s.Create(ctx, &rbacv1.ClusterRoleBinding{
-		Name:     "qumine-operator-test",
-		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "cluster-admin"},
-		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "qumine-operator", Namespace: "qumine-system"}},
-	}); err != nil {
-		return fmt.Errorf("binding the operator's service account: %w", err)
+	// This also creates the backup trigger policy's parameter, the operator's
+	// ServiceAccount.
+	operatorCfg, err := optest.InstallOperator(ctx, cfg, filepath.Join("..", "..", "config"))
+	if err != nil {
+		return fmt.Errorf("installing the operator's role: %w", err)
 	}
-	// The backup trigger policy's parameter: the operator's ServiceAccount.
-	if err := k8s.Create(ctx, &corev1.Namespace{Name: "qumine-system"}); err != nil {
-		return fmt.Errorf("creating namespace qumine-system: %w", err)
-	}
-	if err := k8s.Create(ctx, &corev1.ServiceAccount{Name: "qumine-operator", Namespace: "qumine-system"}); err != nil {
-		return fmt.Errorf("creating the operator's service account: %w", err)
-	}
-	operatorCfg := rest.CopyConfig(cfg)
-	operatorCfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:qumine-system:qumine-operator"}
 	if operatorClient, err = client.New(operatorCfg, client.Options{Scheme: scheme}); err != nil {
 		return fmt.Errorf("creating the operator client: %w", err)
 	}
@@ -122,34 +110,11 @@ func installPolicies(ctx context.Context, dir string) error {
 		return fmt.Errorf("no manifests in %s", dir)
 	}
 	for _, file := range files {
-		if err := installManifest(ctx, file); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
+		if err := optest.InstallManifest(ctx, k8s, file); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-func installManifest(ctx context.Context, file string) error {
-	f, err := os.Open(file)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
-	for {
-		u := &unstructured.Unstructured{}
-		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("decoding: %w", err)
-		}
-		if len(u.Object) == 0 {
-			continue
-		}
-		if err := k8s.Create(ctx, u); err != nil {
-			return fmt.Errorf("creating %s %s: %w", u.GetKind(), u.GetName(), err)
-		}
-	}
 }
 
 // waitForTriggerPolicy waits until the backup trigger policy denies a
