@@ -26,7 +26,7 @@ const pages = {
   'docs/software.md': ['software', 'Versions and server packs', 'Select a runtime, verify a server ZIP and check software upgrades before switching.'],
   'docs/bedrock.md': ['bedrock', 'Bedrock and cross-play', 'Choose a native Bedrock world or run Geyser alongside Java.'],
   'docs/access.md': ['access', 'Player access', 'Manage operators, allowlists and in-game access changes.'],
-  'docs/lifecycle.md': ['lifecycle', 'Server lifecycle', 'Stop a server safely, diagnose volume holds and recover a previous version.'],
+  'docs/lifecycle.md': ['lifecycle', 'Server lifecycle', 'Stop a server safely, diagnose volume holds and control when it sleeps and wakes.'],
   'docs/restore.md': ['restore', 'Back up and restore', 'Create a MinecraftBackup and restore a verified backup to a new volume.'],
   'docs/stats.md': ['stats', 'Live server stats', 'Read player counts, tick times, memory use and installation progress.'],
   'docs/monitoring.md': ['monitoring', 'Logs and metrics', 'Collect controller logs and scrape game metrics with Prometheus or VictoriaMetrics.'],
