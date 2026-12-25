@@ -317,11 +317,7 @@ func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) Pod
 		importing := !in.Initialized && cfg.Bootstrap != nil && cfg.Bootstrap.Archive != nil
 		pod.BlueMap = !importing
 	}
-	if sw == runtimev1.SoftwareBedrock {
-		selector := map[string]string{corev1.LabelArchStable: "amd64"}
-		maps.Copy(selector, pod.NodeSelector)
-		pod.NodeSelector = selector
-	}
+	pod.NodeSelector = NodeSelector(class, v1alpha1.SoftwareType(sw))
 	// Folia and native runtimes are only backed up while stopped.
 	if b := class.Spec.Backups; b != nil && b.LiveBackupTimeout != nil && !sw.Native() && sw != runtimev1.SoftwareFolia {
 		pod.LiveBackupTimeout = b.LiveBackupTimeout.Duration.String()
@@ -338,6 +334,21 @@ func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) Pod
 		pod.DownloadProxy = mirror
 	}
 	return pod
+}
+
+// NodeSelector is where class's servers of a software type run: Bedrock has
+// amd64 builds only.
+func NodeSelector(class *v1alpha1.MinecraftServerClass, sw v1alpha1.SoftwareType) map[string]string {
+	var placed map[string]string
+	if pl := class.Spec.Placement; pl != nil {
+		placed = pl.NodeSelector
+	}
+	if sw != v1alpha1.SoftwareBedrock {
+		return placed
+	}
+	selector := map[string]string{corev1.LabelArchStable: "amd64"}
+	maps.Copy(selector, placed)
+	return selector
 }
 
 // SoftwareType is what srv runs: its runtime's type, which stays while an
@@ -530,7 +541,7 @@ func podSettings(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerC
 		p.CPULimit = res.CPULimit
 	}
 	if pl := class.Spec.Placement; pl != nil {
-		p.NodeSelector, p.Tolerations = pl.NodeSelector, pl.Tolerations
+		p.Tolerations = pl.Tolerations
 		if pl.RuntimeClassName != nil {
 			p.RuntimeClassName = string(*pl.RuntimeClassName)
 		}

@@ -19,7 +19,7 @@ HELM=${HELM:-helm}
 NODE_IMAGE=${NODE_IMAGE:-kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}
 GATEWAY_VERSION=${GATEWAY_VERSION:-0.5.0}
 SERVER_VERSION=${SERVER_VERSION:-0.5.0}
-STORE_IMAGE=${STORE_IMAGE:-rustfs/rustfs:1.1.0}
+STORE_IMAGE=${STORE_IMAGE:-rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620}
 
 STATE=$PWD/bin/e2e
 export KUBECONFIG=$STATE/kubeconfig
@@ -182,6 +182,7 @@ setup) setup ;;
 check) suite -run '^TestInstallation$' ;;
 run) run ;;
 teardown) teardown ;;
-all) setup && run && teardown ;;
+# An && list would turn off errexit inside the functions.
+all) setup; run; teardown ;;
 *) die "usage: $0 [setup|check|run|teardown|all]" ;;
 esac

@@ -116,7 +116,7 @@ func (b *statusBuilder) announceProvisioning() {
 func (b *statusBuilder) beforeUpdate(state string) {
 	if state != gateFailed {
 		b.setCondition(v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupBeforeUpdate,
-			"taking a backup before the world format changes")
+			"taking a backup before this update")
 		return
 	}
 	why := b.cannotStart

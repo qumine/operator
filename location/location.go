@@ -305,9 +305,20 @@ func backupChanged(e event.UpdateEvent) bool {
 	return a.Key != b.Key
 }
 
+// locationChanged leaves out status writes. The error of a failed check can
+// differ on each attempt (it may name a port or the time), so the write that
+// reports it would start the next check at once. readyRecheck retries it.
+func locationChanged(e event.UpdateEvent) bool {
+	old, next := e.ObjectOld, e.ObjectNew
+	return old.GetUID() != next.GetUID() || old.GetGeneration() != next.GetGeneration() ||
+		!old.GetDeletionTimestamp().Equal(next.GetDeletionTimestamp()) ||
+		!slices.Equal(old.GetFinalizers(), next.GetFinalizers()) ||
+		old.GetAnnotations()[annPrefixes] != next.GetAnnotations()[annPrefixes]
+}
+
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&v1alpha1.MinecraftBackupLocation{}).
+		For(&v1alpha1.MinecraftBackupLocation{}, builder.WithPredicates(predicate.Funcs{UpdateFunc: locationChanged})).
 		Watches(&v1alpha1.MinecraftBackup{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 			if l := o.(*v1alpha1.MinecraftBackup).Status.LocationName; l != "" {
 				return []reconcile.Request{{Name: string(l)}}

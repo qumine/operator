@@ -121,6 +121,10 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.reconcileSupporting(ctx, srv, obs); err != nil {
 		return ctrl.Result{}, err
 	}
+	if obs.svcNameTaken || obs.portsNameTaken {
+		// Deleting a Service the operator does not watch brings no event.
+		run.after(time.Minute)
+	}
 
 	usage, session, persistAfter := r.accountUsage(srv, obs.pod, annotation(obs.sts, annLastSession))
 	st.next.Usage = cmp.Or(usage, st.next.Usage)

@@ -337,6 +337,7 @@ func TestDeniedRequests(t *testing.T) {
 		{http.MethodGet, "servers/srv/logs", "get minecraftservers/logs"},
 		{http.MethodGet, "servers/srv/stats", "get minecraftservers/stats"},
 		{http.MethodGet, "servers/srv/files/world", "get minecraftservers/files"},
+		{http.MethodHead, "servers/srv/files/world?op=mkdir", "get minecraftservers/files"},
 		{http.MethodPut, "servers/srv/files/world", "update minecraftservers/files"},
 		{http.MethodDelete, "servers/srv/files/world", "delete minecraftservers/files"},
 		{http.MethodPost, "servers/srv/files/world?op=mkdir", "update minecraftservers/files"},

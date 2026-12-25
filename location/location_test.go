@@ -8,6 +8,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -137,5 +138,37 @@ func TestBackupWatchKeepsArchivePrefixChanges(t *testing.T) {
 	next.Status.LocationName = "other"
 	if !backupChanged(update) {
 		t.Fatal("both locations need the membership change")
+	}
+}
+
+// The location's own status writes bring no pass. Everything a pass acts on
+// still does: the spec, the deletion, the finalizer that keeps a location in
+// use, and the prefixes the sweep needs.
+func TestLocationWatchOmitsStatusWrites(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*v1alpha1.MinecraftBackupLocation)
+		want   bool
+	}{
+		{"status", func(l *v1alpha1.MinecraftBackupLocation) {
+			setReady(l, metav1.ConditionFalse, v1alpha1.BackupLocationReasonBucketUnreachable, "read tcp 10.0.0.7:40001: connection reset by peer")
+		}, false},
+		{"spec", func(l *v1alpha1.MinecraftBackupLocation) { l.Generation++ }, true},
+		{"deletion", func(l *v1alpha1.MinecraftBackupLocation) { l.DeletionTimestamp = new(metav1.Now()) }, true},
+		{"finalizer removed", func(l *v1alpha1.MinecraftBackupLocation) { l.Finalizers = nil }, true},
+		{"prefixes removed", func(l *v1alpha1.MinecraftBackupLocation) { delete(l.Annotations, annPrefixes) }, true},
+		{"replaced", func(l *v1alpha1.MinecraftBackupLocation) { l.UID = "other" }, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := &v1alpha1.MinecraftBackupLocation{Name: "store", UID: "one", ResourceVersion: "1", Generation: 1,
+				Finalizers: []string{locationFinalizer}, Annotations: map[string]string{annPrefixes: `["old"]`}}
+			next := old.DeepCopy()
+			next.ResourceVersion = "2"
+			tt.change(next)
+			if got := locationChanged(event.UpdateEvent{ObjectOld: old, ObjectNew: next}); got != tt.want {
+				t.Errorf("locationChanged = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

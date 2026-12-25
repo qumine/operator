@@ -112,6 +112,7 @@ func (r *Reconciler) runSnapshot(ctx context.Context, b *v1alpha1.MinecraftBacku
 	}
 	b.Status.Phase = v1alpha1.OperationCompleted
 	b.Status.CompletionTime = new(metav1.Now())
+	b.Status.ObservedGeneration = b.Generation
 	if size, found, _ := unstructured.NestedString(snap.Object, "status", "restoreSize"); found {
 		if q, err := resource.ParseQuantity(size); err == nil {
 			b.Status.SizeBytes = q.Value()

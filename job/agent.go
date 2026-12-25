@@ -19,6 +19,7 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/kube"
+	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/sandbox"
 	"github.com/qumine/operator/workload"
 )
@@ -194,8 +195,9 @@ func PodSettingsFor(ctx context.Context, c client.Reader, srv *v1alpha1.Minecraf
 		s.NodeSelector, s.Tolerations, s.Affinity = pod.NodeSelector, pod.Tolerations, pod.Affinity
 		return s, nil
 	}
+	s.NodeSelector = resolve.NodeSelector(class, resolve.SoftwareType(srv))
 	if pl := class.Spec.Placement; pl != nil {
-		s.NodeSelector, s.Tolerations = pl.NodeSelector, pl.Tolerations
+		s.Tolerations = pl.Tolerations
 		s.RuntimeClassName = string(ptr.Deref(pl.RuntimeClassName, ""))
 	}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{}

@@ -105,6 +105,17 @@ jobs:
       ENVTEST_VERSION_SUFFIX: '!'
       # Each race-enabled test binary otherwise sleeps for a second on exit.
       GORACE: atexit_sleep_ms=0
+      # The object store test skips without an endpoint.
+      QUMINE_S3_TEST_ENDPOINT: http://localhost:9000
+    services:
+      store:
+        # The same store as in hack/e2e.sh.
+        image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+        env:
+          RUSTFS_ACCESS_KEY: qumine
+          RUSTFS_SECRET_KEY: qumine-secret
+        ports: ['9000:9000']
+        options: --health-cmd "curl -s http://localhost:9000" --health-interval 2s --health-retries 15
     steps:
       - *checkout
       - *go

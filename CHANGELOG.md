@@ -8,6 +8,14 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 - The operator's role no longer has `update` on whole objects or the other write permissions the operator never used. If you maintain your own copy of the role, you can remove the same verbs.
 - Changing `resetDimension` or `expectedPackImportClaim` of a MinecraftRestore is still refused, now with the same `spec is immutable` message as its other fields.
 - When the operator cannot start or its manager stops with an error, it now logs `running the operator` with the reason in `err`. Update any log alert that matches an earlier message, such as `creating manager` or `running manager`.
+- A server no longer takes over a Service it does not own that has its name or `<server>-ports`. Before, the operator replaced that Service's selector and ports, and deleting the server deleted it. `Routable`, `BedrockPublished` or `PortsExposed` now names the Service in the way. Rename or delete it, and the operator creates the server's own within a minute. Check for such Services before upgrading: one that was already taken over belongs to the server and stays that way.
+- Restoring a Bedrock Dedicated Server that never started now provisions its volume on an amd64 node, where it can run.
+- A failed final backup is now reported by an event on the server that waits for it.
+- A backup location whose bucket cannot be reached is checked again after ten minutes. Some connection errors made the operator check it in a tight loop.
+- Finished backups keep a current `observedGeneration` when their spec changes.
+- `UpdatePending` says correctly which backup an update waits for.
+- `HEAD` on the file routes of the management proxy needs the `get` verb, like `GET`. It was handled as an upload action and failed.
+- An invalid `--download-proxy` is reported before the operator exits.
 
 ## 0.9.0 · 2026-12-24
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"maps"
 	"reflect"
 	"slices"
@@ -11,16 +12,21 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
+	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/sandbox"
 )
@@ -481,20 +487,150 @@ func TestPortsExposed(t *testing.T) {
 }
 
 // A Service named like the ports Service that the server does not own is
-// left alone.
+// left alone. A user's own lacks the operator's label, so the manager's
+// cache does not hold it.
 func TestPortsServiceNameTaken(t *testing.T) {
 	srv := withPorts(voicePort)
 	other := &corev1.Service{Namespace: "games", Name: "srv-ports",
-		Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "minecraft", Port: 25565}}}}
-	c := fakeClient(srv, other)
-	r := &Reconciler{Client: c, APIReader: c}
+		Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "mine"}, Ports: []corev1.ServicePort{{Name: "web", Port: 80}}}}
+	api := fakeClient(srv, other)
+	r := &Reconciler{Client: managedServicesOnly(api), APIReader: api}
 	if err := r.reconcilePortsService(t.Context(), srv, &observed{class: portsClass("")}); err != nil {
 		t.Fatal(err)
 	}
 	got := &corev1.Service{}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(other), got); err != nil || len(got.Spec.Ports) != 1 || len(got.OwnerReferences) != 0 {
-		t.Errorf("another server's Service was taken over: %+v, %v", got, err)
+	if err := api.Get(t.Context(), client.ObjectKeyFromObject(other), got); err != nil {
+		t.Fatal(err)
 	}
+	if !reflect.DeepEqual(got.Spec, other.Spec) || len(got.OwnerReferences) != 0 {
+		t.Errorf("another Service was taken over: %+v", got)
+	}
+}
+
+// The cache may not show the server's own ports Service yet. It is still the
+// server's, and keeps the node port the cluster allocated.
+func TestPortsServiceMissingFromTheCache(t *testing.T) {
+	srv, class := withPorts(voicePort), portsClass(corev1.ServiceTypeNodePort)
+	own := PortsService(srv, class, nil, false)
+	own.Spec.Ports[0].NodePort = 30555
+	api := fakeClient(srv, own)
+	stale := interceptor.NewClient(api.(client.WithWatch), interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return apierrors.NewNotFound(corev1.Resource("services"), own.Name)
+		},
+	})
+	srv.Spec.Ports = append(srv.Spec.Ports, highPort)
+	r := &Reconciler{Client: stale, APIReader: api}
+	if err := r.reconcilePortsService(t.Context(), srv, &observed{class: class}); err != nil {
+		t.Fatal(err)
+	}
+	got := &corev1.Service{}
+	if err := api.Get(t.Context(), client.ObjectKeyFromObject(own), got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Spec.Ports) != 2 || got.Spec.Ports[0].NodePort != 30555 {
+		t.Errorf("ports = %+v, want the allocated node port kept and the new port added", got.Spec.Ports)
+	}
+}
+
+// PortsExposed names the Service that holds the name, and the ports are
+// published once it is gone.
+func TestTakenPortsServiceNameIsReported(t *testing.T) {
+	t.Parallel()
+	c := optest.NewCluster(t, indexes)
+	r := scenarioReconciler(c, &events.FakeRecorder{})
+	r.Client = managedServicesOnly(c.Client)
+	c.Run(&v1alpha1.MinecraftServerList{}, r)
+	c.Fixtures("ports-class", false)
+	optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "ports-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+		cl.Spec.Exposure.Ports = &v1alpha1.ExposurePorts{Type: corev1.ServiceTypeLoadBalancer}
+	})
+	other := &corev1.Service{Namespace: "games", Name: "pv-ports", Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "web", Port: 80}}}}
+	c.MustCreate(other)
+	c.RunningServer("pv", "ports-class", func(s *v1alpha1.MinecraftServer) { s.Spec.Ports = []v1alpha1.ServerPort{voicePort} })
+	s := c.Server("pv")
+	if err := optest.ExpectCondition(s, v1alpha1.ServerConditionPortsExposed, metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending); err != nil {
+		t.Fatal(err)
+	}
+	if msg := optest.Condition(s, v1alpha1.ServerConditionPortsExposed).Message; !strings.Contains(msg, "pv-ports") {
+		t.Errorf("PortsExposed does not name the Service: %q", msg)
+	}
+	res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("pv")})
+	if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > time.Minute {
+		t.Errorf("requeue after %s, %v; no event tells that the name is free", res.RequeueAfter, err)
+	}
+	c.MustDelete(other)
+	c.Settle()
+	if msg := optest.Condition(c.Server("pv"), v1alpha1.ServerConditionPortsExposed).Message; !strings.Contains(msg, "load balancer") {
+		t.Errorf("PortsExposed after the name is free: %q", msg)
+	}
+}
+
+// A user's Service with the server's own name keeps its selector and ports.
+// Players would reach the wrong Pods through it, so Routable names it, and
+// the server is published once the name is free.
+func TestTakenServiceNameIsReported(t *testing.T) {
+	t.Parallel()
+	for name, gateway := range map[string]bool{"gateway": true, "load balancer": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := optest.NewCluster(t, indexes)
+			r := scenarioReconciler(c, &events.FakeRecorder{})
+			r.Client = managedServicesOnly(c.Client)
+			c.Run(&v1alpha1.MinecraftServerList{}, r)
+			c.Fixtures("taken-class", false)
+			if !gateway {
+				optest.Edit(c, &v1alpha1.MinecraftServerClass{Name: "taken-class"}, func(cl *v1alpha1.MinecraftServerClass) {
+					cl.Spec.Exposure = serviceClass(corev1.ServiceTypeLoadBalancer).Spec.Exposure
+				})
+			}
+			other := &corev1.Service{Namespace: "games", Name: "sv", Spec: corev1.ServiceSpec{
+				Selector: map[string]string{"app": "mine"}, Ports: []corev1.ServicePort{{Name: "web", Port: 80}}}}
+			c.MustCreate(other)
+			c.RunningServer("sv", "taken-class", func(*v1alpha1.MinecraftServer) {})
+
+			got := &corev1.Service{Namespace: "games", Name: "sv"}
+			c.Read(got)
+			if !reflect.DeepEqual(got.Spec, other.Spec) || len(got.OwnerReferences) != 0 {
+				t.Errorf("a user's Service was taken over: %+v", got)
+			}
+			s := c.Server("sv")
+			if err := optest.ExpectCondition(s, v1alpha1.ServerConditionRoutable, metav1.ConditionFalse, v1alpha1.ServerReasonAddressPending); err != nil {
+				t.Fatal(err)
+			}
+			if msg := optest.Condition(s, v1alpha1.ServerConditionRoutable).Message; !strings.Contains(msg, "a Service named sv exists") {
+				t.Errorf("Routable does not name the Service: %q", msg)
+			}
+			res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("sv")})
+			if err != nil || res.RequeueAfter <= 0 || res.RequeueAfter > time.Minute {
+				t.Errorf("requeue after %s, %v; no event tells that the name is free", res.RequeueAfter, err)
+			}
+			c.MustDelete(other)
+			c.Settle()
+			own := &corev1.Service{Namespace: "games", Name: "sv"}
+			c.Read(own)
+			if !metav1.IsControlledBy(own, c.Server("sv")) {
+				t.Errorf("the server did not create its Service: %+v", own)
+			}
+			if msg := optest.Condition(c.Server("sv"), v1alpha1.ServerConditionRoutable).Message; strings.Contains(msg, "a Service named") {
+				t.Errorf("Routable after the name is free: %q", msg)
+			}
+		})
+	}
+}
+
+// managedServicesOnly reads Services like the manager's cache, which holds
+// only those with the operator's label.
+func managedServicesOnly(c client.Client) client.Client {
+	return interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			err := c.Get(ctx, key, obj, opts...)
+			if svc, ok := obj.(*corev1.Service); err == nil && ok && svc.Labels[kube.LabelManagedBy] != kube.ManagedBy {
+				return apierrors.NewNotFound(corev1.Resource("services"), key.Name)
+			}
+			return err
+		},
+	})
 }
 
 func geyserEnv(c *optest.Cluster, name string) map[string]string {
