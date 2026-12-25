@@ -47,7 +47,6 @@ func playerUUID(list, i int) string { return fmt.Sprintf("%08x-0000-4000-8000-%0
 // Exercise the real API at the list limits. The server package checks
 // report retention across stops and invalidation after an access change.
 func TestAccessDriftAtAPILimits(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	name, cls := unique("drift"), unique("drift")
 	fixtures(t, cls, false)

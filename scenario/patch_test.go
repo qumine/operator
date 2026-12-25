@@ -18,7 +18,6 @@ import (
 // spec edit conflicts, and none writes back the spec it read. A catalog is
 // written by no reconciler, so only the test races the edit.
 func TestPatchesNeverWriteBackASpec(t *testing.T) {
-	needEnvtest(t)
 	const mark = "test.qumine.io/patched"
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: unique("patched"),
 		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{

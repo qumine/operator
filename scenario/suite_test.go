@@ -25,7 +25,7 @@ import (
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	crenvtest "sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
@@ -41,10 +41,9 @@ import (
 )
 
 var (
-	// ctx and k8s reach the envtest API server; envtest is false without it.
-	ctx     context.Context
-	k8s     client.Client
-	envtest bool
+	// ctx and k8s reach the envtest API server.
+	ctx context.Context
+	k8s client.Client
 	// store is the backup bucket and agents the server agents of all tests.
 	store  = optest.NewMemoryStore()
 	agents = &scenarioAgents{Agents: optest.NewAgents(store), access: map[string]*agentv1.AccessReport{}}
@@ -54,18 +53,10 @@ func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
 
-// needEnvtest skips a test that needs the API server, so `go test` runs the
-// others without envtest assets.
-func needEnvtest(t *testing.T) {
-	t.Helper()
-	if !envtest {
-		t.Skip("KUBEBUILDER_ASSETS is not set; skipping envtest (make test sets it)")
-	}
-}
-
 func run(m *testing.M) int {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		return m.Run()
+		fmt.Println("KUBEBUILDER_ASSETS is not set; skipping envtest (make test sets it)")
+		return 0
 	}
 	h := slog.DiscardHandler
 	if os.Getenv("TEST_LOG") != "" {
@@ -79,7 +70,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	// Gateway is the only upstream Gateway API resource the operator needs.
-	env := &crenvtest.Environment{
+	env := &envtest.Environment{
 		CRDDirectoryPaths: []string{
 			filepath.Join("..", "charts", "operator", "crds"),
 			filepath.Join("..", "api", "testdata"),
@@ -150,7 +141,6 @@ func run(m *testing.M) int {
 	}); err != nil {
 		panic(err)
 	}
-	envtest = true
 	return m.Run()
 }
 

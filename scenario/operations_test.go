@@ -136,7 +136,6 @@ func stopPodWhenScaledDown(t *testing.T, name string) {
 }
 
 func TestBackupOfRunningServer(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	name, cls := unique("live"), unique("live-class")
 	fixtures(t, cls, true)
@@ -190,7 +189,6 @@ func TestBackupOfRunningServer(t *testing.T) {
 // normal Folia requeue (30s) is longer than the test deadline (20s).
 // TestFoliaBackupWaitsForTheStoppedVolume covers the later offline capture.
 func TestBackupWatchesItsPod(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	name, cls := unique("watched"), unique("watched-class")
 	fixtures(t, cls, true)
@@ -223,7 +221,6 @@ func TestBackupWatchesItsPod(t *testing.T) {
 }
 
 func TestRestoreFromBackup(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("restore"), unique("restore-class")
 	fixtures(t, cls, true)
 	// Start with a known difference between the world and the access spec.

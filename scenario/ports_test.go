@@ -21,7 +21,6 @@ import (
 // ports on the headless Service, the route's second parent. A node port
 // another Service holds is refused, and the cluster allocates one instead.
 func TestPortsAndBedrockOnTheAPIServer(t *testing.T) {
-	needEnvtest(t)
 	t.Parallel()
 	cls := unique("ports-class")
 	fixtures(t, cls, false)

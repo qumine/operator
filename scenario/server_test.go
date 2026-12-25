@@ -98,7 +98,6 @@ func podWithReadiness(t *testing.T, name string, ready bool) *corev1.Pod {
 }
 
 func TestServerLifecycle(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("life"), unique("lifecycle")
 	fixtures(t, cls, false)
 	createJavaGateway(t)
@@ -278,7 +277,6 @@ func TestServerLifecycle(t *testing.T) {
 // resolve as resolve's own do: those cover objects written before a default
 // existed.
 func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
-	needEnvtest(t)
 	name, cls := unique("defaults"), unique("defaults-class")
 	fixtures(t, cls, false)
 	srv := optest.NewServer(name, cls)
@@ -311,7 +309,6 @@ func TestCRDDefaultsAgreeWithResolve(t *testing.T) {
 // a server without its class or Pod; the routed server settles during the
 // other steps, so its own writes no longer wake it.
 func TestServerWatchesItsObjects(t *testing.T) {
-	needEnvtest(t)
 	routed, routedClass := unique("routed"), unique("routed-class")
 	fixtures(t, routedClass, false)
 	createJavaGateway(t)
