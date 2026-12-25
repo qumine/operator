@@ -18,6 +18,7 @@ import (
 	"github.com/robfig/cron/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -35,6 +36,7 @@ import (
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/optest"
+	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/workload"
 )
@@ -271,21 +273,15 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore := &v1alpha1.MinecraftRestore{Name: "rollback", Namespace: srv.Namespace,
+	restore := &v1alpha1.MinecraftRestore{Name: "rollback", Namespace: srv.Namespace, UID: "restore-1",
 		Spec:   v1alpha1.MinecraftRestoreSpec{ServerName: "bedrock", ServerUID: v1alpha1.UID(srv.UID)},
 		Status: v1alpha1.MinecraftRestoreStatus{Phase: v1alpha1.OperationRunning}}
 	sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(), ClaimName: srv.Name + "-data", Replicas: 1})
 
 	for _, withRoute := range []bool{true, false} {
 		t.Run(fmt.Sprintf("route=%v", withRoute), func(t *testing.T) {
-			held := false
-			c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-				if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
-					held = true
-					return nil // the fake cannot apply the restore's hold
-				}
-				return c.Apply(ctx, obj, opts...)
-			}}, srv.DeepCopy(), class, &v1alpha1.MinecraftRuntimeCatalog{Name: "bedrock"}, written, restore, sts.DeepCopy())
+			c := optest.NewCluster(t, indexes, srv.DeepCopy(), class.DeepCopy(), &v1alpha1.MinecraftRuntimeCatalog{Name: "bedrock"},
+				written.DeepCopy(), restore.DeepCopy(), sts.DeepCopy())
 			r := &Reconciler{Client: c, APIReader: c}
 			route := Route(srv, published, []string{"bedrock.play.example.com"}, gatewayv1alpha1.ProxyProtocolNone, RouteOptions{State: RouteStarting})
 			if withRoute {
@@ -296,14 +292,11 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
 				t.Fatal(err)
 			}
-			if !held {
-				t.Error("the restore's hold was not recorded")
+			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: JobNetworkPolicyName(srv)}
+			if c.Read(jobs); jobs.Annotations[queue.AnnotationRestoreHold] != string(restore.UID) {
+				t.Errorf("the restore's hold was not recorded: %v", jobs.Annotations)
 			}
-			var s v1alpha1.MinecraftServer
-			if err := c.Get(t.Context(), optest.Key(srv.Name), &s); err != nil {
-				t.Fatal(err)
-			}
-			if accepted := optest.Condition(&s, v1alpha1.ServerConditionAccepted); accepted.Reason != v1alpha1.ServerReasonUnsupportedExposure {
+			if accepted := optest.Condition(c.Server(srv.Name), v1alpha1.ServerConditionAccepted); accepted.Reason != v1alpha1.ServerReasonUnsupportedExposure {
 				t.Errorf("Accepted = %s: %q", accepted.Reason, accepted.Message)
 			}
 			var got gatewayv1alpha1.MinecraftRoute
@@ -368,12 +361,10 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sts := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: applied.Hash(),
 				ClaimName: srv.Name + "-data", Replicas: 1})
-			c := fakeClientWith(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-				if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
-					return nil // the fake cannot apply the restore's hold
-				}
-				return c.Apply(ctx, obj, opts...)
-			}}, append([]client.Object{srv.DeepCopy(), sts}, tt.objs...)...)
+			c := optest.NewCluster(t, indexes, srv.DeepCopy(), sts)
+			for _, o := range tt.objs {
+				c.MustCreate(o.DeepCopyObject().(client.Object)) // the rows share them
+			}
 			r := &Reconciler{Client: c, APIReader: c}
 			if err := r.apply(t.Context(), route.DeepCopy()); err != nil {
 				t.Fatal(err)
