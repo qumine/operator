@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -49,33 +48,31 @@ func TestExpiration(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				completed := time.Now().Add(-time.Hour)
-				r := &Reconciler{Client: fakeClient(class)}
-				b := &v1alpha1.MinecraftBackup{Annotations: map[string]string{annClass: class.Name},
-					Spec:   v1alpha1.MinecraftBackupSpec{Trigger: tt.trigger},
-					Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, CompletionTime: &metav1.Time{Time: completed}}}
-				if tt.failed {
-					b.Status.Phase = v1alpha1.OperationFailed
-				}
-				if tt.retainUntil > 0 {
-					b.Spec.RetainUntil = &metav1.Time{Time: completed.Add(tt.retainUntil)}
-				}
-				if tt.orphaned > 0 {
-					b.Annotations[AnnotationOrphanedAt] = completed.Add(tt.orphaned).Format(time.RFC3339)
-				}
-				got, err := r.expiration(t.Context(), b)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var want *metav1.Time
-				if tt.want > 0 {
-					want = &metav1.Time{Time: completed.Add(tt.want)}
-				}
-				if !got.Equal(want) {
-					t.Errorf("expiration = %v, want %v", got, want)
-				}
-			})
+			completed := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+			r := &Reconciler{Client: fakeClient(class)}
+			b := &v1alpha1.MinecraftBackup{Annotations: map[string]string{annClass: class.Name},
+				Spec:   v1alpha1.MinecraftBackupSpec{Trigger: tt.trigger},
+				Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, CompletionTime: &metav1.Time{Time: completed}}}
+			if tt.failed {
+				b.Status.Phase = v1alpha1.OperationFailed
+			}
+			if tt.retainUntil > 0 {
+				b.Spec.RetainUntil = &metav1.Time{Time: completed.Add(tt.retainUntil)}
+			}
+			if tt.orphaned > 0 {
+				b.Annotations[AnnotationOrphanedAt] = completed.Add(tt.orphaned).Format(time.RFC3339)
+			}
+			got, err := r.expiration(t.Context(), b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want *metav1.Time
+			if tt.want > 0 {
+				want = &metav1.Time{Time: completed.Add(tt.want)}
+			}
+			if !got.Equal(want) {
+				t.Errorf("expiration = %v, want %v", got, want)
+			}
 		})
 	}
 }
