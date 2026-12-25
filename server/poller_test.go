@@ -37,6 +37,19 @@ func (a *countingAgents) count(address string) int {
 	return a.calls[address]
 }
 
+// startPoller runs p until the test ends, which fails unless Start then returns
+// without an error.
+func startPoller(t *testing.T, p *poller) {
+	t.Helper()
+	done := make(chan error)
+	go func() { done <- p.Start(t.Context()) }()
+	t.Cleanup(func() {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // A server's agent is polled and its running time ticked while a pass finds
 // its Pod ready, and its first reading enqueues the server. A pass that
 // finds the server stopped, asleep or gone ends that server's goroutine,
@@ -51,12 +64,10 @@ func TestPollerStopsWithItsServer(t *testing.T) {
 			defer mu.Unlock()
 			ticks[uid]++
 		})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		stopped, running := types.NamespacedName{Namespace: "games", Name: "stopped"}, types.NamespacedName{Namespace: "games", Name: "running"}
-		p.watch(ctx, pollTarget{server: stopped, uid: "uid-stopped", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}})
-		p.watch(ctx, pollTarget{server: running, uid: "uid-running", endpoint: agent.Endpoint{Address: "10.0.0.2:8080"}})
+		p.watch(t.Context(), pollTarget{server: stopped, uid: "uid-stopped", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}})
+		p.watch(t.Context(), pollTarget{server: running, uid: "uid-running", endpoint: agent.Endpoint{Address: "10.0.0.2:8080"}})
 		for range 2 {
 			<-p.changed
 		}
@@ -64,7 +75,7 @@ func TestPollerStopsWithItsServer(t *testing.T) {
 			t.Fatalf("reading = %+v, %v; want two players and the used bytes", r, ok)
 		}
 
-		p.watch(ctx, pollTarget{server: stopped})
+		p.watch(t.Context(), pollTarget{server: stopped})
 		synctest.Wait()
 		if _, ok := p.reading(stopped); ok {
 			t.Error("the stopped server keeps its reading")
@@ -83,11 +94,6 @@ func TestPollerStopsWithItsServer(t *testing.T) {
 			t.Errorf("ticks = %v; want 4 for the running server and %d for the stopped one", ticks, polls)
 		}
 		mu.Unlock()
-
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	})
 }
 
@@ -127,10 +133,8 @@ func TestTicksNeedTheAgentsAnswer(t *testing.T) {
 				srv.Status.Usage = usage
 				agents := &crashingAgents{}
 				p := newPoller(agents, r.tickUsage)
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan error)
-				go func() { done <- p.Start(ctx) }()
-				p.watch(ctx, pollTarget{server: client.ObjectKeyFromObject(srv), uid: srv.UID, session: session, endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}})
+				startPoller(t, p)
+				p.watch(t.Context(), pollTarget{server: client.ObjectKeyFromObject(srv), uid: srv.UID, session: session, endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}})
 				<-p.changed
 
 				c.then(r, srv, pod, agents, &session)
@@ -143,10 +147,6 @@ func TestTicksNeedTheAgentsAnswer(t *testing.T) {
 				}
 				if usage.RunningSeconds != 0 {
 					t.Errorf("running seconds = %d, want 0: no answer confirmed the open session", usage.RunningSeconds)
-				}
-				cancel()
-				if err := <-done; err != nil {
-					t.Fatal(err)
 				}
 			})
 		})
@@ -169,15 +169,13 @@ func (a *emptyingAgents) Status(context.Context, agent.Endpoint) (agentv1.Status
 func TestFirstReadingIsPublished(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPoller(&emptyingAgents{}, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		srv := types.NamespacedName{Namespace: "games", Name: "emptied"}
 		ready := pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}}
-		p.watch(ctx, ready)
+		p.watch(t.Context(), ready)
 		<-p.changed
-		p.watch(ctx, pollTarget{server: srv})
-		p.watch(ctx, ready)
+		p.watch(t.Context(), pollTarget{server: srv})
+		p.watch(t.Context(), ready)
 		time.Sleep(playersPollPeriod)
 		synctest.Wait()
 		if r, ok := p.reading(srv); !ok || r.players != (v1alpha1.PlayersStatus{}) {
@@ -187,10 +185,6 @@ func TestFirstReadingIsPublished(t *testing.T) {
 		case <-p.changed:
 		default:
 			t.Error("the first reading did not enqueue the server")
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
 		}
 	})
 }

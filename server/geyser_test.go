@@ -77,12 +77,10 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 			}
 			return nil
 		}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		srv := types.NamespacedName{Namespace: "games", Name: "crossplay"}
 		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "geyser"}}}, Status: corev1.PodStatus{PodIP: "10.0.0.1"}}
-		p.watch(ctx, pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: geyserURL(pod)})
+		p.watch(t.Context(), pollTarget{server: srv, uid: "uid", session: "pod-1/0", endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}, geyser: geyserURL(pod)})
 		<-p.changed
 		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true, ready: true}) {
 			t.Errorf("reading = %+v", r.geyser)
@@ -98,10 +96,6 @@ func TestPollerReportsGeyserChanges(t *testing.T) {
 		<-p.changed
 		if r, _ := p.reading(srv); r.geyser != (sidecarHealth{checked: true}) {
 			t.Errorf("reading = %+v", r.geyser)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
 		}
 	})
 }

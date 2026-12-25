@@ -165,14 +165,12 @@ func TestAccessDriftPublished(t *testing.T) {
 			PlayersAdded: []agentv1.AccessPlayer{{UUID: bobUUID, Name: "Bob"}, {UUID: "not-a-uuid", Name: "Mallory"}}})
 		c := optest.NewCluster(t, indexes)
 		p := newPoller(agents, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		go func() {
 			for {
 				select {
 				case <-p.changed:
-				case <-ctx.Done():
+				case <-t.Context().Done():
 					return
 				}
 			}
@@ -258,10 +256,6 @@ func TestAccessDriftPublished(t *testing.T) {
 		if a := c.Server("drift").Status.Access; a == nil || a.Generation != gen || a.OperatorsRemoved != nil || a.PlayersAdded != nil {
 			t.Fatalf("status.access = %+v, want in sync at generation %d", a, gen)
 		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
 	})
 }
 
@@ -273,14 +267,12 @@ func TestPollerForgetsReadingsAcrossARestore(t *testing.T) {
 		agents := &reportingAgents{}
 		agents.set(&agentv1.AccessReport{Generation: 3, OperatorsRemoved: []agentv1.AccessPlayer{{UUID: bobUUID, Name: "Bob"}}})
 		p := newPoller(agents, func(types.UID, string) {})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error)
-		go func() { done <- p.Start(ctx) }()
+		startPoller(t, p)
 		srv := types.NamespacedName{Namespace: "games", Name: "restored"}
 		target := func(session string) pollTarget {
 			return pollTarget{server: srv, uid: "uid", session: session, endpoint: agent.Endpoint{Address: "10.0.0.1:8080"}}
 		}
-		p.watch(ctx, target("old-pod/0"))
+		p.watch(t.Context(), target("old-pod/0"))
 		<-p.changed
 		if _, ok := p.reading(srv); !ok {
 			t.Fatal("no reading before the restore")
@@ -306,21 +298,17 @@ func TestPollerForgetsReadingsAcrossARestore(t *testing.T) {
 		agents.set(&agentv1.AccessReport{Generation: 3, PlayersAdded: []agentv1.AccessPlayer{{UUID: aliceUUID, Name: "Alice"}}})
 		quiet("by a poll from before the hold")
 		// The old container restarts while the restore waits for it to stop.
-		p.watch(ctx, target("old-pod/1"))
+		p.watch(t.Context(), target("old-pod/1"))
 		quiet("by a poll started during the hold")
 
 		p.release(srv)
 		agents.set(&agentv1.AccessReport{Generation: 3})
 		quiet("after the restore by a poll that ran during it")
 
-		p.watch(ctx, target("restored-pod/0"))
+		p.watch(t.Context(), target("restored-pod/0"))
 		<-p.changed
 		if r, ok := p.reading(srv); !ok || r.access == nil || r.access.OperatorsRemoved != nil || r.access.PlayersAdded != nil {
 			t.Errorf("reading %+v after the restore, want the restored agent's", r.access)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatal(err)
 		}
 	})
 }
