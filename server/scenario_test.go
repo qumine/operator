@@ -96,19 +96,11 @@ func TestDefaultClassWithServiceExposure(t *testing.T) {
 	t.Parallel()
 	c := scenario(t)
 	cls := "default-service-class"
-	c.MustCreate(&v1alpha1.MinecraftRuntimeCatalog{
-		Name: cls,
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
-		}},
-	})
-	c.MustCreate(&v1alpha1.MinecraftServerClass{
-		Name: cls, Annotations: map[string]string{v1alpha1.AnnotationDefaultClass: "true"},
-		Spec: v1alpha1.MinecraftServerClassSpec{
-			CatalogName: v1alpha1.ObjectName(cls),
-			Exposure:    &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Annotations: map[string]string{"example.com/pool": "games"}}},
-		},
-	})
+	catalog, class := optest.FixtureObjects(cls, false)
+	class.Annotations = map[string]string{v1alpha1.AnnotationDefaultClass: "true"}
+	class.Spec.Exposure = &v1alpha1.Exposure{Service: &v1alpha1.ExposureService{Annotations: map[string]string{"example.com/pool": "games"}}}
+	c.MustCreate(catalog)
+	c.MustCreate(class)
 	srv := optest.NewServer("lb", "")
 	srv.Spec.RunStrategy = v1alpha1.RunOnDemand
 	c.MustCreate(srv)

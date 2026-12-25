@@ -81,8 +81,8 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 func TestRefusedBackupsAreReported(t *testing.T) {
 	srv := optest.NewServer("refused", "refused")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "refused",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "refused", Backups: &v1alpha1.ClassBackups{LocationName: "refused"}}}
+	catalog, class := optest.FixtureObjects("refused", true)
+	class.Spec.Exposure = nil
 	t.Run("scheduled", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			now := time.Now()
@@ -132,9 +132,6 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 		}
 		// Without its configuration, the server stays stopped while the update
 		// waits: no Pod or other event would bring a pass once the policy is fixed.
-		catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "refused",
-			Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-				{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 		older := &resolve.Applied{}
@@ -410,9 +407,7 @@ func TestBlockedServerNeverStartsAnUnknownConfiguration(t *testing.T) {
 func TestObserveFailsOnReadErrors(t *testing.T) {
 	srv := optest.NewServer("observed", "observed-class")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "observed-class",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "observed-class"}}
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "observed-class"}
+	catalog, class := optest.FixtureObjects("observed-class", false)
 	sts := &appsv1.StatefulSet{Name: srv.Name, Namespace: srv.Namespace}
 	pvc := &corev1.PersistentVolumeClaim{Name: srv.Name + "-data", Namespace: srv.Namespace}
 	pod := &corev1.Pod{Name: srv.Name + "-0", Namespace: srv.Namespace,
@@ -1049,11 +1044,7 @@ func TestModpackChangeTakesTheBackupBeforeUpdate(t *testing.T) {
 func TestStaleStatefulSetTakesNoBackupBeforeUpdate(t *testing.T) {
 	srv := optest.NewServer("lagging", "lagging")
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
-	class := &v1alpha1.MinecraftServerClass{Name: "lagging",
-		Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "lagging", Backups: &v1alpha1.ClassBackups{LocationName: "default"}}}
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "lagging",
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
+	catalog, class := optest.FixtureObjects("lagging", true)
 	pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 	pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 	older := &resolve.Applied{}
@@ -1134,12 +1125,7 @@ func TestProvisioningBeforeVolumeApply(t *testing.T) {
 	srv.UID = "8f2b9a1e-4c3d-4e5f-9a6b-7c8d9e0f1a2b"
 	srv.Spec.StartRequest = "request-1"
 	srv.Generation = 1
-	class := optest.Class()
-	class.Spec.CatalogName = "default"
-	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "default",
-		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{
-			{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189},
-		}}}
+	catalog, class := optest.FixtureObjects("standard", false)
 	failure := errors.New("volume provisioning delayed")
 	c := fakeClientWith(interceptor.Funcs{Apply: func(context.Context, client.WithWatch, runtime.ApplyConfiguration, ...client.ApplyOption) error {
 		return failure
