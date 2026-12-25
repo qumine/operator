@@ -32,10 +32,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	agentv1 "github.com/qumine/operator/api/agent/v1"
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
+
+	"github.com/qumine/operator/agent"
 )
 
 const (
@@ -235,21 +236,9 @@ func (c *cluster) console(name, command string) {
 	c.get(name+"-agent", &token, gamesNS)
 	addr, stop := c.forward(gamesNS, "pod/"+name+"-0", "agent")
 	defer stop()
-	body, _ := json.Marshal(agentv1.ConsoleRequest{Command: command})
-	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodPost, "http://"+addr+agentv1.PathConsole, bytes.NewReader(body))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+string(token.Data["token"]))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		answer, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		c.t.Fatalf("console %q: %s %s", command, resp.Status, answer)
+	ep := agent.Endpoint{Address: addr, Token: string(token.Data["token"])}
+	if err := agent.NewClient().Console(c.t.Context(), ep, command); err != nil {
+		c.t.Fatalf("console %q: %v", command, err)
 	}
 }
 
