@@ -88,10 +88,10 @@ func TestContainerPorts(t *testing.T) {
 		{Name: "bedrock-rtc", ContainerPort: 19132, Protocol: corev1.ProtocolUDP},
 	}
 	if !reflect.DeepEqual(c.Ports, want[:3]) || !reflect.DeepEqual(side.Ports, want[3:]) {
-		t.Errorf("container ports = %+v, want %+v", c.Ports, want)
+		t.Errorf("container ports = %+v and %+v, want %+v", c.Ports, side.Ports, want)
 	}
 	if envOf(c.Env)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side.Env)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side.Env)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
-		t.Errorf("Geyser's environment is missing: %+v", c.Env)
+		t.Errorf("server environment %+v; sidecar %s with %+v and mounts %+v", c.Env, side.Name, side.Env, side.VolumeMounts)
 	}
 	plain := StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
 	if len(plain.Ports) != 2 || len(templateBedrockEnv(StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h"}))) != 0 {
