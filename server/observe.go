@@ -64,13 +64,8 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 
 	obs.class, obs.classProblem = class, problem
 	if class != nil {
-		cat := &v1alpha1.MinecraftRuntimeCatalog{}
-		found, err := kube.Get(ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}, cat)
-		if err != nil {
+		if obs.catalog, err = cached[v1alpha1.MinecraftRuntimeCatalog](ctx, r.Client, types.NamespacedName{Name: string(class.Spec.CatalogName)}); err != nil {
 			return nil, err
-		}
-		if found {
-			obs.catalog = cat
 		}
 	}
 	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
@@ -82,29 +77,18 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 		return nil, err
 	}
 	if r.gatewayProblem == "" {
-		route := &gatewayv1alpha1.MinecraftRoute{}
-		found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}, route)
-		if err != nil {
+		if obs.route, err = cached[gatewayv1alpha1.MinecraftRoute](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: RouteName(srv)}); err != nil {
 			return nil, err
 		}
-		if found {
-			obs.route = route
-		}
 	}
-	svc := &corev1.Service{}
-	found, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}, svc)
+	if obs.svc, err = cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: ServiceName(srv)}); err != nil {
+		return nil, err
+	}
+	portsSvc, err := cached[corev1.Service](ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)})
 	if err != nil {
 		return nil, err
 	}
-	if found {
-		obs.svc = svc
-	}
-	portsSvc := &corev1.Service{}
-	found, err = kube.Get(ctx, r.Client, types.NamespacedName{Namespace: ns, Name: PortsServiceName(srv)}, portsSvc)
-	if err != nil {
-		return nil, err
-	}
-	if found && metav1.IsControlledBy(portsSvc, srv) {
+	if portsSvc != nil && metav1.IsControlledBy(portsSvc, srv) {
 		obs.portsSvc = portsSvc
 	}
 
@@ -117,6 +101,18 @@ func (r *Reconciler) observe(ctx context.Context, srv *v1alpha1.MinecraftServer)
 		observeVolume(obs)
 	}
 	return obs, nil
+}
+
+// cached reads an object from the manager's cache, nil when there is none.
+func cached[T any, P interface {
+	*T
+	client.Object
+}](ctx context.Context, c client.Reader, key types.NamespacedName) (P, error) {
+	obj := P(new(T))
+	if found, err := kube.Get(ctx, c, key, obj); err != nil || !found {
+		return nil, err
+	}
+	return obj, nil
 }
 
 // observeTemplate reads what the StatefulSet's Pod template runs.
