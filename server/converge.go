@@ -64,7 +64,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if run.persistWakeFirst {
 		// The baseline must be durable before wakeOnJoin is enabled. A clean
 		// exit that starts the sleep must still be new on the next pass.
-		st.wake(run.wake)
+		st.next.Wake = cmp.Or(run.wake, st.next.Wake)
 		st.keepLastTermination = true
 		return ctrl.Result{RequeueAfter: time.Second}, r.writeStatus(ctx, srv, st)
 	}
@@ -124,7 +124,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	}
 
 	usage, session, persistAfter := r.accountUsage(srv, obs.pod, annotation(obs.sts, annLastSession))
-	st.usage(usage)
+	st.next.Usage = cmp.Or(usage, st.next.Usage)
 	run.after(persistAfter)
 	sched, err := r.scheduleBackups(ctx, srv, obs.class, p.backups, annotation(obs.sts, annLastScheduled), obs.dataInitialized != nil)
 	if err != nil {
@@ -371,8 +371,8 @@ func (r *Reconciler) report(ctx context.Context, p *pass, tmpl appliedTemplate, 
 		st.beforeUpdate(plan.backupGate)
 	}
 	st.next.PlatformUpdatePendingSince = plan.pendingSince
-	st.wake(run.wake)
-	st.activity(run.activity)
+	st.next.Wake = cmp.Or(run.wake, st.next.Wake)
+	st.next.Activity = cmp.Or(run.activity, st.next.Activity)
 	st.next.NextScheduledBackupTime = sched.next
 	st.degraded(degradedReason(obs, run, sched))
 	javaPort, bedrockPort, err := r.listenerPorts(ctx, obs.class)

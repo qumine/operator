@@ -81,30 +81,6 @@ type statusBuilder struct {
 	goingToSleep string
 }
 
-func (b *statusBuilder) wake(w *v1alpha1.WakeStatus) {
-	if w != nil {
-		b.next.Wake = w
-	}
-}
-
-func (b *statusBuilder) activity(a *v1alpha1.ActivityStatus) {
-	if a != nil {
-		b.next.Activity = a
-	}
-}
-
-func (b *statusBuilder) usage(u *v1alpha1.UsageStatus) {
-	if u != nil {
-		b.next.Usage = u
-	}
-}
-
-func (b *statusBuilder) players(p v1alpha1.PlayersStatus) {
-	if b.next.Players == nil || *b.next.Players != p {
-		b.next.Players = &p
-	}
-}
-
 func (b *statusBuilder) usedBytes(n int64) {
 	if b.next.Storage == nil {
 		b.next.Storage = &v1alpha1.StorageStatus{}
@@ -253,7 +229,7 @@ func (b *statusBuilder) upgrade(tmpl appliedTemplate) {
 // agentReading publishes the last reading of the server's agent. The health
 // of its sidecars counts only while the reading is current.
 func (b *statusBuilder) agentReading(a agentReading, current bool) {
-	b.players(a.players)
+	b.next.Players = &a.players
 	if current {
 		b.voice, b.geyser, b.blueMap = a.voice, a.geyser, a.blueMap
 	}
