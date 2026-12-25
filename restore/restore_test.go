@@ -43,6 +43,15 @@ import (
 // filledClaimUID is the UID of the volume restoreObjects' Job filled.
 const filledClaimUID = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
 
+// filledJob is rs's Job, and its Pod, that filled that volume with a world
+// saved by software.
+func filledJob(rs *v1alpha1.MinecraftRestore, software string, dataVersion int32) (*batchv1.Job, *corev1.Pod) {
+	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
+		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: software, DataVersion: dataVersion}}})
+	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	return restoreJob, pod
+}
+
 func reconcileRestore(t *testing.T, c client.Client, rs *v1alpha1.MinecraftRestore) {
 	t.Helper()
 	drive(t, c, c, rs, 1)
@@ -112,15 +121,13 @@ func restoreObjects(t *testing.T) (*v1alpha1.MinecraftServer, *v1alpha1.Minecraf
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
 		return pvc
 	}
-	restoreJob, jobPod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4189}}})
+	restoreJob, jobPod := filledJob(rs, "Paper", 4189)
 	class := &v1alpha1.MinecraftServerClass{Name: "committing", Spec: v1alpha1.MinecraftServerClassSpec{CatalogName: "committing"}}
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "committing",
 		Spec: v1alpha1.MinecraftRuntimeCatalogSpec{Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
 	restored := volume("committing-data-11111111")
 	restored.UID = filledClaimUID
 	restored.Labels[kube.LabelOperation] = string(rs.UID)
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
 	return srv, rs, []client.Object{srv, rs, class, catalog, volume("committing-data"), restored, restoreJob, jobPod, restoreHold(srv, rs.UID)}
 }
 
@@ -306,9 +313,7 @@ func TestRestoreReplacementNeedsTheStatefulSet(t *testing.T) {
 // the next pass must not take for a volume deleted during the restore.
 func TestFailedRestoreKeepsItsReason(t *testing.T) {
 	srv, rs, objs := restoreObjects(t)
-	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Fabric", DataVersion: 4189}}})
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	restoreJob, pod := filledJob(rs, "Fabric", 4189)
 	objs = optest.WithoutJob(objs)
 	for _, o := range objs {
 		if o.GetName() == "committing-data-11111111" {
@@ -347,9 +352,7 @@ func TestNewestWorldFormatDecides(t *testing.T) {
 		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "committing", ServerUID: v1alpha1.UID(srv.UID)},
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, Method: v1alpha1.BackupObjectStore, Runtime: srv.Status.Runtime}}
 	rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
-	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	restoreJob, pod := filledJob(rs, "Paper", 4200)
 	sts := optest.ServerStatefulSet(srv, "committing-data")
 	c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
 	reconcileRestore(t, c, rs)
@@ -371,9 +374,7 @@ func TestRestoreChecksTheRuntimeTheServerStarts(t *testing.T) {
 				v1alpha1.RuntimeImage{Type: v1alpha1.SoftwarePaper, Version: "1.21.5", Image: optest.OlderPaper, DataVersion: 4300, Deprecated: true})
 		}
 	}
-	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
-	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	restoreJob, pod := filledJob(rs, "Paper", 4200)
 	applied := &resolve.Applied{
 		Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: srv.Status.Runtime.Image, DataVersion: srv.Status.Runtime.DataVersion},
 		Server:  runtimev1.ServerConfig{Software: runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.21.4"}}}
@@ -537,9 +538,7 @@ func TestFirstVolumeRestores(t *testing.T) {
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Name, pvc.UID = claim, filledClaimUID
 		pvc.Labels[kube.LabelOperation] = string(rs.UID)
-		restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-			Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4189}}})
-		restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+		restoreJob, pod := filledJob(rs, "Paper", 4189)
 		if !succeeded {
 			restoreJob.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
 		}
