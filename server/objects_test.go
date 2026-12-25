@@ -224,13 +224,7 @@ func TestCABundleIsTrustedAlongsideSystemRoots(t *testing.T) {
 	a := optest.Applied()
 	a.Pod.CABundle = sandbox.CABundleName
 	c := StatefulSet(optest.Server(), StatefulSetInput{Applied: a, Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	found := false
-	for _, e := range c.Env {
-		if e.Name == "SSL_CERT_DIR" && e.Value == sandbox.CADir+":/etc/ssl/certs" {
-			found = true
-		}
-	}
-	if !found {
+	if envOf(c.Env)["SSL_CERT_DIR"] != sandbox.CADir+":/etc/ssl/certs" {
 		t.Errorf("SSL_CERT_DIR must list the bundle and the system directory: %+v", c.Env)
 	}
 }

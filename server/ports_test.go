@@ -61,9 +61,9 @@ func withBedrock() *v1alpha1.MinecraftServer {
 	return srv
 }
 
-func envOf(c corev1.Container) map[string]string {
+func envOf(env []corev1.EnvVar) map[string]string {
 	m := map[string]string{}
-	for _, e := range c.Env {
+	for _, e := range env {
 		m[e.Name] = e.Value
 	}
 	return m
@@ -90,7 +90,7 @@ func TestContainerPorts(t *testing.T) {
 	if !reflect.DeepEqual(c.Ports, want[:3]) || !reflect.DeepEqual(side.Ports, want[3:]) {
 		t.Errorf("container ports = %+v, want %+v", c.Ports, want)
 	}
-	if envOf(c)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
+	if envOf(c.Env)["GEYSER_BEDROCK_PORT"] != "" || side.Name != "geyser" || envOf(side.Env)["GEYSER_BEDROCK_PORT"] != "19132" || envOf(side.Env)["GEYSER_JAVA_AUTH_TYPE"] != "online" || len(side.VolumeMounts) != 1 {
 		t.Errorf("Geyser's environment is missing: %+v", c.Env)
 	}
 	plain := StatefulSet(optest.Server(), StatefulSetInput{Applied: optest.Applied(), Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
@@ -387,7 +387,7 @@ func TestBedrockPublished(t *testing.T) {
 					"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY": "false"}
 				maps.Copy(want, tt.env)
 			}
-			if got := envOf(corev1.Container{Env: pod.env}); !maps.Equal(got, want) {
+			if got := envOf(pod.env); !maps.Equal(got, want) {
 				t.Errorf("Geyser environment = %v, want %v", got, want)
 			}
 
@@ -498,12 +498,7 @@ func TestPortsServiceNameTaken(t *testing.T) {
 }
 
 func geyserEnv(c *optest.Cluster, name string) map[string]string {
-	sts := c.StatefulSet(name)
-	m := map[string]string{}
-	for _, e := range templateBedrockEnv(sts) {
-		m[e.Name] = e.Value
-	}
-	return m
+	return envOf(templateBedrockEnv(c.StatefulSet(name)))
 }
 
 // With a LoadBalancer Service, a Bedrock server starts once the load
@@ -679,9 +674,7 @@ func TestNativeBedrockPorts(t *testing.T) {
 	}
 	a.Pod.DownloadProxy = "https://mirror.example.net/games"
 	container := StatefulSet(srv, StatefulSetInput{Applied: a, Hash: "h", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	if !slices.ContainsFunc(container.Env, func(e corev1.EnvVar) bool {
-		return e.Name == runtimev1.EnvDownloadProxy && e.Value == a.Pod.DownloadProxy
-	}) {
+	if envOf(container.Env)[runtimev1.EnvDownloadProxy] != a.Pod.DownloadProxy {
 		t.Fatalf("Pod missing download proxy: %v", container.Env)
 	}
 	ports := container.Ports
@@ -824,7 +817,7 @@ func TestPrivateGeyserKeyWithoutReadinessGate(t *testing.T) {
 	settings := bedrockPodFor(s, bedrockClass(), nil).env
 	sts := StatefulSet(s, StatefulSetInput{Applied: a, Replicas: 1, Hash: "pin", BedrockEnv: settings})
 	side := sts.Spec.Template.Spec.Containers[1]
-	if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
+	if side.ReadinessProbe != nil || len(side.Args) != 1 || side.Args[0] != "geyser" || envOf(side.Env)["GEYSER_ADVANCED_JAVA_USE_HAPROXY_PROTOCOL"] != "true" || !sameEnv(templateBedrockEnv(sts), settings) {
 		t.Fatal("sidecar configuration drift")
 	}
 	if len(side.VolumeMounts) != 2 || !side.VolumeMounts[1].ReadOnly || side.VolumeMounts[1].SubPath != "plugins/floodgate" || side.VolumeMounts[0].Name != "geyser-tmp" {

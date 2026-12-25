@@ -15,6 +15,7 @@ import (
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/sandbox"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -37,20 +38,14 @@ func TestVoiceNetwork(t *testing.T) {
 		if !slices.ContainsFunc(service.Spec.Ports, func(p corev1.ServicePort) bool { return p.Port == 24455 && p.Protocol == proto }) {
 			t.Fatal(proto)
 		}
-		found := false
-		for _, port := range rule.Ports {
-			if port.Port.IntVal == 24455 && *port.Protocol == proto {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(rule.Ports, func(p networkingv1.NetworkPolicyPort) bool { return p.Port.IntVal == 24455 && *p.Protocol == proto }) {
 			t.Fatal("missing private voice rule", proto)
 		}
 	}
 	applied := optest.Applied()
 	applied.Pod.VoiceChat = true
 	container := StatefulSet(srv, StatefulSetInput{Applied: applied, Hash: "abc123", Replicas: 1}).Spec.Template.Spec.Containers[0]
-	if !slices.ContainsFunc(container.Env, func(v corev1.EnvVar) bool { return v.Name == "QUMINE_VOICE_RELAY" && v.Value == "true" }) {
+	if envOf(container.Env)["QUMINE_VOICE_RELAY"] != "true" {
 		t.Fatal("probe disabled")
 	}
 }
