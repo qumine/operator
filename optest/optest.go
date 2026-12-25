@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
@@ -39,6 +40,23 @@ func scheme() *runtime.Scheme {
 	s.AddKnownTypeWithName(kube.VolumeSnapshotGVK, &unstructured.Unstructured{})
 	s.AddKnownTypeWithName(kube.VolumeSnapshotGVK.GroupVersion().WithKind("VolumeSnapshotList"), &unstructured.UnstructuredList{})
 	return s
+}
+
+// Fake builds fake APIs with these indexes. A test package binds its methods
+// to its controllers' indexes.
+type Fake []kube.Index
+
+func (f Fake) Builder(objs ...client.Object) *fake.ClientBuilder { return Builder(f, objs...) }
+
+func (f Fake) Client(objs ...client.Object) client.Client { return f.Builder(objs...).Build() }
+
+func (f Fake) ClientWith(funcs interceptor.Funcs, objs ...client.Object) client.Client {
+	return f.Builder(objs...).WithInterceptorFuncs(funcs).Build()
+}
+
+// SnapshotClient is a fake API with the CSI snapshot API installed.
+func (f Fake) SnapshotClient(objs ...client.Object) client.Client {
+	return f.Builder(objs...).WithRESTMapper(SnapshotMapper()).Build()
 }
 
 // Builder is a fake API with indexes, for passes that must be driven one at

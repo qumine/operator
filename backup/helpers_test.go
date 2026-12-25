@@ -5,8 +5,6 @@ import (
 	"slices"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
@@ -18,24 +16,15 @@ import (
 
 var indexes = slices.Concat(serverclass.Indexes, queue.Indexes, server.Indexes, Indexes)
 
+var (
+	fakes          = optest.Fake(indexes)
+	fakeClient     = fakes.Client
+	fakeClientWith = fakes.ClientWith
+	fakeBuilder    = fakes.Builder
+	snapshotClient = fakes.SnapshotClient
+)
+
 func newFakeAgents() *optest.Agents { return optest.NewAgents(optest.NewMemoryStore()) }
-
-func fakeClient(objs ...client.Object) client.Client {
-	return fakeClientWith(interceptor.Funcs{}, objs...)
-}
-
-func fakeClientWith(funcs interceptor.Funcs, objs ...client.Object) client.Client {
-	return fakeBuilder(objs...).WithInterceptorFuncs(funcs).Build()
-}
-
-// snapshotClient is a fake API with the CSI snapshot API installed.
-func snapshotClient(objs ...client.Object) client.Client {
-	return fakeBuilder(objs...).WithRESTMapper(optest.SnapshotMapper()).Build()
-}
-
-func fakeBuilder(objs ...client.Object) *fake.ClientBuilder {
-	return optest.Builder(indexes, objs...)
-}
 
 // backupObjects are a running server whose class backs up to an object
 // store, and a manual backup of it.
