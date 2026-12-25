@@ -620,6 +620,14 @@ func TestDownloadMirrorUsesEffectiveSoftware(t *testing.T) {
 	if got := applied(t, in).Pod.DownloadProxy; got != in.DownloadProxy {
 		t.Fatal(got)
 	}
+	// A Paper world holds the change to Fabric back.
+	in.Applied = applied(t, in)
+	in.World = &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwarePaper, DataVersion: 4189}
+	in.Server.Spec.Software.Type = v1alpha1.SoftwareFabric
+	in.DownloadMirrors = map[string]string{"Paper": "https://paper.example", "Fabric": "https://fabric.example"}
+	if got := applied(t, in).Pod.DownloadProxy; got != "https://paper.example" {
+		t.Fatalf("a held Paper server downloads from %q", got)
+	}
 }
 
 func TestGeyserMigrationPreservesBackend(t *testing.T) {
