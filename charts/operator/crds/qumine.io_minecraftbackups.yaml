@@ -394,6 +394,15 @@ spec:
               rule: '!has(self.phase) || self.phase != ''Completed'' || !has(self.method)
                 || self.method != ''VolumeSnapshot'' || (has(self.volumeSnapshot)
                 && !has(self.objectStore))'
+            - message: the artifact of a completed backup cannot change
+              rule: '!has(oldSelf.phase) || oldSelf.phase != ''Completed'' || (self.locationName
+                == oldSelf.locationName && self.capturedBy == oldSelf.capturedBy &&
+                self.method == oldSelf.method && (!has(oldSelf.objectStore) || self.objectStore
+                == oldSelf.objectStore) && (!has(oldSelf.volumeSnapshot) || self.volumeSnapshot
+                == oldSelf.volumeSnapshot) && has(self.runtime) == has(oldSelf.runtime)
+                && (!has(self.runtime) || self.runtime == oldSelf.runtime) && has(self.sizeBytes)
+                == has(oldSelf.sizeBytes) && (!has(self.sizeBytes) || self.sizeBytes
+                == oldSelf.sizeBytes))'
         required:
         - spec
         type: object
@@ -402,22 +411,6 @@ spec:
           rule: '!has(oldSelf.status) || !has(oldSelf.status.phase) || !(oldSelf.status.phase
             in [''Completed'', ''Failed'']) || (has(self.status) && has(self.status.phase)
             && self.status.phase == oldSelf.status.phase)'
-        - message: the artifact of a completed backup cannot change
-          rule: '!has(oldSelf.status) || !has(oldSelf.status.phase) || oldSelf.status.phase
-            != ''Completed'' || (has(self.status) && has(self.status.locationName)
-            == has(oldSelf.status.locationName) && (!has(oldSelf.status.locationName)
-            || self.status.locationName == oldSelf.status.locationName) && has(self.status.capturedBy)
-            == has(oldSelf.status.capturedBy) && (!has(oldSelf.status.capturedBy)
-            || self.status.capturedBy == oldSelf.status.capturedBy) && has(self.status.method)
-            == has(oldSelf.status.method) && (!has(oldSelf.status.method) || self.status.method
-            == oldSelf.status.method) && has(self.status.objectStore) == has(oldSelf.status.objectStore)
-            && (!has(oldSelf.status.objectStore) || self.status.objectStore == oldSelf.status.objectStore)
-            && has(self.status.volumeSnapshot) == has(oldSelf.status.volumeSnapshot)
-            && (!has(oldSelf.status.volumeSnapshot) || self.status.volumeSnapshot
-            == oldSelf.status.volumeSnapshot) && has(self.status.runtime) == has(oldSelf.status.runtime)
-            && (!has(oldSelf.status.runtime) || self.status.runtime == oldSelf.status.runtime)
-            && has(self.status.sizeBytes) == has(oldSelf.status.sizeBytes) && (!has(oldSelf.status.sizeBytes)
-            || self.status.sizeBytes == oldSelf.status.sizeBytes))'
         - message: spec.serverUID cannot be removed
           rule: '!has(oldSelf.spec.serverUID) || has(self.spec.serverUID)'
         - message: status.objectStore.key must end in <server UID>/<backup UID> of
