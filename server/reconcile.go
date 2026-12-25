@@ -213,13 +213,17 @@ func (r *Reconciler) resolveInput(ctx context.Context, srv *v1alpha1.MinecraftSe
 	}, nil
 }
 
+// mustStop reports a spec that keeps the server stopped whatever else holds.
+func mustStop(srv *v1alpha1.MinecraftServer) bool {
+	return srv.Spec.RunStrategy == v1alpha1.RunStopped || srv.Spec.EULA == nil || !srv.Spec.EULA.Accepted
+}
+
 // block reports why nothing can be rendered. It leaves what was rendered
 // before untouched, except that it stops a server that must not run.
 func (r *Reconciler) block(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed, spec resolve.Result, st *statusBuilder, revoked bool) error {
 	// runStrategy Stopped always applies, even without a class. Nor
 	// does a template whose configuration is unknown start.
-	stop := revoked || srv.Spec.RunStrategy == v1alpha1.RunStopped || spec.Accepted.RunStrategy == v1alpha1.RunStopped ||
-		srv.Spec.EULA == nil || !srv.Spec.EULA.Accepted
+	stop := revoked || mustStop(srv)
 	if obs.sts != nil && obs.applied == nil {
 		stop, st.cannotStart, st.replicas = true, configurationUnknown, new(int32(0))
 	}

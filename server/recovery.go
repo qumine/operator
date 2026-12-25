@@ -53,7 +53,7 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 	}
 	fail := func(msg string) (ctrl.Result, error) { return report(v1alpha1.OperationFailed, msg) }
 	// A suspension or an explicit stop always wins, including a failed check.
-	if obs.sts != nil && (srv.Spec.RunStrategy == v1alpha1.RunStopped || srv.Spec.EULA == nil || !srv.Spec.EULA.Accepted) && ptr.Deref(obs.sts.Spec.Replicas, 0) != 0 {
+	if obs.sts != nil && mustStop(srv) && ptr.Deref(obs.sts.Spec.Replicas, 0) != 0 {
 		if err := r.scaleToZero(ctx, obs.sts); err != nil {
 			return ctrl.Result{}, err
 		}
