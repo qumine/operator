@@ -25,6 +25,7 @@ import (
 
 	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
@@ -370,11 +371,8 @@ func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reas
 // offlineBackupType is srv's software when it lacks Java save-and-flush
 // support, so its live data cannot be captured consistently, else "".
 func offlineBackupType(srv *v1alpha1.MinecraftServer) v1alpha1.SoftwareType {
-	t := srv.Spec.Software.Type
-	if rt := srv.Status.Runtime; rt != nil && rt.Type != "" {
-		t = rt.Type
-	}
-	if t == v1alpha1.SoftwareFolia || t == v1alpha1.SoftwareBedrock || t == v1alpha1.SoftwarePumpkin {
+	t := resolve.SoftwareType(srv)
+	if runtimev1.SoftwareType(t).Native() || t == v1alpha1.SoftwareFolia {
 		return t
 	}
 	return ""

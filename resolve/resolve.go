@@ -344,6 +344,15 @@ func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) Pod
 	return pod
 }
 
+// SoftwareType is what srv runs: its runtime's type, which stays while an
+// incompatible change is held back, or the spec's before the first start.
+func SoftwareType(srv *v1alpha1.MinecraftServer) v1alpha1.SoftwareType {
+	if rt := srv.Status.Runtime; rt != nil && rt.Type != "" {
+		return rt.Type
+	}
+	return srv.Spec.Software.Type
+}
+
 func (r *Result) hold(v Violation) { r.Violations = append(r.Violations, v) }
 
 func Gateway(class *v1alpha1.MinecraftServerClass) *v1alpha1.ExposureGateway {
