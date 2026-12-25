@@ -13,6 +13,8 @@ Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Registe
 
 Helm keys, types and defaults come from the [chart](../charts/operator/values.yaml). Update [the value descriptions](values.mjs) when adding or removing keys. The build rejects missing or duplicate entries. Keep publishing procedures in `docs/maintainers/`.
 
+The `css-what` override in [package.json](package.json) avoids security advisories in 8.0.0 and older. Remove it once `svgo` accepts a fixed version.
+
 ## Reference generation
 
 The [CRD generator](crds.mjs) reads the storage version of each schema in the [chart](../charts/operator/crds/). Register each kind and its first complete example in [resources.mjs](resources.mjs). The example can be a YAML block or a shell heredoc. Keep controller-specific cautions alongside the generator. Edit schemas through their owning declarations and regenerate them following the [contributor guide](../CONTRIBUTING.md).
