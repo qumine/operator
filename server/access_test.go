@@ -29,9 +29,9 @@ const (
 )
 
 // The operator publishes only what the API accepts: entries with a UUID,
-// name or level it refuses are left out and counted, additions beyond 32
-// are counted in moreAdded, and a report that could not read the files is
-// no report.
+// name or level it refuses are left out and counted, lists are cut at their
+// API limits, additions beyond them are counted in moreAdded, and a report
+// that could not read the files is no report.
 func TestAccessReportFiltered(t *testing.T) {
 	now := time.Date(2026, 12, 15, 10, 0, 0, 500_000_000, time.UTC)
 	rep := &agentv1.AccessReport{
@@ -49,8 +49,22 @@ func TestAccessReportFiltered(t *testing.T) {
 		MoreAdded:        2,
 		Invalid:          1,
 	}
+	// Every list has one valid entry more than the API accepts.
+	reported := func(i int) agentv1.AccessPlayer {
+		return agentv1.AccessPlayer{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: fmt.Sprintf("P%d", i)}
+	}
+	for i := range 32 {
+		p := reported(i)
+		rep.OperatorsAdded = append(rep.OperatorsAdded, agentv1.AccessOperator{UUID: p.UUID, Name: p.Name, Level: 1})
+	}
+	for i := range 64 {
+		rep.OperatorsRemoved = append(rep.OperatorsRemoved, reported(i))
+	}
 	for i := range 33 {
-		rep.PlayersAdded = append(rep.PlayersAdded, agentv1.AccessPlayer{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: fmt.Sprintf("P%d", i)})
+		rep.PlayersAdded = append(rep.PlayersAdded, reported(i))
+	}
+	for i := range 256 {
+		rep.PlayersRemoved = append(rep.PlayersRemoved, reported(i))
 	}
 	got := accessStatus(rep, now)
 	want := &v1alpha1.AccessStatus{
@@ -59,12 +73,26 @@ func TestAccessReportFiltered(t *testing.T) {
 		OperatorsRemoved: []v1alpha1.Player{{UUID: bobUUID, Name: "Bob"}},
 		PlayersRemoved:   []v1alpha1.Player{{UUID: carolUUID, Name: ".Carol"}},
 		AllowlistEnabled: new(false),
-		MoreAdded:        3,
+		MoreAdded:        2 + 1 + 1,
 		Invalid:          1 + 4 + 1 + 1,
 		ObservedTime:     metav1.Time{Time: time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)},
 	}
+	published := func(i int) v1alpha1.Player {
+		p := reported(i)
+		return v1alpha1.Player{UUID: p.UUID, Name: v1alpha1.PlayerName(p.Name)}
+	}
+	for i := range 31 {
+		p := published(i)
+		want.OperatorsAdded = append(want.OperatorsAdded, v1alpha1.ServerOperator{UUID: p.UUID, Name: p.Name, Level: 1})
+	}
+	for i := range 63 {
+		want.OperatorsRemoved = append(want.OperatorsRemoved, published(i))
+	}
 	for i := range 32 {
-		want.PlayersAdded = append(want.PlayersAdded, v1alpha1.Player{UUID: fmt.Sprintf("%08x-0000-4000-8000-000000000000", i), Name: v1alpha1.PlayerName(fmt.Sprintf("P%d", i))})
+		want.PlayersAdded = append(want.PlayersAdded, published(i))
+	}
+	for i := range 255 {
+		want.PlayersRemoved = append(want.PlayersRemoved, published(i))
 	}
 	if !equality.Semantic.DeepEqual(got, want) {
 		gj, _ := json.Marshal(got)
