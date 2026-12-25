@@ -122,8 +122,7 @@ func TestTicksNeedTheAgentsAnswer(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := &Reconciler{}
 				srv := identifiedServer("crashed")
-				pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-					ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+				pod := runningPod()
 				usage, session, _ := r.accountUsage(srv, pod, "")
 				srv.Status.Usage = usage
 				agents := &crashingAgents{}

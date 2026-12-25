@@ -696,8 +696,7 @@ func TestUnchangedAppliesAreSkipped(t *testing.T) {
 func TestStartsCountOnceAfterAFailedWrite(t *testing.T) {
 	r := &Reconciler{}
 	srv := identifiedServer("counted")
-	pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	pod := runningPod()
 	var usage *v1alpha1.UsageStatus
 	for range 2 {
 		if u, _, _ := r.accountUsage(srv, pod, ""); u != nil {
@@ -722,8 +721,7 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := &Reconciler{}
 			srv := identifiedServer("ticked")
-			pod := &corev1.Pod{UID: "pod-1", Status: corev1.PodStatus{Phase: corev1.PodRunning,
-				ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+			pod := runningPod()
 			var session string
 			pass := func() { r.accountUsage(srv, pod, session) }
 			tick := func() { r.tickUsage(srv.UID, session) }
@@ -757,8 +755,7 @@ func TestRunningTimeNeverMovesBack(t *testing.T) {
 // changes on an Immediate class, or once an update is overdue.
 func TestPlanUpdate(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	running := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{
-		{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	running := runningPod()
 	applied := &resolve.Applied{Runtime: runtimev1.Runtime{Type: runtimev1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage}}
 	specEdit := func(a *resolve.Applied) { a.Server.Game.Hardcore = new(true) }
 	rebuiltImage := func(a *resolve.Applied) { a.Runtime.Image = optest.OlderPaper }

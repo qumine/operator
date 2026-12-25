@@ -94,14 +94,10 @@ func TestBlueMapOutlivesItsLauncher(t *testing.T) {
 func TestBlueMapReady(t *testing.T) {
 	srv, now := optest.Server(), time.Now()
 	srv.Spec.BlueMap = &v1alpha1.BlueMap{AcceptDownload: true}
-	pod := &corev1.Pod{
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "server"}, {Name: "bluemap"}}},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodRunning, PodIP: "10.0.0.1",
-			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
-		},
-	}
+	pod := runningPod()
+	pod.Spec.Containers = []corev1.Container{{Name: "server"}, {Name: "bluemap"}}
+	pod.Status.PodIP = "10.0.0.1"
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	want := func(health sidecarHealth, status metav1.ConditionStatus, reason string) {
 		t.Helper()
 		b := newStatusBuilder(srv, &observed{class: optest.Class(), pod: pod}, now)

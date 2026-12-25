@@ -26,11 +26,8 @@ import (
 func TestBedrockReady(t *testing.T) {
 	srv, now := optest.Server(), time.Now()
 	srv.Spec.Bedrock = &v1alpha1.Bedrock{}
-	pod := &corev1.Pod{Status: corev1.PodStatus{
-		Phase:             corev1.PodRunning,
-		Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-		ContainerStatuses: []corev1.ContainerStatus{{Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
-	}}
+	pod := runningPod()
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	obs := &observed{class: optest.Class(), pod: pod}
 	condition := func(r agentReading) *metav1.Condition {
 		t.Helper()

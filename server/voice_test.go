@@ -65,13 +65,8 @@ func TestVoiceChatReady(t *testing.T) {
 	p := parentStatus("chat", true)
 	p.Conditions = append(p.Conditions, metav1.Condition{Type: gatewayv1alpha1.RouteConditionVoiceBackendAvailable, Status: metav1.ConditionTrue, Reason: "Ready"})
 	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{parentStatus("java", true), p}
-	pod := &corev1.Pod{Status: corev1.PodStatus{
-		Phase:      corev1.PodRunning,
-		Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-		ContainerStatuses: []corev1.ContainerStatus{{
-			Name: "server", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-		}},
-	}}
+	pod := runningPod()
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	obs := &observed{class: c, route: route, pod: pod}
 	now := time.Now()
 	reading := agentReading{session: workload.Session(pod), readAt: now, voice: voiceReport(&agentv1.VoiceStatus{Probe: true, Gateways: 1})}
