@@ -39,10 +39,11 @@ test-1.35 test-1.36:
 	$(MAKE) test-compat ENVTEST_K8S_VERSION=$(@:test-%=%).x
 
 # Without assets the envtest suites skip, so finding them must succeed first.
+# The detector makes client-go panic when a test changes a cached object.
 test test-compat:
 	assets="$$(go tool setup-envtest use '$(ENVTEST_K8S_VERSION)$(ENVTEST_VERSION_SUFFIX)' -p path)" && test -n "$$assets" && \
 		echo "Using envtest binaries from $$assets" && \
-		KUBEBUILDER_ASSETS="$$assets" go test $(TEST_FLAGS) -count=1 $(TEST_PACKAGES)
+		KUBEBUILDER_ASSETS="$$assets" KUBE_CACHE_MUTATION_DETECTOR=true go test $(TEST_FLAGS) -count=1 $(TEST_PACKAGES)
 
 verify: generate manifests ## Fail when generated files differ from the committed ones.
 	git diff --exit-code -- $(GENERATED)
