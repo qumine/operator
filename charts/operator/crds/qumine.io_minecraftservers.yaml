@@ -75,12 +75,14 @@ spec:
           spec:
             description: |-
               spec is the desired state of the server. runStrategy, idleTimeout,
-              hostnames, access, backups, messages, stoppedMessage and storage growth apply
-              live, and withdrawing eula acceptance stops a running server. Other
-              changes wait for the next start (UpdatePending) or a new
-              restartRequest, so they never interrupt players. What the server's
-              actual state cannot take is held back and listed in
-              status.unappliedFields.
+              wakePolicy, hostnames, access, backups, serverList, messages,
+              stoppedMessage and storage growth apply live, and withdrawing eula
+              acceptance stops a running server. Changing bedrock can restart a
+              running server. A change to ports opens or closes them at once, but the
+              server only listens on a new port from its next start. Other changes
+              wait for the next start (UpdatePending) or a new restartRequest, so
+              they never interrupt players. What the server's actual state cannot
+              take is held back and listed in status.unappliedFields.
             properties:
               access:
                 description: |-
