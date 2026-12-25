@@ -328,28 +328,26 @@ func TestFailedRestoreKeepsItsReason(t *testing.T) {
 // A restore checks the world found in the archive, even when the backup
 // recorded an older one.
 func TestNewestWorldFormatDecides(t *testing.T) {
-	t.Run("a restore from a backup that recorded an older world", func(t *testing.T) {
-		srv, rs, objs := restoreObjects(t)
-		b := &v1alpha1.MinecraftBackup{Name: "committing-held", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
-			Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "committing", ServerUID: v1alpha1.UID(srv.UID)},
-			Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, Method: v1alpha1.BackupObjectStore, Runtime: srv.Status.Runtime}}
-		rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
-		restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
-			Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
-		restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
-		sts := optest.ServerStatefulSet(srv, "committing-data")
-		c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
-		reconcileRestore(t, c, rs)
-		if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
-			t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
-		}
-		if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
-			t.Fatal(err)
-		}
-		if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
-			t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
-		}
-	})
+	srv, rs, objs := restoreObjects(t)
+	b := &v1alpha1.MinecraftBackup{Name: "committing-held", Namespace: "games", UID: "44444444-5555-4666-8777-888888888888",
+		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "committing", ServerUID: v1alpha1.UID(srv.UID)},
+		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, Method: v1alpha1.BackupObjectStore, Runtime: srv.Status.Runtime}}
+	rs.Spec.Source = v1alpha1.DataSource{Backup: &v1alpha1.LocalBackupReference{Name: v1alpha1.ObjectName(b.Name), UID: v1alpha1.UID(b.UID)}}
+	restoreJob, pod := optest.FinishedJob("games", JobName(rs), string(rs.UID), agentv1.JobResult{Phase: agentv1.PhaseSucceeded,
+		Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: "Paper", DataVersion: 4200}}})
+	restoreJob.Spec.Template.Annotations = map[string]string{job.AnnotationClaimUID: filledClaimUID}
+	sts := optest.ServerStatefulSet(srv, "committing-data")
+	c := fakeClient(append(optest.WithoutJob(objs), b, restoreJob, pod, sts)...)
+	reconcileRestore(t, c, rs)
+	if c := meta.FindStatusCondition(rs.Status.Conditions, v1alpha1.RestoreConditionSucceeded); c == nil || c.Reason != v1alpha1.RestoreReasonDowngradeRejected {
+		t.Errorf("restore phase %s %+v, want DowngradeRejected", rs.Status.Phase, rs.Status.Conditions)
+	}
+	if err := c.Get(t.Context(), optest.Key("committing"), sts); err != nil {
+		t.Fatal(err)
+	}
+	if v := sts.Annotations[workload.AnnotationVolume]; v != "committing-data" || !optest.VolumeExists(t, c, "committing-data") {
+		t.Errorf("active volume %q, original kept %v", v, optest.VolumeExists(t, c, "committing-data"))
+	}
 }
 
 // A restore checks its world against the runtime the server starts on it,
@@ -934,16 +932,14 @@ func TestJobCleanupFailuresAreRetried(t *testing.T) {
 		}
 		return c.Delete(ctx, obj, opts...)
 	}}
-	t.Run("restore", func(t *testing.T) {
-		srv, rs, objs := restoreObjects(t)
-		secret := &corev1.Secret{Namespace: "games", Name: JobName(rs)}
-		c := fakeClientWith(forbidden, append(objs, optest.ServerStatefulSet(srv, "committing-data-11111111"), secret)...)
-		r := &Reconciler{Client: c, APIReader: c}
-		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); !apierrors.IsForbidden(err) {
-			t.Errorf("reconcile = %v, want the failed deletion", err)
-		}
-		if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil || rs.Status.Phase == v1alpha1.OperationCompleted {
-			t.Errorf("the restore completed with its request Secret left: %v", err)
-		}
-	})
+	srv, rs, objs := restoreObjects(t)
+	secret := &corev1.Secret{Namespace: "games", Name: JobName(rs)}
+	c := fakeClientWith(forbidden, append(objs, optest.ServerStatefulSet(srv, "committing-data-11111111"), secret)...)
+	r := &Reconciler{Client: c, APIReader: c}
+	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(rs.Name)}); !apierrors.IsForbidden(err) {
+		t.Errorf("reconcile = %v, want the failed deletion", err)
+	}
+	if err := c.Get(t.Context(), optest.Key(rs.Name), rs); err != nil || rs.Status.Phase == v1alpha1.OperationCompleted {
+		t.Errorf("the restore completed with its request Secret left: %v", err)
+	}
 }
