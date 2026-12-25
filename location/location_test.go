@@ -33,19 +33,16 @@ func (s vanishingStore) Expiry(ctx context.Context, key string) (time.Time, erro
 // An orphaned archive deleted while the sweep records its expiry is not a failed
 // sweep.
 func TestSweepSkipsArchivesDeletedMeanwhile(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		now := time.Now()
-		mem := optest.NewMemoryStore()
-		orphan := "sweep/gone-ns/11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
-		mem.Put(orphan, []byte("y"), "sha256:y")
-		mem.SetModified(orphan, now.Add(-48*time.Hour))
-		loc := &v1alpha1.MinecraftBackupLocation{Spec: v1alpha1.MinecraftBackupLocationSpec{Method: v1alpha1.BackupObjectStore,
-			ObjectStore: &v1alpha1.ObjectStoreLocation{Prefix: "sweep"}}}
-		r := &Reconciler{Client: fakeClient()}
-		if kept, err := r.sweep(t.Context(), loc, vanishingStore{mem}); err != nil || kept != 0 {
-			t.Errorf("sweep = %d, %v; want nothing kept and no error", kept, err)
-		}
-	})
+	mem := optest.NewMemoryStore()
+	orphan := "sweep/gone-ns/11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
+	mem.Put(orphan, []byte("y"), "sha256:y")
+	mem.SetModified(orphan, time.Now().Add(-48*time.Hour))
+	loc := &v1alpha1.MinecraftBackupLocation{Spec: v1alpha1.MinecraftBackupLocationSpec{Method: v1alpha1.BackupObjectStore,
+		ObjectStore: &v1alpha1.ObjectStoreLocation{Prefix: "sweep"}}}
+	r := &Reconciler{Client: fakeClient()}
+	if kept, err := r.sweep(t.Context(), loc, vanishingStore{mem}); err != nil || kept != 0 {
+		t.Errorf("sweep = %d, %v; want nothing kept and no error", kept, err)
+	}
 }
 
 // Changing a location's prefix leaves the archives under the earlier one.
