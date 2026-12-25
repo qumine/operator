@@ -5,7 +5,6 @@ package server
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -291,11 +290,6 @@ func (r *Reconciler) writeStatus(ctx context.Context, srv *v1alpha1.MinecraftSer
 		return err
 	}
 	next := st.build()
-	// Identical conditions can skip the reflective walk. Keep Kubernetes
-	// equality for equivalent timestamps and the rest of the status.
-	if slices.Equal(srv.Status.Conditions, next.Conditions) {
-		next.Conditions = srv.Status.Conditions
-	}
 	if equality.Semantic.DeepEqual(srv.Status, next) {
 		return nil
 	}
