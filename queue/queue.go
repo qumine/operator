@@ -113,7 +113,7 @@ func safetyBackupOf(self, op client.Object) bool {
 // will be mutated or included in a status write.
 func ServerBackups(ctx context.Context, c client.Client, srv *v1alpha1.MinecraftServer) ([]v1alpha1.MinecraftBackup, error) {
 	var backups v1alpha1.MinecraftBackupList
-	if err := c.List(ctx, &backups, client.InNamespace(srv.Namespace), kube.MatchingField(ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+	if err := c.List(ctx, &backups, client.InNamespace(srv.Namespace), client.MatchingFields{ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
 		return nil, err
 	}
 	return backups.Items, nil
@@ -123,7 +123,7 @@ func ServerBackups(ctx context.Context, c client.Client, srv *v1alpha1.Minecraft
 // order. The underlying objects are read-only.
 func Pending(ctx context.Context, c client.Client, srv *v1alpha1.MinecraftServer, backups []v1alpha1.MinecraftBackup) ([]Operation, error) {
 	var restores v1alpha1.MinecraftRestoreList
-	if err := c.List(ctx, &restores, client.InNamespace(srv.Namespace), kube.MatchingField(ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+	if err := c.List(ctx, &restores, client.InNamespace(srv.Namespace), client.MatchingFields{ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
 		return nil, err
 	}
 	return Operations(backups, restores.Items), nil

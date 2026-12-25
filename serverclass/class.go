@@ -28,7 +28,7 @@ func ResolveCached(ctx context.Context, c client.Reader, srv *v1alpha1.Minecraft
 	if srv.Spec.ClassName != "" {
 		return Resolve(ctx, c, srv)
 	}
-	return resolveDefault(ctx, c, defaultClasses)
+	return resolveDefault(ctx, c, client.MatchingFields{defaultIndex: "true"})
 }
 
 // Resolve returns the named or default class, or nil and the reason it
@@ -141,8 +141,6 @@ const (
 	locationIndex = "spec.backups.locationName"
 	defaultIndex  = "metadata.annotations." + v1alpha1.AnnotationDefaultClass
 )
-
-var defaultClasses = kube.MatchingField(defaultIndex, "true")
 
 var Indexes = []kube.Index{
 	{Object: &v1alpha1.MinecraftServerClass{}, Field: defaultIndex, Extract: func(o client.Object) []string {

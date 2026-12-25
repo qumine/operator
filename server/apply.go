@@ -351,7 +351,7 @@ func (r *Reconciler) applyRoute(ctx context.Context, srv *v1alpha1.MinecraftServ
 func (r *Reconciler) collectConfigMaps(ctx context.Context, srv *v1alpha1.MinecraftServer, current, desired string, pod *corev1.Pod) error {
 	var list corev1.ConfigMapList
 	if err := r.List(ctx, &list, client.InNamespace(srv.Namespace),
-		kube.MatchingField(workload.ServerUIDIndex, string(srv.UID)), client.UnsafeDisableDeepCopy); err != nil {
+		client.MatchingFields{workload.ServerUIDIndex: string(srv.UID)}, client.UnsafeDisableDeepCopy); err != nil {
 		return err
 	}
 	keep := map[string]bool{ConfigName(srv, current): true, ConfigName(srv, desired): true}

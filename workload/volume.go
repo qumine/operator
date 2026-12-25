@@ -82,11 +82,11 @@ func ComponentIndex(obj client.Object, component string) kube.Index {
 // A write must first copy its target. Backup and restore Jobs use CachedVolumes
 // instead, since their requests inherit mutable fields from the template.
 func ObserveVolumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (Volume, error) {
-	return volumes(ctx, c, srv, kube.MatchingField(ServerUIDIndex, string(srv.UID)), true)
+	return volumes(ctx, c, srv, client.MatchingFields{ServerUIDIndex: string(srv.UID)}, true)
 }
 
 func CachedVolumes(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer) (Volume, error) {
-	return volumes(ctx, c, srv, kube.MatchingField(ServerUIDIndex, string(srv.UID)), false)
+	return volumes(ctx, c, srv, client.MatchingFields{ServerUIDIndex: string(srv.UID)}, false)
 }
 
 // Volumes also works with a live API reader, including during restore commit.
