@@ -6,11 +6,14 @@
 | --- | --- |
 | Paper, Purpur, Folia | Paper plugin |
 | Fabric | Fabric mod and [Fabric API](https://modrinth.com/mod/fabric-api) |
-| NeoForge, Forge | The mod for that loader. BlueMap 5.31 has no Forge file for 26.4. |
+| NeoForge | NeoForge mod |
+| Forge 1.17.1 and newer | Forge mod. BlueMap 5.31 has no file for 26.4. Older Forge runs on Java 8, and BlueMap needs 11. |
 | Leaf | Paper plugin. Not listed by BlueMap, tested with Leaf 1.21.11 and BlueMap 5.16. |
 | Quilt | Fabric mod and Fabric API. Not listed by BlueMap, tested with Quilt 26.3 and BlueMap 5.30. |
 | Vanilla 26.1.2 and newer | [Built into Operator](#add-a-map-to-vanilla) |
 | Pumpkin, native Bedrock | Not available |
+
+**Check the Java version too.** A BlueMap that needs a newer Java keeps the game from starting, and Modrinth lists such files without a warning. BlueMap needs Java 11 from 3.3, 16 from 5.0, 21 from 5.4 and 25 from 5.17. Minecraft 1.17 to 1.20.4 runs on Java 17, so take 5.3 there.
 
 Choose the file for your exact game version from [BlueMap’s downloads](https://modrinth.com/plugin/bluemap/versions).
 
@@ -43,7 +46,7 @@ spec:
 
 For a mod, use `kind: Mod`, the lowercase name `bluemap` and paths under `config/bluemap/` instead of `plugins/BlueMap/`.
 
-Set both folders **before BlueMap’s first start**. It copies them into the other files it creates and does not move an existing map. [Backups](backups.md) skip `cache/`, so the rendered map does not enlarge them. It survives restarts, but a restored world renders its map again. The map still uses space on the world volume.
+Set both folders **before BlueMap’s first start**. It copies them into the other files it creates and does not move an existing map. If you also manage `webserver.conf`, set the same `webroot` there, or the map answers 404. [Backups](backups.md) skip `cache/`, so the rendered map does not enlarge them. It survives restarts, but a restored world renders its map again. The map still uses space on the world volume.
 
 [Restart the game](lifecycle.md#control-a-world) and follow the log. BlueMap draws explored terrain after the game saves it, so the map of a new world starts almost empty. The first render can take a long time on a large world. It shares CPU and memory with the game and uses one render thread unless you set `render-thread-count` in `core.conf`.
 
