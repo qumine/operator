@@ -4,7 +4,9 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-Upgrading Operator restarts no running server. Update the CRDs before the controller.
+## 0.11.0 · 2026-12-26
+
+Existing worlds need no migration, and upgrading Operator restarts no running server. Update the CRDs before the controller.
 
 - Bedrock Dedicated Server takes operators and an allowlist from [`spec.bedrockAccess`](docs/access.md#bedrock-dedicated-server), live and at start. `status.bedrockAccess` lists what the server has. It needs QuMine Server v0.8.0 or later.
 - A Bedrock server can no longer be set to a version older than the one that last ran its world. Bedrock opens such a world without a warning.
