@@ -115,7 +115,9 @@ type MinecraftServer struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.bootstrap) || has(oldSelf.bootstrap)`,message="bootstrap can only be set when the server is created. Use a MinecraftRestore to replace the data of an existing server"
 // +kubebuilder:validation:XValidation:rule=`(!has(self.bedrock) && self.software.type != 'Bedrock') || !has(self.ports) || self.ports.all(p, p.port != 19132)`,message="port 19132 is reserved when Bedrock is enabled"
 // +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || ((!has(self.addons) || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))`,message="native servers cannot use Java addons and configs"
-// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || (!has(self.bedrock) && !has(self.access))`,message="Bedrock Dedicated Server manages its own access and cannot use Geyser"
+// +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || (!has(self.bedrock) && !has(self.access))`,message="Bedrock Dedicated Server takes its players from bedrockAccess and cannot use Geyser"
+// +kubebuilder:validation:XValidation:rule=`!has(self.bedrockAccess) || self.software.type == 'Bedrock'`,message="bedrockAccess requires the Bedrock Dedicated Server"
+// +kubebuilder:validation:XValidation:rule=`!has(self.bedrockAccess) || !has(self.bedrockAccess.allowlist) || !has(self.properties) || self.properties.all(p, p.name != 'allow-list')`,message="bedrockAccess.allowlist replaces the allow-list property"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.bedrock) || !has(self.bedrock.geyserURL)`,message="Pumpkin serves Bedrock players itself. Leave geyserURL and geyserChecksum out"
 // +kubebuilder:validation:XValidation:rule=`!(self.software.type in ['Bedrock','Pumpkin']) || ((!has(self.jvm.heapPercentage) || self.jvm.heapPercentage == 75) && self.jvm.garbageCollector == 'G1' && (!has(self.jvm.systemProperties) || size(self.jvm.systemProperties) == 0))`,message="Bedrock and Pumpkin have no JVM settings to override"
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Bedrock' || !has(self.game) || ((!has(self.game.hardcore) || !self.game.hardcore) && (!has(self.game.gameMode) || self.game.gameMode != 'Spectator'))`,message="Bedrock supports Survival, Creative and Adventure as default modes and cannot create hardcore worlds"
@@ -210,6 +212,13 @@ type MinecraftServerSpec struct {
 	// here are removed from the server.
 	// +optional
 	Access *Access `json:"access,omitempty"`
+
+	// bedrockAccess manages operators and the allowlist of Bedrock Dedicated
+	// Server, live and on the same terms as access. Without it, the server's
+	// own files are left alone. It needs QuMine Server v0.8.0 or later; an
+	// older runtime ignores it.
+	// +optional
+	BedrockAccess *BedrockAccess `json:"bedrockAccess,omitempty"`
 
 	// properties are additional server.properties entries, at most 64. Keys
 	// covered by a typed field, or managed by the operator (ports, RCON,
@@ -598,6 +607,75 @@ type Allowlist struct {
 	// +kubebuilder:validation:XValidation:rule=`self.all(p, self.exists_one(q, q.name.lowerAscii() == p.name.lowerAscii()))`,message="allowlist names must be unique (case-insensitive)"
 	// +kubebuilder:validation:XValidation:rule=`self.all(p, !has(p.uuid) || self.exists_one(q, has(q.uuid) && q.uuid == p.uuid))`,message="allowlist uuids must be unique"
 	Players []Player `json:"players,omitempty"`
+}
+
+// Gamertag is the name of an Xbox account, with spaces and letters of any
+// script. The server compares it exactly, capitals included.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=32
+// +kubebuilder:validation:Pattern=`^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'. -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$`
+type Gamertag string
+
+// XUID is an Xbox user ID in decimal.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=20
+// +kubebuilder:validation:Pattern=`^[1-9][0-9]*$`
+type XUID string
+
+// BedrockAccess manages operators and the allowlist by Xbox account.
+type BedrockAccess struct {
+	// operators of the server, keyed by xuid. An operator removed here gets
+	// the server's default role again.
+	// +optional
+	// +listType=map
+	// +listMapKey=xuid
+	// +kubebuilder:validation:MaxItems=64
+	Operators []BedrockOperator `json:"operators,omitempty"`
+
+	// allowlist restricts who may join. Without it, the allow-list property
+	// decides.
+	// +optional
+	Allowlist *BedrockAllowlist `json:"allowlist,omitempty"`
+}
+
+// BedrockOperator is an Xbox account with operator permissions. The server
+// knows operators by xuid only, which a player's first join reveals.
+type BedrockOperator struct {
+	// xuid of the account.
+	// +required
+	XUID XUID `json:"xuid"`
+
+	// name of the account, for display and for the allowlist.
+	// +required
+	Name Gamertag `json:"name"`
+}
+
+// BedrockAllowlist restricts who may join. Players online who lose access
+// are kicked.
+type BedrockAllowlist struct {
+	// enabled turns the allowlist on.
+	// +required
+	Enabled bool `json:"enabled"`
+
+	// players allowed to join, besides the operators.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`self.all(p, !has(p.xuid) || self.exists_one(q, has(q.xuid) && q.xuid == p.xuid))`,message="allowlist xuids must be unique"
+	Players []BedrockPlayer `json:"players,omitempty"`
+}
+
+// BedrockPlayer identifies an Xbox account.
+type BedrockPlayer struct {
+	// name of the account.
+	// +required
+	Name Gamertag `json:"name"`
+
+	// xuid of the account. When empty, the first player to join under
+	// exactly this name is meant, and stays so after a rename.
+	// +optional
+	XUID XUID `json:"xuid,omitempty"`
 }
 
 // ServerProperty is a single server.properties entry. Reserved keys are

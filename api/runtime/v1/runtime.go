@@ -421,7 +421,45 @@ type Access struct {
 	// changes and leaves in-game changes standing otherwise; 0 (the
 	// standalone chart) means "re-assert on any change".
 	Generation int64 `json:"generation,omitempty"`
+	// Bedrock is for Bedrock Dedicated Server, which has none of the lists
+	// above. Without it, the server's own files are left alone.
+	Bedrock *BedrockAccess `json:"bedrock,omitempty"`
 }
+
+// BedrockAccess manages permissions.json and allowlist.json.
+type BedrockAccess struct {
+	// Operators need an XUID and a name.
+	Operators []BedrockPlayer `json:"operators,omitempty"`
+	// Allowlist also lets in the operators. Without it, the allow-list
+	// property decides.
+	Allowlist *BedrockAllowlist `json:"allowlist,omitempty"`
+}
+
+// BedrockAllowlist restricts who may join. Turning it on, or removing a
+// player, kicks those online who are not on it.
+type BedrockAllowlist struct {
+	Enabled bool            `json:"enabled"`
+	Players []BedrockPlayer `json:"players,omitempty"`
+}
+
+// BedrockPlayer is an Xbox account. Without an XUID, the first player to join
+// under exactly this name is meant, and stays so after a rename.
+type BedrockPlayer struct {
+	XUID string `json:"xuid,omitempty"`
+	Name string `json:"name"`
+}
+
+var (
+	xuid     = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	gamertag = regexp.MustCompile(`^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'. -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$`)
+)
+
+// ValidXUID reports whether s is an Xbox user ID in decimal.
+func ValidXUID(s string) bool { return xuid.MatchString(s) }
+
+// ValidGamertag reports whether s can be a gamertag, with spaces, letters of
+// any script and the #1234 suffix, but nothing that ends a console argument.
+func ValidGamertag(s string) bool { return gamertag.MatchString(s) }
 
 // Operator is a player with operator permissions.
 type Operator struct {

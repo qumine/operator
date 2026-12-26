@@ -24,14 +24,18 @@ import (
 // Otherwise status.access stays, also while the server is stopped or
 // asleep: the next start keeps the in-game changes, so it stays true.
 func (r *Reconciler) publishAccess(ctx context.Context, srv *v1alpha1.MinecraftServer, st *statusBuilder) error {
-	prev := st.next.Access
+	prev, prevBedrock := st.next.Access, st.next.BedrockAccess
 	var rep *v1alpha1.AccessStatus
+	var repBedrock *v1alpha1.BedrockAccessStatus
 	if r.poller != nil {
 		if a, ok := r.poller.reading(client.ObjectKeyFromObject(srv)); ok {
-			rep = a.access
+			rep, repBedrock = a.access, a.bedrockAccess
 		}
 	}
-	if prev == nil && rep == nil {
+	if !nativeBedrock(srv) {
+		prevBedrock, repBedrock, st.next.BedrockAccess = nil, nil, nil
+	}
+	if prev == nil && rep == nil && prevBedrock == nil && repBedrock == nil {
 		return nil
 	}
 	generation := st.obs.accessGeneration
@@ -44,6 +48,7 @@ func (r *Reconciler) publishAccess(ctx context.Context, srv *v1alpha1.MinecraftS
 		}
 	}
 	st.next.Access = nextAccess(prev, rep, generation)
+	st.next.BedrockAccess = nextBedrockAccess(prevBedrock, repBedrock, generation, srv.Spec.BedrockAccess != nil)
 	return nil
 }
 

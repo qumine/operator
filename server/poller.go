@@ -84,6 +84,8 @@ type agentReading struct {
 	// nil without a report or for one that could not read the files. It
 	// keeps its pointer and timestamp until the filtered contents change.
 	access *v1alpha1.AccessStatus
+	// bedrockAccess is the same for status.bedrockAccess, but for applied.
+	bedrockAccess *v1alpha1.BedrockAccessStatus
 }
 
 // current reports a recent reading of the process that runs in pod.
@@ -277,7 +279,7 @@ func (p *poller) poll(ctx context.Context, t pollTarget, epoch uint64) {
 			next.geyser = p.checkSidecar(ctx, t, t.geyser)
 			next.blueMap = p.checkSidecar(ctx, t, t.blueMap)
 			next.players = v1alpha1.PlayersStatus{Online: max(s.Players.Online, 0), Max: max(s.Players.Max, 0)}
-			next = next.withAccess(s.Access, time.Now())
+			next = next.withAccess(s.Access, time.Now()).withBedrockAccess(s.BedrockAccess, time.Now())
 			p.times(ctx, t.server, func(pt *pollTimes) {
 				if now := time.Now(); now.Sub(pt.used) >= usedBytesPollEvery {
 					pt.used, next.usedBytes, next.used = now, max(s.DataUsedBytes, 0), true

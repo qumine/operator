@@ -324,6 +324,88 @@ spec:
                 x-kubernetes-validations:
                 - message: set geyserURL and geyserChecksum together
                   rule: has(self.geyserURL) == has(self.geyserChecksum)
+              bedrockAccess:
+                description: |-
+                  bedrockAccess manages operators and the allowlist of Bedrock Dedicated
+                  Server, live and on the same terms as access. Without it, the server's
+                  own files are left alone. It needs QuMine Server v0.8.0 or later; an
+                  older runtime ignores it.
+                properties:
+                  allowlist:
+                    description: |-
+                      allowlist restricts who may join. Without it, the allow-list property
+                      decides.
+                    properties:
+                      enabled:
+                        description: enabled turns the allowlist on.
+                        type: boolean
+                      players:
+                        description: players allowed to join, besides the operators.
+                        items:
+                          description: BedrockPlayer identifies an Xbox account.
+                          properties:
+                            name:
+                              description: name of the account.
+                              maxLength: 32
+                              minLength: 1
+                              pattern: ^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'.
+                                -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$
+                              type: string
+                            xuid:
+                              description: |-
+                                xuid of the account. When empty, the first player to join under
+                                exactly this name is meant, and stays so after a rename.
+                              maxLength: 20
+                              minLength: 1
+                              pattern: ^[1-9][0-9]*$
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        maxItems: 256
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                        x-kubernetes-validations:
+                        - message: allowlist xuids must be unique
+                          rule: self.all(p, !has(p.xuid) || self.exists_one(q, has(q.xuid)
+                            && q.xuid == p.xuid))
+                    required:
+                    - enabled
+                    type: object
+                  operators:
+                    description: |-
+                      operators of the server, keyed by xuid. An operator removed here gets
+                      the server's default role again.
+                    items:
+                      description: |-
+                        BedrockOperator is an Xbox account with operator permissions. The server
+                        knows operators by xuid only, which a player's first join reveals.
+                      properties:
+                        name:
+                          description: name of the account, for display and for the
+                            allowlist.
+                          maxLength: 32
+                          minLength: 1
+                          pattern: ^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'. -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$
+                          type: string
+                        xuid:
+                          description: xuid of the account.
+                          maxLength: 20
+                          minLength: 1
+                          pattern: ^[1-9][0-9]*$
+                          type: string
+                      required:
+                      - name
+                      - xuid
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - xuid
+                    x-kubernetes-list-type: map
+                type: object
               bedrockPacks:
                 description: |-
                   bedrockPacks installs and activates resource and behavior packs in
@@ -1477,9 +1559,14 @@ spec:
             - message: native servers cannot use Java addons and configs
               rule: '!(self.software.type in [''Bedrock'',''Pumpkin'']) || ((!has(self.addons)
                 || size(self.addons)==0) && (!has(self.configs) || size(self.configs)==0))'
-            - message: Bedrock Dedicated Server manages its own access and cannot
-                use Geyser
+            - message: Bedrock Dedicated Server takes its players from bedrockAccess
+                and cannot use Geyser
               rule: self.software.type != 'Bedrock' || (!has(self.bedrock) && !has(self.access))
+            - message: bedrockAccess requires the Bedrock Dedicated Server
+              rule: '!has(self.bedrockAccess) || self.software.type == ''Bedrock'''
+            - message: bedrockAccess.allowlist replaces the allow-list property
+              rule: '!has(self.bedrockAccess) || !has(self.bedrockAccess.allowlist)
+                || !has(self.properties) || self.properties.all(p, p.name != ''allow-list'')'
             - message: Pumpkin serves Bedrock players itself. Leave geyserURL and
                 geyserChecksum out
               rule: self.software.type != 'Pumpkin' || !has(self.bedrock) || !has(self.bedrock.geyserURL)
@@ -1802,6 +1889,87 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              bedrockAccess:
+                description: |-
+                  bedrockAccess lists the operators and the allowlist in the files of
+                  Bedrock Dedicated Server, in-game changes included, as the server's
+                  agent reported them. For display only.
+                properties:
+                  allowlist:
+                    description: |-
+                      allowlist is who may join, also while it is off. An entry without a
+                      xuid waits for that player's first join.
+                    items:
+                      description: BedrockAccount is an Xbox account in a BedrockAccessStatus.
+                      properties:
+                        name:
+                          description: name of the account.
+                          maxLength: 32
+                          minLength: 1
+                          pattern: ^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'. -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$
+                          type: string
+                        xuid:
+                          description: xuid of the account.
+                          maxLength: 20
+                          minLength: 1
+                          pattern: ^[1-9][0-9]*$
+                          type: string
+                      type: object
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  applied:
+                    description: |-
+                      applied is whether the server took over the current
+                      spec.bedrockAccess, and true without one.
+                    type: boolean
+                  generation:
+                    description: |-
+                      generation is the access generation the agent last asserted the lists
+                      from, 0 for a server that never had spec.bedrockAccess.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  more:
+                    description: |-
+                      more counts entries left out because a list is full or their xuid or
+                      name is not valid.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  observedTime:
+                    description: observedTime is when the operator read this report
+                      from the agent.
+                    format: date-time
+                    type: string
+                  operators:
+                    description: |-
+                      operators of the server. Their name is only known while they are on
+                      the allowlist.
+                    items:
+                      description: BedrockAccount is an Xbox account in a BedrockAccessStatus.
+                      properties:
+                        name:
+                          description: name of the account.
+                          maxLength: 32
+                          minLength: 1
+                          pattern: ^[\p{L}\p{M}\p{N}_#'.-]([\p{L}\p{M}\p{N}_#'. -]{0,30}[\p{L}\p{M}\p{N}_#'.-])?$
+                          type: string
+                        xuid:
+                          description: xuid of the account.
+                          maxLength: 20
+                          minLength: 1
+                          pattern: ^[1-9][0-9]*$
+                          type: string
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - applied
+                - generation
+                - observedTime
+                type: object
               bedrockAddresses:
                 description: |-
                   bedrockAddresses lists the dedicated server's addresses or the

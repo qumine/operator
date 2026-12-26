@@ -277,8 +277,10 @@ type Status struct {
 	Resources *Resources `json:"resources,omitempty"`
 	// Access is how the server's operators and allowlist differ from the
 	// access file; nil until the server's files were prepared.
-	Access       *AccessReport `json:"access,omitempty"`
-	Installation *Installation `json:"installation,omitempty"`
+	Access *AccessReport `json:"access,omitempty"`
+	// BedrockAccess is what Bedrock Dedicated Server's own files list.
+	BedrockAccess *BedrockAccessReport `json:"bedrockAccess,omitempty"`
+	Installation  *Installation        `json:"installation,omitempty"`
 }
 
 // Installation describes this boot. Download counters include only verified
@@ -374,6 +376,31 @@ type AccessReport struct {
 	Error string `json:"error,omitempty"`
 }
 
+// BedrockAccessReport is the content of permissions.json and allowlist.json,
+// in-game changes included. Unlike AccessReport it holds the lists in full,
+// so a reader learns the XUID behind a name once the player has joined.
+type BedrockAccessReport struct {
+	// Generation is the access file's generation the lists were last
+	// asserted from, 0 if never.
+	Generation int64 `json:"generation"`
+	// Operators are at most 64. The server stores no name for them, so it is
+	// empty for those not on the allowlist.
+	Operators []BedrockPlayer `json:"operators,omitempty"`
+	// Allowlist is at most 256 players, also while it is off. An entry
+	// without an XUID waits for the player to join.
+	Allowlist []BedrockPlayer `json:"allowlist,omitempty"`
+	// More counts entries left out by the caps or for a bad XUID or name.
+	More int32 `json:"more,omitempty"`
+	// Error says which file could not be read; its list is then empty.
+	Error string `json:"error,omitempty"`
+}
+
+// BedrockPlayer is a player in a BedrockAccessReport.
+type BedrockPlayer struct {
+	XUID string `json:"xuid,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
 // AccessOperator is an operator in an AccessReport.
 type AccessOperator struct {
 	UUID                string `json:"uuid"`
@@ -419,6 +446,8 @@ type Ticks struct {
 type Roster struct {
 	Names    []string `json:"names"`
 	Complete bool     `json:"complete"`
+	// XUIDs are the Xbox user IDs by name on Bedrock Dedicated Server.
+	XUIDs map[string]string `json:"xuids,omitempty"`
 }
 
 // Players is the player count from the server's own status response.
@@ -554,6 +583,7 @@ type JobRequest struct {
 // archives of the server folder itself work; an archive of a world folder
 // (level.dat at its root, or in a single top-level directory) becomes the
 // world directory "world", which is also the level-name the runtime uses.
+// A Bedrock world becomes "worlds/world".
 type RestoreRequest struct {
 	// ResetDimension optionally regenerates terrain in the restored Java copy.
 	// Valid values are "nether" and "end".
