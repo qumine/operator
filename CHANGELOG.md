@@ -4,6 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Upgrading Operator restarts no running server.
+
+- `spec.blueMap` works on Vanilla releases newer than the catalog, such as 26.4.1. The version was refused before its check Job could run, which also held back every other change to the server.
+- Reading many files of a sleeping or stopped server at once is cheaper: reads within five seconds share one check of its volume. Use the [file proxy](docs/proxy.md#endpoint-reference) to show a drawn [map while the server sleeps](docs/bluemap.md#sleep-statistics-and-removal). Writes are checked each time, as before.
+
 ## 0.10.0 · 2026-12-25
 
 Upgrade to manage players, settings and Bedrock on Pumpkin. **If you run Pumpkin, apply the catalog from Server v0.6.0 or later first.** With `proxyProtocol: V2` on the class, Pumpkin servers from 26.4 get a PROXY header from their next start, and older native images refuse to start with it. Remove the flags named below from `extraArgs`, and update the CRDs before the controller. Existing worlds need no migration, and upgrading Operator restarts no running server.

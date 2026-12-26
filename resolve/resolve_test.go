@@ -616,6 +616,46 @@ func TestFlexibleCatalog(t *testing.T) {
 	}
 }
 
+// BlueMap's version rule needs the data version, which a release newer than
+// the catalog only has after its check Job.
+func TestBlueMapVersions(t *testing.T) {
+	const image = "ghcr.io/qumine/server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	in := input()
+	in.Server.Spec.BlueMap = &v1alpha1.BlueMap{AcceptDownload: true}
+	in.Catalog.Spec.Images = append(in.Catalog.Spec.Images,
+		v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareVanilla, Version: "26.4", Image: image, DataVersion: 5023},
+		v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareVanilla, Version: "1.21.4", Image: paperImage, DataVersion: 4189})
+	in.Catalog.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 25, Image: image}}
+	for _, tt := range []struct {
+		version v1alpha1.GameVersion
+		checked int32 // what the check Job reported, 0 before it ran
+		request bool
+		blocked bool
+	}{
+		{version: "26.4"},
+		{version: "1.21.4", blocked: true},
+		{version: "26.4.1", request: true},
+		{version: "26.4.1", checked: 5025},
+		{version: "26.1.1", checked: 4788, blocked: true},
+	} {
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareVanilla, Version: tt.version}
+		in.Server.Status.CheckedRuntime = nil
+		r := Compute(in)
+		if tt.checked != 0 {
+			in.Server.Status.CheckedRuntime = &v1alpha1.CheckedRuntime{Request: r.RuntimeRequest, Runtime: v1alpha1.RuntimeStatus{
+				Type: v1alpha1.SoftwareVanilla, Version: tt.version, Image: image, InstallSHA256: strings.Repeat("a", 64), DataVersion: tt.checked,
+			}}
+			r = Compute(in)
+		}
+		if blocked := r.Blocked != nil && r.Blocked.Path == "spec.blueMap"; blocked != tt.blocked || !blocked && (r.Desired == nil || !r.Desired.Pod.BlueMap) {
+			t.Errorf("%s with data version %d: %+v", tt.version, tt.checked, r)
+		}
+		if !tt.blocked && (r.RuntimeRequest != "") != tt.request {
+			t.Errorf("%s with data version %d: check requested = %v", tt.version, tt.checked, r.RuntimeRequest != "")
+		}
+	}
+}
+
 func TestDownloadMirrorUsesEffectiveSoftware(t *testing.T) {
 	in := input()
 	in.DownloadProxy = "https://default.example/games"

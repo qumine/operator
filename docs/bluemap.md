@@ -66,7 +66,7 @@ spec:
 
 The map starts with the next start. The first start of a world imported with `bootstrap.archive` has no map, because an import needs an empty volume.
 
-This map has **no live player positions**. It updates after the game saves. The container adds a request of 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. It reads the world without write access and keeps the map under `cache/bluemap`, which backups skip. The map can take more space than the world itself, so leave room on the volume. BlueMap downloads the Minecraft client from Mojang directly, not through a download mirror.
+This map has **no live player positions**. It updates after the game saves. The container adds a request of 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. It reads the world without write access and keeps the map under `cache/bluemap`, which backups skip. The map can take more space than the world itself, so leave room on the volume. From the first Server runtime after v0.7.0, BlueMap stops drawing when less than 10% or 1 GiB is free. BlueMap downloads the Minecraft client from Mojang directly, not through a download mirror.
 
 ```sh
 kubectl -n default get minecraftserver survival -o jsonpath='{.status.conditions[?(@.type=="BlueMapReady")]}'
@@ -115,6 +115,7 @@ Point an HTTPS Ingress or HTTPRoute at the `survival-map` Service. You own both 
 
 ## Sleep, statistics and removal
 
-- The map is offline while the world sleeps or is stopped. Opening it does not wake the world or keep it awake.
+- The map's port is offline while the world sleeps or is stopped. Opening it does not wake the world or keep it awake.
+- The drawn map stays on the volume, so a dashboard can still show it. The [file proxy](proxy.md#endpoint-reference) serves its files without starting the game, from `cache/bluemap/web` on Vanilla or the `webroot` you set. Tiles and `textures.json` are stored with `.gz` added to their names, so answer them with `Content-Encoding: gzip`. Live players and markers are not available.
 - The plugin and mod report their version and the game version to BlueMap’s author. Set `metrics` to `false` in `core.conf` to turn this off. Operator’s Vanilla map does not report.
 - To remove BlueMap, delete its addon, port and configs or `spec.blueMap`, restart the game and remove `cache/bluemap` through the [file proxy](proxy.md#endpoint-reference). The world itself is not changed.

@@ -1,10 +1,13 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	agentv1 "github.com/qumine/operator/api/agent/v1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/optest"
@@ -104,6 +107,57 @@ func TestRecoveryRefusesAnotherWorld(t *testing.T) {
 			c.Settle()
 			if *c.StatefulSet(srv.Name).Spec.Replicas != 0 {
 				t.Fatal("a refused recovery keeps the server from stopping")
+			}
+		})
+	}
+}
+
+// A version outside the catalog passes the first look, because only its check
+// Job reports the data version BlueMap needs. A recovery must ask again before
+// it replaces the world, or the server could never start afterwards.
+func TestRecoveryChecksTheMapBeforeReplacingTheWorld(t *testing.T) {
+	t.Parallel()
+	for version, tt := range map[v1alpha1.GameVersion]struct {
+		data  int32
+		phase v1alpha1.OperationPhase
+	}{"26.1.1": {4788, v1alpha1.OperationFailed}, "26.4.1": {5025, v1alpha1.OperationRunning}} {
+		t.Run(string(version), func(t *testing.T) {
+			t.Parallel()
+			c := scenario(t)
+			c.Fixtures("maps", true)
+			optest.Edit(c, &v1alpha1.MinecraftRuntimeCatalog{Name: "maps"}, func(k *v1alpha1.MinecraftRuntimeCatalog) {
+				k.Spec.Images = append(k.Spec.Images, v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareVanilla, Version: "26.4", Image: optest.PaperImage, DataVersion: 5023})
+				k.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 25, Image: optest.PaperImage}}
+			})
+			srv := c.RunningServer("mapped", "maps", func(s *v1alpha1.MinecraftServer) {
+				s.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareVanilla, Version: "26.4"}
+				s.Spec.BlueMap = &v1alpha1.BlueMap{AcceptDownload: true}
+			})
+			optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) {
+				s.Spec.Software.Version = version
+				s.Spec.Recovery = &v1alpha1.RecoveryRequest{Name: "recover", NewWorld: true}
+			})
+			c.Settle()
+			var checks batchv1.JobList
+			if err := c.List(t.Context(), &checks); err != nil {
+				t.Fatal(err)
+			}
+			if len(checks.Items) != 1 {
+				t.Fatalf("%d check Jobs, recovery %+v", len(checks.Items), c.Server(srv.Name).Status.Recovery)
+			}
+			c.RunJob(checks.Items[0].Namespace, checks.Items[0].Name, true, agentv1.JobResult{Phase: agentv1.PhaseSucceeded, Runtime: &agentv1.RuntimeSelection{
+				Type: "Vanilla", Version: string(version), JavaMajor: 25, DataVersion: tt.data, InstallSHA256: strings.Repeat("e", 64),
+			}})
+			c.Settle()
+			if st := c.Server(srv.Name).Status.Recovery; st == nil || st.Phase != tt.phase {
+				t.Fatalf("recovery %+v, want %s", st, tt.phase)
+			}
+			var restores v1alpha1.MinecraftRestoreList
+			if err := c.List(t.Context(), &restores); err != nil {
+				t.Fatal(err)
+			}
+			if replaces := len(restores.Items) != 0; replaces != (tt.phase == v1alpha1.OperationRunning) {
+				t.Fatalf("replaces the world: %v", replaces)
 			}
 		})
 	}
