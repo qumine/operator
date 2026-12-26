@@ -82,6 +82,17 @@ const (
 // on Java 25, which BlueMap needs.
 const blueMapMinDataVersion = 4790
 
+// UnsupportedBlueMap refuses spec.blueMap on a runtime BlueMap cannot draw. A
+// version outside the catalog has no data version until its check Job reports
+// one, so callers ask again with the checked runtime.
+func UnsupportedBlueMap(srv *v1alpha1.MinecraftServer, rt v1alpha1.RuntimeStatus) *Violation {
+	unchecked := rt.DataVersion == 0
+	if srv.Spec.BlueMap == nil || rt.Type == v1alpha1.SoftwareVanilla && (unchecked || rt.DataVersion >= blueMapMinDataVersion) {
+		return nil
+	}
+	return &Violation{Path: "spec.blueMap", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "blueMap needs Vanilla 26.1.2 or newer"}
+}
+
 // HTTPPorts are the ports that only the server's namespace and the
 // operator's proxy reach.
 func HTTPPorts(srv *v1alpha1.MinecraftServer) []v1alpha1.ServerPort {
@@ -285,8 +296,8 @@ func unsupported(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig
 	if srv.Spec.VoiceChat && (Gateway(class) == nil || sw.Native()) {
 		return &Violation{Path: "spec.voiceChat", Reason: v1alpha1.ServerReasonUnsupportedExposure, Message: "shared voice needs a Java server and gateway exposure"}
 	}
-	if srv.Spec.BlueMap != nil && (sw != runtimev1.SoftwareVanilla || runtime.DataVersion < blueMapMinDataVersion) {
-		return &Violation{Path: "spec.blueMap", Reason: v1alpha1.ServerReasonIncompatibleSoftware, Message: "blueMap needs Vanilla 26.1.2 or newer"}
+	if v := UnsupportedBlueMap(srv, RuntimeStatus(runtime)); v != nil {
+		return v
 	}
 	if sw != runtimev1.SoftwareBedrock {
 		return nil

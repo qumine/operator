@@ -137,6 +137,9 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 			return fail("The verified installation differs from the backup.")
 		}
 		rt = *plan.checked
+		if v := resolve.UnsupportedBlueMap(srv, rt); v != nil {
+			return fail(v.Message)
+		}
 		pin := v1alpha1.CheckedRuntime{Request: candidate.RuntimeRequest, Runtime: *plan.checked}
 		if srv.Status.CheckedRuntime == nil || *srv.Status.CheckedRuntime != pin {
 			st.next.CheckedRuntime = &pin
