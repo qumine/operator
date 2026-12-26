@@ -141,6 +141,56 @@ func TestPumpkinServer(t *testing.T) {
 	}
 }
 
+// bedrock turns validServer into a Bedrock Dedicated Server with full lists.
+func bedrock(o map[string]any) {
+	set(o, map[string]any{"type": "Bedrock", "version": "1.26.71.1"}, "spec", "software")
+	for _, f := range []string{"access", "addons", "configs", "jvm", "properties"} {
+		unstructured.RemoveNestedField(o, "spec", f)
+	}
+	var ops, players []any
+	for i := range 64 {
+		ops = append(ops, map[string]any{"xuid": fmt.Sprintf("2535400000000%03d", i), "name": fmt.Sprintf("Good Player %d", i)})
+	}
+	for i := range 256 {
+		// The rules must fit their cost budget with the longest names.
+		players = append(players, map[string]any{"xuid": fmt.Sprintf("25354000000001%06d", i), "name": strings.Repeat("ø", 28) + fmt.Sprintf(" %03d", i)})
+	}
+	set(o, map[string]any{"operators": ops, "allowlist": map[string]any{"enabled": true, "players": players}}, "spec", "bedrockAccess")
+}
+
+func TestBedrockAccess(t *testing.T) {
+	mustCreate(t, variant(t, validServer, "srv-bedrock-access", bedrock))
+	player := func(fields map[string]any) func(map[string]any) {
+		return func(o map[string]any) {
+			bedrock(o)
+			set(o, []any{map[string]any{"name": "Sam", "xuid": "2535400000000001"}, fields}, "spec", "bedrockAccess", "allowlist", "players")
+		}
+	}
+	for i, tc := range []struct {
+		name string
+		f    func(map[string]any)
+		want string
+	}{
+		{"on Java", func(o map[string]any) { set(o, map[string]any{}, "spec", "bedrockAccess") }, "bedrockAccess requires the Bedrock Dedicated Server"},
+		{"Java's access on Bedrock", func(o map[string]any) { bedrock(o); set(o, map[string]any{}, "spec", "access") }, "takes its players from bedrockAccess"},
+		{"two allowlist switches", func(o map[string]any) {
+			bedrock(o)
+			set(o, []any{map[string]any{"name": "allow-list", "value": "false"}}, "spec", "properties")
+		}, "bedrockAccess.allowlist replaces the allow-list property"},
+		{"an operator without an xuid", func(o map[string]any) {
+			bedrock(o)
+			set(o, []any{map[string]any{"name": "Sam"}}, "spec", "bedrockAccess", "operators")
+		}, "spec.bedrockAccess.operators[0].xuid"},
+		{"an xuid that isn't a number", player(map[string]any{"name": "Kim", "xuid": "0x1"}), "spec.bedrockAccess.allowlist.players[1].xuid"},
+		{"a name that ends the argument", player(map[string]any{"name": `Kim" x`}), "spec.bedrockAccess.allowlist.players[1].name"},
+		{"an xuid twice", player(map[string]any{"name": "Kim", "xuid": "2535400000000001"}), "allowlist xuids must be unique"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expectRejected(t, variant(t, validServer, fmt.Sprintf("srv-bedrock-access-%d", i), tc.f), tc.want)
+		})
+	}
+}
+
 func TestMinecraftServerExtensionsInvalid(t *testing.T) {
 	ports := func(p ...any) func(map[string]any) {
 		return func(o map[string]any) { set(o, p, "spec", "ports") }

@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -436,6 +437,39 @@ func TestAccessGeneration(t *testing.T) {
 	}
 }
 
+// The Bedrock lists take part in the generation like the others, also after
+// the round trip through the ConfigMap.
+func TestBedrockAccessGeneration(t *testing.T) {
+	srv := server()
+	srv.Generation = 7
+	srv.Spec.BedrockAccess = &v1alpha1.BedrockAccess{Operators: []v1alpha1.BedrockOperator{{XUID: "2535400000000001", Name: "Good Player"}},
+		Allowlist: &v1alpha1.BedrockAllowlist{Enabled: true, Players: []v1alpha1.BedrockPlayer{{Name: "Sam"}}}}
+	written := func() *runtimev1.Access {
+		data, err := json.Marshal(Access(srv, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a runtimev1.Access
+		if err := json.Unmarshal(data, &a); err != nil {
+			t.Fatal(err)
+		}
+		a.Generation = 3
+		return &a
+	}
+	live := written()
+	if a := Access(srv, live); a.Generation != 3 || a.Bedrock.Operators[0].XUID != "2535400000000001" || a.Bedrock.Allowlist.Players[0].Name != "Sam" {
+		t.Errorf("unchanged lists: %+v", a)
+	}
+	srv.Spec.BedrockAccess.Allowlist.Players = nil
+	if a := Access(srv, live); a.Generation != 7 {
+		t.Errorf("player removed: generation %d, want 7", a.Generation)
+	}
+	srv.Spec.BedrockAccess = &v1alpha1.BedrockAccess{}
+	if a := Access(srv, written()); a.Generation != 3 {
+		t.Errorf("empty lists: generation %d, want the live one, 3", a.Generation)
+	}
+}
+
 func TestHeapSizing(t *testing.T) {
 	in := input()
 	in.Server.Spec.JVM = &v1alpha1.JVM{GarbageCollector: v1alpha1.GarbageCollectorZGC}
@@ -735,6 +769,32 @@ func TestServerMetricsPort(t *testing.T) {
 		if r := Compute(in); r.Blocked == nil || r.Blocked.Path != "spec.ports" {
 			t.Errorf("allowed conflict with %+v", p)
 		}
+	}
+}
+
+// The version that last ran a Bedrock world guards it from a downgrade, also
+// while the catalog still offers the older one for restores.
+func TestBedrockDowngrade(t *testing.T) {
+	in := input()
+	selectVersion := func(version v1alpha1.GameVersion) Result {
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareBedrock, Version: version}
+		return Compute(in)
+	}
+	in.Class.Spec.Exposure.Gateway.BedrockSectionName = "bedrock"
+	in.Catalog.Spec.Images = nil
+	for _, v := range []v1alpha1.GameVersion{"1.26.51.1", "1.26.70.3", "1.26.71.1"} {
+		in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareBedrock, Version: v, Build: "1", Image: paperImage})
+	}
+	r := selectVersion("1.26.70.3")
+	if r.Desired == nil {
+		t.Fatalf("a new server was refused: %+v", r.Blocked)
+	}
+	in.Applied, in.World = r.Desired, &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareBedrock}
+	if r := selectVersion("1.26.71.1"); len(r.Violations) > 0 || r.Desired == nil || r.Desired.Runtime.Version != "1.26.71.1" {
+		t.Errorf("update refused: %+v", r.Violations)
+	}
+	if r := selectVersion("1.26.51.1"); len(r.Violations) != 1 || r.Violations[0].Reason != v1alpha1.ServerReasonDowngradeRejected {
+		t.Errorf("downgrade: %+v", r.Violations)
 	}
 }
 

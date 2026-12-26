@@ -117,6 +117,9 @@ func Access(srv *v1alpha1.MinecraftServer, live *runtimev1.Access) runtimev1.Acc
 
 func accessLists(srv *v1alpha1.MinecraftServer) runtimev1.Access {
 	var a runtimev1.Access
+	if b := srv.Spec.BedrockAccess; b != nil {
+		a.Bedrock = bedrockLists(b)
+	}
 	acc := srv.Spec.Access
 	if acc == nil {
 		return a
@@ -129,6 +132,20 @@ func accessLists(srv *v1alpha1.MinecraftServer) runtimev1.Access {
 		a.Allowlist = &runtimev1.Allowlist{Enabled: al.Enabled, Enforce: ptr.Deref(al.Enforce, true)}
 		for _, p := range al.Players {
 			a.Allowlist.Players = append(a.Allowlist.Players, runtimev1.Player{Name: string(p.Name), UUID: p.UUID})
+		}
+	}
+	return a
+}
+
+func bedrockLists(b *v1alpha1.BedrockAccess) *runtimev1.BedrockAccess {
+	a := &runtimev1.BedrockAccess{}
+	for _, o := range b.Operators {
+		a.Operators = append(a.Operators, runtimev1.BedrockPlayer{XUID: string(o.XUID), Name: string(o.Name)})
+	}
+	if al := b.Allowlist; al != nil {
+		a.Allowlist = &runtimev1.BedrockAllowlist{Enabled: al.Enabled}
+		for _, p := range al.Players {
+			a.Allowlist.Players = append(a.Allowlist.Players, runtimev1.BedrockPlayer{XUID: string(p.XUID), Name: string(p.Name)})
 		}
 	}
 	return a

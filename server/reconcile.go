@@ -256,7 +256,7 @@ func (r *Reconciler) holdForRestore(ctx context.Context, srv *v1alpha1.Minecraft
 	if r.poller != nil {
 		r.poller.hold(client.ObjectKeyFromObject(srv))
 	}
-	st.next.Access = nil
+	st.next.Access, st.next.BedrockAccess = nil, nil
 	if obs.sts != nil && ptr.Deref(obs.sts.Spec.Replicas, 0) != 0 {
 		if err := r.scaleToZero(ctx, obs.sts); err != nil {
 			return ctrl.Result{}, err

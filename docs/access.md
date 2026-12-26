@@ -2,7 +2,7 @@
 
 ## Set operators and allowlist
 
-For a Java or Pumpkin world, verify account identities before granting access. Bedrock Dedicated Server does not use these lists. Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
+For a Java or Pumpkin world, verify account identities before granting access. Bedrock Dedicated Server has [lists of its own](#bedrock-dedicated-server). Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
 
 Save this patch as `access.yaml`.
 
@@ -61,3 +61,25 @@ Empty lists mean the server matches `spec.access`. No `status.access` means ther
 - **A restore clears it.** A restore replaces `ops.json` and `whitelist.json` with the world. The report returns once the restored server's Pod is ready. A server that stays stopped after the restore has no `status.access` until it starts.
 - **Once a minute.** The operator reads the agent every minute and writes `status.access` only when the report's content changed. `observedTime` is when it first read that content.
 - **Display only.** The agent runs beside the server's plugins and mods, so do not trust its report blindly. Entries with a UUID, name or level the API would refuse are left out and counted in `invalid`. Each list of additions holds at most 32 entries, and `moreAdded` counts the rest. Removals stop at 64 operators and 256 players, the most `spec.access` can list. If the agent could not read the files, the previous report stays.
+
+## Bedrock Dedicated Server
+
+Bedrock knows players by Xbox ID (XUID), so a server with `spec.software.type: Bedrock` uses `spec.bedrockAccess`. It needs QuMine Server v0.8.0 or later. An older runtime ignores it.
+
+```yaml
+spec:
+  bedrockAccess:
+    operators:
+      - {xuid: "2535400000000001", name: Good Player}
+    allowlist:
+      enabled: true
+      players:
+        - {name: Another Player}
+```
+
+- **Names** must match exactly, capitals included. An allowlist entry with a name alone belongs to the first player who joins under it, and follows that account through a rename. Set the `xuid` too when you know it.
+- **Operators** need an XUID, which appears in `status.bedrockAccess` and in the proxy's stats once the player has joined. They are always on the allowlist. An operator you remove gets the server's default role.
+- **Losing access** kicks a player who is online. Bedrock logs nothing about a refused join.
+- **Without `spec.bedrockAccess`** the server's own files stay as they are. Once set, only entries it added are removed again. `allowlist` replaces the `allow-list` property.
+
+`status.bedrockAccess` lists the operators and the allowlist the server really has, in-game changes included. `applied` is `true` once the server took over the current `spec.bedrockAccess`. The report stays while the server sleeps, and a restore clears it.

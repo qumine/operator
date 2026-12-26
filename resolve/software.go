@@ -114,10 +114,11 @@ func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, stri
 	if w := in.World; w != nil && w.SoftwareType != "" && !CompatibleSoftware(w.SoftwareType, sw.Type) {
 		return reject(v1alpha1.ServerReasonIncompatibleSoftware, fmt.Sprintf("the world was saved by %s and cannot be opened by %s without corrupting it", w.SoftwareType, sw.Type))
 	}
-	// A Pumpkin world records no data version to compare.
-	if w := in.World; w != nil && in.Applied != nil && sw.Type == v1alpha1.SoftwarePumpkin && w.SoftwareType == sw.Type {
-		if last := in.Applied.Server.Software; last.Type == runtimev1.SoftwarePumpkin && olderGame(string(sw.Version), last.Version) {
-			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("Pumpkin %s is older than %s, which last ran the world", sw.Version, last.Version))
+	// A native world has no data version to compare.
+	native := sw.Type == v1alpha1.SoftwarePumpkin || sw.Type == v1alpha1.SoftwareBedrock
+	if w := in.World; w != nil && in.Applied != nil && native && w.SoftwareType == sw.Type {
+		if last := in.Applied.Server.Software; last.Type == runtimev1.SoftwareType(sw.Type) && olderGame(string(sw.Version), last.Version) {
+			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("%s %s is older than %s, which last ran the world", sw.Type, sw.Version, last.Version))
 		}
 	}
 	rt, request, problem := selectBuild(in, sw, entry, same)

@@ -340,6 +340,12 @@ type MinecraftServerStatus struct {
 	// +optional
 	Access *AccessStatus `json:"access,omitempty"`
 
+	// bedrockAccess lists the operators and the allowlist in the files of
+	// Bedrock Dedicated Server, in-game changes included, as the server's
+	// agent reported them. For display only.
+	// +optional
+	BedrockAccess *BedrockAccessStatus `json:"bedrockAccess,omitempty"`
+
 	// storage reports the data volume.
 	// +optional
 	Storage *StorageStatus `json:"storage,omitempty"`
@@ -414,6 +420,56 @@ type AccessStatus struct {
 	// observedTime is when the operator read this report from the agent.
 	// +required
 	ObservedTime metav1.Time `json:"observedTime"`
+}
+
+// BedrockAccessStatus is what Bedrock Dedicated Server itself lists. It
+// stays while the server is stopped or asleep.
+type BedrockAccessStatus struct {
+	// applied is whether the server took over the current
+	// spec.bedrockAccess, and true without one.
+	// +required
+	Applied bool `json:"applied"`
+
+	// operators of the server. Their name is only known while they are on
+	// the allowlist.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	Operators []BedrockAccount `json:"operators,omitempty"`
+
+	// allowlist is who may join, also while it is off. An entry without a
+	// xuid waits for that player's first join.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=256
+	Allowlist []BedrockAccount `json:"allowlist,omitempty"`
+
+	// more counts entries left out because a list is full or their xuid or
+	// name is not valid.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	More int32 `json:"more,omitempty"`
+
+	// generation is the access generation the agent last asserted the lists
+	// from, 0 for a server that never had spec.bedrockAccess.
+	// +required
+	// +kubebuilder:validation:Minimum=0
+	Generation int64 `json:"generation"`
+
+	// observedTime is when the operator read this report from the agent.
+	// +required
+	ObservedTime metav1.Time `json:"observedTime"`
+}
+
+// BedrockAccount is an Xbox account in a BedrockAccessStatus.
+type BedrockAccount struct {
+	// xuid of the account.
+	// +optional
+	XUID XUID `json:"xuid,omitempty"`
+
+	// name of the account.
+	// +optional
+	Name Gamertag `json:"name,omitempty"`
 }
 
 // AppliedClassStatus identifies a MinecraftServerClass revision.

@@ -30,7 +30,7 @@ bedrockPacks:
     checksum: "sha256:<64 lowercase hex digits>"
 ```
 
-Back up Bedrock offline. Include the activation files in the world and the agent's archived pack bytes under `.qumine`. For Geyser on a Java server use `spec.bedrock` instead.
+Set operators and the allowlist in [`spec.bedrockAccess`](access.md#bedrock-dedicated-server). A version older than the one that last ran the world is refused with `DowngradeRejected`: [recover a matching backup](recovery.md) instead. Back up Bedrock offline. Include the activation files in the world and the agent's archived pack bytes under `.qumine`. For Geyser on a Java server use `spec.bedrock` instead.
 
 ## Pumpkin
 
