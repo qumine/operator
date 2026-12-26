@@ -7,6 +7,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 Upgrading Operator restarts no running server.
 
 - `spec.blueMap` works on Vanilla releases newer than the catalog, such as 26.4.1. The version was refused before its check Job could run, which also held back every other change to the server.
+- Reading many files of a sleeping or stopped server at once is cheaper: reads within five seconds share one check of its volume. Use the [file proxy](docs/proxy.md#endpoint-reference) to show a drawn [map while the server sleeps](docs/bluemap.md#sleep-statistics-and-removal). Writes are checked each time, as before.
 
 ## 0.10.0 · 2026-12-25
 

@@ -93,6 +93,8 @@ type Server struct {
 	Agents      *agent.Keyring
 	AgentClient agentClient
 	Stores      func(ctx context.Context, loc *v1alpha1.MinecraftBackupLocation) (Presigner, error)
+
+	reads fileReads
 }
 
 func (s *Server) Handler() http.Handler {
@@ -305,8 +307,13 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 	case pod != nil:
 		// A files Pod would share the volume with the starting server.
 		err = &httpError{http.StatusConflict, "the server is starting or stopping; retry once it runs or stopped"}
+	case r.Method == http.MethodGet || r.Method == http.MethodHead:
+		ep, err = s.readEndpoint(r.Context(), srv)
 	default:
-		ep, err = s.filesEndpoint(r.Context(), srv)
+		var files *corev1.Pod
+		if files, err = s.filesPod(r.Context(), srv); err == nil {
+			ep, err = agent.EndpointFor(files, s.Agents.Token(srv))
+		}
 	}
 	if err != nil {
 		fail(w, r, err)
@@ -401,28 +408,30 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, downloadResponse{URL: u, ExpiresAt: metav1.NewTime(time.Now().Add(downloadTTL))})
 }
 
-func (s *Server) filesEndpoint(ctx context.Context, srv *v1alpha1.MinecraftServer) (agent.Endpoint, error) {
+// filesPod returns the server's ready files Pod, started if there is none,
+// after checking that the volume is its to use.
+func (s *Server) filesPod(ctx context.Context, srv *v1alpha1.MinecraftServer) (*corev1.Pod, error) {
 	if srv.Status.Runtime == nil || srv.Status.Runtime.Image == "" {
-		return agent.Endpoint{}, &httpError{http.StatusConflict, "the server never ran, so it has no files yet"}
+		return nil, &httpError{http.StatusConflict, "the server never ran, so it has no files yet"}
 	}
 	if !srv.DeletionTimestamp.IsZero() {
-		return agent.Endpoint{}, &httpError{http.StatusConflict, "the server is being deleted"}
+		return nil, &httpError{http.StatusConflict, "the server is being deleted"}
 	}
 	sts, claim, err := s.volume(ctx, srv)
 	if err != nil {
-		return agent.Endpoint{}, err
+		return nil, err
 	}
 	key := types.NamespacedName{Namespace: srv.Namespace, Name: workload.FilesPodName(srv)}
 	pod := &corev1.Pod{}
 	found, err := kube.Get(ctx, s.APIReader, key, pod)
 	if err != nil {
-		return agent.Endpoint{}, err
+		return nil, err
 	}
 	// Before creating or replacing a Pod we need a free volume. A ready Pod
 	// needs only the live handover check below.
 	if !found || !filesPodOf(pod, srv, claim) || !reachable(pod) {
 		if err := s.volumeFree(ctx, srv, sts); err != nil {
-			return agent.Endpoint{}, err
+			return nil, err
 		}
 		if !found {
 			err := s.Client.Create(ctx, workload.FilesPod(srv, claim, &sts.Spec.Template.Spec))
@@ -432,20 +441,20 @@ func (s *Server) filesEndpoint(ctx context.Context, srv *v1alpha1.MinecraftServe
 			// too, as a Pod the operator renders wrong is refused the same way.
 			case kube.Refused(err) || apierrors.IsInvalid(err):
 				logf.FromContext(ctx).Info("the API server refused the files Pod", "server", client.ObjectKeyFromObject(srv), "reason", err.Error())
-				return agent.Endpoint{}, &httpError{http.StatusConflict, "starting the files Pod: " + err.Error()}
+				return nil, &httpError{http.StatusConflict, "starting the files Pod: " + err.Error()}
 			case err != nil && !apierrors.IsAlreadyExists(err):
-				return agent.Endpoint{}, fmt.Errorf("starting the files Pod: %w", err)
+				return nil, fmt.Errorf("starting the files Pod: %w", err)
 			}
 		}
 		pod, err = s.readyFilesPod(ctx, key, srv, claim)
 		if err != nil {
-			return agent.Endpoint{}, err
+			return nil, err
 		}
 	}
 	// The server may have been asked to start, or a restore or capture to
 	// begin, while the files Pod started.
 	if err := s.handedOver(ctx, srv, claim); err != nil {
-		return agent.Endpoint{}, err
+		return nil, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if pod.Annotations[workload.AnnotationLastUsed] != now {
@@ -458,7 +467,7 @@ func (s *Server) filesEndpoint(ctx context.Context, srv *v1alpha1.MinecraftServe
 			logf.FromContext(ctx).Error(err, "recording files Pod use")
 		}
 	}
-	return agent.EndpointFor(pod, s.Agents.Token(srv))
+	return pod, nil
 }
 
 // readyFilesPod waits for the files Pod to be ready, and replaces one that
