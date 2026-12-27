@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.12.0 · 2026-12-27
+
+Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server. Upgrade it before you apply the catalog of Server v0.9.0.
+
 - Servers can run Minecraft 1.3.1 to 1.7.10, with a catalog from Server v0.9.0 or later: Vanilla on every release, Paper on 1.7.10, and Forge on 1.5.2, 1.6 and 1.7.10. Players before 1.7 need Gateway v0.6.0 or later. Before 1.7.6 the game knows [operators and allowlisted players by name](docs/access.md#before-minecraft-176).
 - A Java world from before Minecraft 1.9 can no longer be set to an older release line, such as 1.6.4 after 1.7.10. These worlds carry no data version, so the change was accepted and the game dropped what it didn't know. 1.8.9 and 1.8.8 stay interchangeable.
 
