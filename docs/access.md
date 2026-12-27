@@ -62,6 +62,14 @@ Empty lists mean the server matches `spec.access`. No `status.access` means ther
 - **Once a minute.** The operator reads the agent every minute and writes `status.access` only when the report's content changed. `observedTime` is when it first read that content.
 - **Display only.** The agent runs beside the server's plugins and mods, so do not trust its report blindly. Entries with a UUID, name or level the API would refuse are left out and counted in `invalid`. Each list of additions holds at most 32 entries, and `moreAdded` counts the rest. Removals stop at 64 operators and 256 players, the most `spec.access` can list. If the agent could not read the files, the previous report stays.
 
+## Before Minecraft 1.7.6
+
+The game keeps names only, in `ops.txt` and `white-list.txt`.
+
+- **An operator has every permission.** Only level 4 makes a player an operator. A lower level grants nothing.
+- **Whoever has the name has the access.** If a player changes their name, remove the old entry, because another account can take the name. The agent checks an operator's name against the UUID only when the lists change.
+- `status.access` can't list a player added in game whose UUID the agent doesn't know. It counts them in `invalid`.
+
 ## Bedrock Dedicated Server
 
 Bedrock knows players by Xbox ID (XUID), so a server with `spec.software.type: Bedrock` uses `spec.bedrockAccess`. It needs QuMine Server v0.8.0 or later. An older runtime ignores it.

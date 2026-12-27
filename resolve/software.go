@@ -121,6 +121,13 @@ func checkSoftware(in Input, sw v1alpha1.Software) (v1alpha1.RuntimeStatus, stri
 			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("%s %s is older than %s, which last ran the world", sw.Type, sw.Version, last.Version))
 		}
 	}
+	// Nor has a Java world before 1.9. Releases of one line, such as 1.8.8
+	// and 1.8.9, share a format.
+	if w := in.World; w != nil && in.Applied != nil && !native && w.SoftwareType != "" && w.DataVersion == 0 {
+		if last := in.Applied.Server.Software.Version; olderGame(last, "1.9") && olderGame(releaseLine(string(sw.Version)), releaseLine(last)) {
+			return reject(v1alpha1.ServerReasonDowngradeRejected, fmt.Sprintf("%s %s is older than %s, which last ran the world", sw.Type, sw.Version, last))
+		}
+	}
 	rt, request, problem := selectBuild(in, sw, entry, same)
 	if problem != "" {
 		return reject(v1alpha1.ServerReasonVersionNotInCatalog, problem)
@@ -177,6 +184,12 @@ func selectBuild(in Input, sw v1alpha1.Software, entry *v1alpha1.RuntimeImage, s
 		return rt, "", "the catalog does not allow that build or loader version"
 	}
 	return rt, "", ""
+}
+
+// releaseLine is a release's first two numbers, such as 1.8 of 1.8.9.
+func releaseLine(version string) string {
+	parts := strings.SplitN(version, ".", 3)
+	return strings.Join(parts[:min(len(parts), 2)], ".")
 }
 
 // olderGame compares release versions by their numbers.

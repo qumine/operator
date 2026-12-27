@@ -150,7 +150,7 @@ func (s Software) JavaMajor() int {
 		patch, _ = strconv.Atoi(parts[2])
 	}
 	switch {
-	case minor < 8:
+	case minor < 3:
 		return 0
 	case minor <= 16 && s.Type == SoftwareForge:
 		return 8

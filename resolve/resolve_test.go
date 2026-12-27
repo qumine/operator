@@ -650,6 +650,34 @@ func TestFlexibleCatalog(t *testing.T) {
 	}
 }
 
+// Java worlds have no data version before 1.9, so the applied release keeps an
+// older line away from them.
+func TestUndatedWorlds(t *testing.T) {
+	in := input()
+	const image = "ghcr.io/qumine/server@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	in.Catalog.Spec.Images = nil
+	for version, data := range map[v1alpha1.GameVersion]int32{"1.6.4": 64, "1.7.10": 73, "1.8.8": 94, "1.8.9": 95} {
+		in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareVanilla, Version: version, Image: image, DataVersion: data})
+	}
+	for _, tc := range []struct {
+		from, to v1alpha1.GameVersion
+		ok       bool
+	}{{"1.7.10", "1.6.4", false}, {"1.6.4", "1.7.10", true}, {"1.8.9", "1.8.8", true}, {"1.8.9", "1.7.10", false}} {
+		in.Applied, in.World = nil, nil
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareVanilla, Version: tc.from}
+		r := Compute(in)
+		if r.Desired == nil || len(r.Violations) != 0 {
+			t.Fatalf("%s does not start: %+v", tc.from, r.Violations)
+		}
+		in.Applied, in.World = r.Desired, &v1alpha1.WorldStatus{SoftwareType: v1alpha1.SoftwareVanilla}
+		in.Server.Spec.Software.Version = tc.to
+		r = Compute(in)
+		if rejected := len(r.Violations) == 1 && r.Violations[0].Reason == v1alpha1.ServerReasonDowngradeRejected; rejected == tc.ok || !rejected && len(r.Violations) != 0 {
+			t.Errorf("%s to %s: %+v", tc.from, tc.to, r.Violations)
+		}
+	}
+}
+
 // BlueMap's version rule needs the data version, which a release newer than
 // the catalog only has after its check Job.
 func TestBlueMapVersions(t *testing.T) {
