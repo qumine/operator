@@ -9,7 +9,7 @@ npm run build
 npm run preview
 ```
 
-Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Register new pages in [guides.mjs](guides.mjs) and the [section navigation](navigation.mjs). The build copies downloads, renders Markdown, generates the search index and checks local links. The `Docs` check in [Pull Request](../.github/workflows/pull-request.yml) builds the site, and [Dev Release](../.github/workflows/dev-release.yml) deploys it from public main only.
+Edit guides in [docs](../docs/quickstart.md) or [api](../api/README.md). Register new pages in [guides.mjs](guides.mjs) and the [section navigation](navigation.mjs). The homepage is [index.md](src/content/docs/index.md) with [Hero.astro](src/components/Hero.astro), and the 404 page is [404.md](src/content/docs/404.md). The build copies downloads, renders Markdown, generates the search index and checks headings and local links. The `Docs` check in [Pull Request](../.github/workflows/pull-request.yml) builds the site, and [Dev Release](../.github/workflows/dev-release.yml) deploys it from public main only.
 
 Helm keys, types and defaults come from the [chart](../charts/operator/values.yaml). Update [the value descriptions](values.mjs) when adding or removing keys. The build rejects missing or duplicate entries. Keep publishing procedures in `docs/maintainers/`.
 

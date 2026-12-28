@@ -23,9 +23,12 @@ for (const row of rows) {
 if (flags.size) throw new Error('Undocumented controller flags: ' + [...flags].join(', '));
 
 const anchors = new Map();
+const headings = new Map();
 const links = [];
 const code = new Map();
+const text = (node) => node.value ?? (node.childNodes ?? []).map(text).join('');
 function inspect(node, page) {
+  if (node.tagName === 'h1') headings.get(page).push(text(node).trim());
   if (node.tagName === 'code' && node.childNodes.length === 1) {
     const value = node.childNodes[0].value;
     if (value) code.get(page).add(value);
@@ -49,6 +52,7 @@ for (const file of readdirSync('dist', { recursive: true })) {
   const route = file === '404.html' ? '404/' : file.replace(/index\.html$/, '');
   const page = new URL(route, site).href;
   anchors.set(page, new Set());
+  headings.set(page, []);
   code.set(page, new Set());
   inspect(parse(readFileSync('dist/' + file, 'utf8')), page);
 }
@@ -81,6 +85,10 @@ for (const file of ['README.md', 'charts/operator/README.md']) {
   for (const [href] of markdown.matchAll(/https:\/\/operator\.qumine\.io\/[^)"\s]*/g)) {
     links.push([new URL(file, site).href, href]);
   }
+}
+
+for (const [page, titles] of headings) {
+  if (titles.length !== 1 || !titles[0]) throw new Error('Expected one non-empty h1 on ' + page);
 }
 
 const missing = new Set();
