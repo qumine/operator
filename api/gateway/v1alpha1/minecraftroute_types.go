@@ -332,7 +332,8 @@ type RouteParentStatus struct {
 	gwapiv1.RouteParentStatus `json:",inline"`
 
 	// conflictedHostnames are hostnames of this route that another, older
-	// route keeps on this parent. They are not served through it.
+	// route keeps on a listener this parent selects. Without sectionName,
+	// another selected listener may still serve them.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=16
