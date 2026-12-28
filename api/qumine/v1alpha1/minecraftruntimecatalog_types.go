@@ -61,10 +61,13 @@ type MinecraftRuntimeCatalogSpec struct {
 // JavaRuntime is a digest-pinned image capable of checking an unlisted
 // selection and reporting its exact installation without starting a game.
 type JavaRuntime struct {
+	// javaMajor is the Java major version of the image. The image serves the
+	// game versions that need this Java version.
 	// +required
 	// +kubebuilder:validation:Minimum=8
 	// +kubebuilder:validation:Maximum=255
 	JavaMajor int32 `json:"javaMajor"`
+	// image reference, pinned by digest.
 	// +required
 	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:Pattern=`^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$`

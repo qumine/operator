@@ -71,7 +71,6 @@ const shared = {
   'arentRef.namespace': 'Namespace of the Gateway.',
   'arentRef.port': 'Select the listener with sectionName instead.',
   'arentRef.sectionName': 'Name of the listener. It must allow routes from the server\'s namespace.',
-  'gateway.proxyProtocol': 'V2 sends players\' real addresses, for bans and rate limits, to Paper, Purpur, Leaf and Folia from 1.18 and Pumpkin from 26.4. Other versions and software receive plain TCP.',
 };
 // The class validates its Gateway references more strictly than the shared type.
 const presence = { 'arentRef.namespace': 'required', 'arentRef.sectionName': 'required', 'arentRef.port': 'forbidden' };
@@ -80,7 +79,7 @@ const bySuffix = (map, path) => map[Object.keys(map).find(key => path.endsWith(k
 
 // Keep wildcards, flags and placeholders that Markdown would change.
 function literals(text) {
-  return text.replace(/"([^"]*)"|(?:<[\w ]+>\/?)+/g,
+  return text.replace(/"([^"]*)"|(?:<[\w ]+>\/?)+|(?<!\S)--[a-z][\w-]+/g,
     (match, quoted) => quoted === undefined || /^-|\*|--|</.test(quoted) ? '`' + (quoted ?? match) + '`' : match)
     .replace(/`[^`]*`|</g, match => match === '<' ? '&lt;' : match);
 }

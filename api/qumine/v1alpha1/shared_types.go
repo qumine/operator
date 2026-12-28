@@ -190,12 +190,14 @@ type RuntimeStatus struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z][0-9A-Za-z._+-]*$`
 	LoaderVersion string `json:"loaderVersion,omitempty"`
-	// build is the selected server build for a resolved distribution.
+	// build of the server software: the one the catalog entry names, if any, or
+	// the one a content check resolved.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z][0-9A-Za-z._+-]*$`
 	Build string `json:"build,omitempty"`
-	// installSHA256 authenticates a resolved Java installation.
+	// installSHA256 is the checksum of the installation a content check
+	// resolved. Unset for a selection taken from the catalog as it is.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
 	InstallSHA256 string `json:"installSHA256,omitempty"`
@@ -264,25 +266,30 @@ const (
 // ServerList configures the server list while Gateway cannot reach the game.
 // +kubebuilder:validation:XValidation:rule=`has(self.bedrockVersion) == has(self.bedrockProtocol)`,message="set bedrockVersion and bedrockProtocol together"
 type ServerList struct {
-	// javaIcon is a 64x64 PNG data URI for modern Java status. Invalid images are omitted.
+	// javaIcon is the server icon shown to Java 1.7 and newer while the server
+	// is unavailable: a 64x64 PNG as a data:image/png;base64, URI. The gateway
+	// leaves out an invalid image.
 	// +optional
 	// +kubebuilder:validation:MaxLength=24598
 	// +kubebuilder:validation:Pattern="^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$"
 	JavaIcon string `json:"javaIcon,omitempty"`
 
-	// javaMaxPlayers is the capacity shown in modern Java status. Set zero to override a class capacity.
+	// javaMaxPlayers is the player limit shown to Java 1.7 and newer while the
+	// server is unavailable. It does not change the game's own limit. Zero on a
+	// server overrides the class's value.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	JavaMaxPlayers *int32 `json:"javaMaxPlayers,omitempty"`
 
-	// bedrockVersion and bedrockProtocol supply the game version and protocol
-	// until the Gateway replica has a status from the backend.
+	// bedrockVersion is the game version shown to Bedrock players until the
+	// gateway replica has a status from the server. Set it together with
+	// bedrockProtocol.
 	// +optional
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:Pattern="^[0-9]+([.][0-9]+)+$"
 	BedrockVersion string `json:"bedrockVersion,omitempty"`
 
-	// bedrockProtocol is the protocol number corresponding to bedrockVersion.
+	// bedrockProtocol is the protocol number that belongs to bedrockVersion.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	BedrockProtocol int32 `json:"bedrockProtocol,omitempty"`

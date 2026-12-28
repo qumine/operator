@@ -125,8 +125,9 @@ type MinecraftServer struct {
 // +kubebuilder:validation:XValidation:rule=`self.software.type != 'Pumpkin' || !has(self.properties) || self.properties.all(p, p.name.matches('^[a-z0-9_-]+([.][a-z0-9_-]+)*$'))`,message="a Pumpkin property is a dotted pumpkin.toml key, such as networking.java.view_distance"
 // +kubebuilder:validation:XValidation:rule=`!has(self.voiceChat) || !self.voiceChat || (!(self.software.type in ['Bedrock','Pumpkin','Vanilla']) && (!has(self.ports) || self.ports.all(p, p.port != 24454 && p.port != 24455 && p.name != 'voice-reg' && p.name != 'voice-udp')))`,message="shared voice requires plugin or mod software and reserves ports 24454 and 24455"
 type MinecraftServerSpec struct {
-	// voiceChat enables the internal Simple Voice Chat relay. Requires
-	// gateway exposure, a voice listener and a compatible runtime.
+	// voiceChat lets players use Simple Voice Chat through the gateway's shared
+	// voice listener. It needs gateway exposure, the voice plugin or mod, and a
+	// runtime image with the voice probe.
 	// +optional
 	VoiceChat bool `json:"voiceChat,omitempty"`
 
@@ -145,9 +146,10 @@ type MinecraftServerSpec struct {
 	// +optional
 	EULA *EULA `json:"eula,omitempty"`
 
-	// runStrategy decides when the server runs. Defaults to Always.
-	// Automation should always set it: a server-side apply that stops
-	// carrying it resets it to Always.
+	// runStrategy decides when the server runs: Always, OnDemand (sleeps while
+	// idle and wakes as wakePolicy says, needs gateway exposure) or Stopped
+	// (keeps the data). Defaults to Always. Automation should always set it: a
+	// server-side apply that stops carrying it resets it to Always.
 	// +optional
 	// +kubebuilder:default=Always
 	RunStrategy RunStrategy `json:"runStrategy,omitempty"`
@@ -171,21 +173,22 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:default={memory: "2Gi", cpu: "1", ephemeralStorage: "2Gi"}
 	Resources *ServerResources `json:"resources,omitempty"`
 
-	// software selects the game and version in the class's runtime
-	// catalog. Several games can share an image digest. An older world
-	// data version is held back (DowngradeRejected). Vanilla may move to
-	// another Java runtime. Paper, Purpur, Leaf and Folia share a world format.
-	// Modded worlds keep their loader family. The selected loader
-	// appears in status.runtime.loaderVersion. Bedrock and Pumpkin each
-	// need their own volume format. A reset to a new world permits any
-	// software. Native Bedrock can use a Bedrock Gateway listener,
-	// a LoadBalancer or a private Service.
+	// software selects the game and version from the class's runtime catalog. A
+	// change the world cannot take is held back: software with another world
+	// format (IncompatibleSoftware) or an older version (DowngradeRejected).
+	// Vanilla worlds can move to any other Java software, Paper, Purpur, Leaf
+	// and Folia can replace each other, and modded worlds keep their loader.
+	// Bedrock and Pumpkin each have their own format. A reset to a new world
+	// accepts any software. Bedrock needs a class with a Bedrock gateway
+	// listener, a LoadBalancer Service or no exposure.
 	// +required
 	Software Software `json:"software"`
 
-	// recovery stages the matching software and content with a saved world.
-	// A new name requests one safety-backed restore. Keep the request and
-	// target unchanged until status.recovery reports a terminal result.
+	// recovery restores a world together with the software and content it ran
+	// with. Set software, addons, modpack and bedrockPacks to that selection in
+	// the same change. The operator checks the selection, takes a safety backup
+	// and then replaces the volume, once per name. Keep the request unchanged
+	// until status.recovery is Completed or Failed.
 	// +optional
 	Recovery *RecoveryRequest `json:"recovery,omitempty"`
 
@@ -207,9 +210,9 @@ type MinecraftServerSpec struct {
 	// +optional
 	Game *GameSettings `json:"game,omitempty"`
 
-	// access manages operators and the allowlist, live: listed entries are
-	// always present, entries added in game are kept, and entries removed
-	// here are removed from the server.
+	// access manages operators and the allowlist of a Java or Pumpkin server,
+	// live: listed entries are always present, entries added in game are kept,
+	// and entries removed here are removed from the server.
 	// +optional
 	Access *Access `json:"access,omitempty"`
 
@@ -247,32 +250,35 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:XValidation:rule=`self.all(a, self.exists_one(b, b.kind == a.kind && b.name.lowerAscii() == a.name.lowerAscii()))`,message="addon names must be unique per kind (case-insensitive)"
 	Addons []Addon `json:"addons,omitempty"`
 
-	// modpack installs verified files on Fabric, Quilt, Forge or NeoForge.
-	// Modrinth packs declare their loader. A self-contained ServerZip needs
-	// an explicit loaderVersion. The agent preserves edited configuration.
-	// Updates follow the software and BeforeUpdate backup policy.
+	// modpack installs a pack on Fabric, Quilt, Forge or NeoForge. A Modrinth
+	// pack names its loader version. A ServerZip must contain the server's mods
+	// and needs software.loaderVersion. Pack configuration you edited is kept. A
+	// change waits for the next start, after a backup if backups.beforeUpdate is
+	// on.
 	// +optional
 	Modpack *Modpack `json:"modpack,omitempty"`
 
-	// bedrockPacks installs and activates resource and behavior packs in
-	// the Bedrock world. Archive order is significant.
+	// bedrockPacks installs and activates resource and behavior packs on Bedrock
+	// Dedicated Server. When two packs change the same thing, the first one
+	// wins.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=16
 	BedrockPacks []BedrockPack `json:"bedrockPacks,omitempty"`
 
-	// ports are extra ports the server's software listens on beside the
-	// game port, at most 8: voice chat (UDP), a Bedrock bridge, a web map
-	// (TCP with appProtocol http, reachable through the operator's proxy).
-	// The class's exposure.ports publishes them on the gateway's address,
-	// exposure.service adds them to the server's own Service, and without
-	// exposure they are reachable from the server's namespace only
-	// (status.ports, PortsExposed). The container ports apply at the next
-	// start, like addons; the Service follows at once, and a removed port
-	// is closed at once. UDP and TCP traffic on them does not wake a
-	// sleeping server. Names and (protocol, port) pairs are unique; 25565
-	// and 8080 (the game and agent ports) are refused, and 19132 while
-	// bedrock is set.
+	// ports are extra ports the server's software listens on beside the game
+	// port, at most 8, for example for voice chat (UDP) or a web map (TCP with
+	// appProtocol http). Ports with appProtocol http are never published: the
+	// server's namespace and the operator's proxy reach them. For the others,
+	// exposure.service adds them to the server's own Service, and gateway
+	// exposure gives them a separate Service if the class sets exposure.ports.
+	// Otherwise only the server's namespace reaches them (status.ports,
+	// PortsExposed). The container ports apply at the next start, like addons;
+	// the Service follows at once, and a removed port is closed at once. Traffic
+	// on them does not wake a sleeping server. Names and (protocol, port) pairs
+	// are unique. Reserved are 25565 and 8080, 19132 for Bedrock, 8100 with
+	// blueMap, 24454 and 24455 with voiceChat, and 9090 if the operator is
+	// installed with serverMetricsNamespace.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
@@ -304,15 +310,17 @@ type MinecraftServerSpec struct {
 	// +optional
 	Bedrock *Bedrock `json:"bedrock,omitempty"`
 
-	// blueMap renders the world as a web map beside a Vanilla server, from
-	// 26.1.2. The map has no live player positions. Servers with plugins or
-	// mods install BlueMap as an addon instead. The map is served on TCP port
-	// 8100, named map, which the operator's proxy reaches like a spec.ports
-	// entry with appProtocol http. Applies at the next start.
+	// blueMap draws the world as a web map beside a Vanilla server from
+	// Minecraft 26.1.2. It needs a runtime image from Server 0.4.0 or newer. The
+	// map has no live player positions. Servers with plugins or mods install
+	// BlueMap as an addon instead. The map is served on TCP port 8100, named
+	// map, which the operator's proxy reaches like a spec.ports entry with
+	// appProtocol http. Applies at the next start.
 	// +optional
 	BlueMap *BlueMap `json:"blueMap,omitempty"`
 
-	// jvm customizes the Java virtual machine. Native runtimes ignore defaults.
+	// jvm customizes the Java virtual machine. Bedrock and Pumpkin have none and
+	// accept only the defaults.
 	// +optional
 	// +kubebuilder:default={}
 	JVM *JVM `json:"jvm,omitempty"`
@@ -355,11 +363,13 @@ type MinecraftServerSpec struct {
 	// +optional
 	WorldPolicy WorldPolicy `json:"worldPolicy,omitempty"`
 
-	// serverList overrides class defaults for unavailable Gateway responses. Omitted fields inherit the class settings.
+	// serverList sets what the gateway shows in the server list while the server
+	// is unavailable. Fields left out use the class's.
 	// +optional
 	ServerList *ServerList `json:"serverList,omitempty"`
 
-	// messages overrides unavailable Gateway text per field. For maintenance,
+	// messages are what players see while the server is unavailable (with
+	// gateway exposure). Each field set here replaces the class's.
 	// messages.stopped takes precedence over stoppedMessage.
 	// +optional
 	Messages *ClassMessages `json:"messages,omitempty"`
@@ -476,18 +486,25 @@ type Software struct {
 	// also resolve versions it does not list, for Java software and Pumpkin.
 	// +required
 	Version GameVersion `json:"version"`
-	// loaderVersion selects an exact build. By default a modpack's
-	// requirement takes precedence over the catalog default.
+	// loaderVersion is the exact version of the Fabric, Quilt, Forge or NeoForge
+	// loader. When omitted, a Modrinth pack's own version applies, then the
+	// catalog's. For a game version the catalog does not list, the runtime image
+	// picks one. A version other than the catalog's needs a catalog with
+	// javaRuntimes.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z][0-9A-Za-z._+-]*$`
 	LoaderVersion string `json:"loaderVersion,omitempty"`
-	// build selects a specific upstream Paper-family build.
+	// build is the exact Paper, Purpur, Leaf or Folia build, and needs a catalog
+	// with javaRuntimes. When omitted, the catalog's build applies. For a game
+	// version the catalog does not list, the runtime image picks the newest
+	// stable build, except for Purpur, which needs build and buildSHA256.
 	// +optional
 	// +kubebuilder:validation:MaxLength=16
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*$`
 	Build string `json:"build,omitempty"`
-	// buildSHA256 authenticates a Purpur build outside the bundled defaults.
+	// buildSHA256 is the SHA-256 of the Purpur server JAR, from a source you
+	// trust. A Purpur build that the runtime image does not bundle needs it.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
 	BuildSHA256 string `json:"buildSHA256,omitempty"`
@@ -707,14 +724,15 @@ type ServerProperty struct {
 // Addon is a plugin, mod or datapack.
 // +kubebuilder:validation:XValidation:rule=`self.kind != 'Mod' || self.name == self.name.lowerAscii()`,message="mod names must be lower case"
 type Addon struct {
-	// name identifies the addon and is used as its file name stem.
+	// name identifies the addon and is its file name without the extension.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][A-Za-z0-9._-]*$`
 	Name string `json:"name"`
 
-	// kind of the addon.
+	// kind decides where the addon is installed: Plugin in plugins/, Mod in
+	// mods/ and Datapack in the world's datapacks/.
 	// +required
 	Kind AddonKind `json:"kind"`
 
@@ -915,7 +933,9 @@ type BlueMap struct {
 // Omit both fields to use the server image's verified default.
 // +kubebuilder:validation:XValidation:rule="has(self.geyserURL) == has(self.geyserChecksum)",message="set geyserURL and geyserChecksum together"
 type Bedrock struct {
-	// geyserURL names a specific standalone build from GeyserMC.
+	// geyserURL downloads this Geyser Standalone build from GeyserMC instead of
+	// the runtime image's default. Only for Java servers, and only together with
+	// geyserChecksum.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^https://download[.]geysermc[.]org/v2/projects/geyser/versions/[0-9][0-9A-Za-z._+-]{0,63}/builds/[1-9][0-9]{0,9}/downloads/standalone$`
 	GeyserURL string `json:"geyserURL,omitempty"`
@@ -972,7 +992,8 @@ type JVM struct {
 	// +kubebuilder:validation:Maximum=90
 	HeapPercentage int32 `json:"heapPercentage,omitempty"`
 
-	// garbageCollector selects the garbage collector. Defaults to G1.
+	// garbageCollector selects the garbage collector. G1 suits most servers. ZGC
+	// has shorter pauses but uses more memory and CPU. Defaults to G1.
 	// +optional
 	// +kubebuilder:default=G1
 	GarbageCollector GarbageCollector `json:"garbageCollector,omitempty"`
@@ -989,10 +1010,10 @@ type JVM struct {
 // Storage customizes the data volume.
 type Storage struct {
 	// size of the data volume. Defaults to 10Gi. Volumes only grow (the
-	// StorageClass must allow expansion): a size below the volume's current
-	// size is held back (StorageShrinkRejected), so a size that was never
-	// applied can still be corrected. Backups of the server are capped at
-	// this size.
+	// StorageClass must allow expansion): a size below the volume's current size
+	// is held back (StorageShrinkRejected), so a size that was never applied can
+	// still be corrected. A backup to an object store cannot be larger than the
+	// volume.
 	// +optional
 	// +kubebuilder:default="10Gi"
 	// +kubebuilder:validation:XIntOrString
@@ -1022,9 +1043,9 @@ type BackupPolicy struct {
 	Keep *int32 `json:"keep,omitempty"`
 
 	// beforeUpdate takes a backup before changes to software, game version,
-	// loader, addons, modpack or Bedrock packs, provided the class supports backups.
-	// Rebuilding an image with the same selection does not trigger a backup.
-	// Defaults to true.
+	// build, loader, addons, modpack or Bedrock packs, provided the class
+	// supports backups. Rebuilding an image with the same selection does not
+	// trigger a backup. Defaults to true.
 	// +optional
 	// +kubebuilder:default=true
 	BeforeUpdate *bool `json:"beforeUpdate,omitempty"`
@@ -1059,10 +1080,12 @@ type RecoveryRequest struct {
 	// name uniquely identifies this attempt and its MinecraftRestore.
 	// +required
 	Name ObjectName `json:"name"`
-	// backup must match both the server UID and the proposed content.
+	// backup is the completed backup to restore. It must be of this server, and
+	// the spec must select the software and content recorded in it.
 	// +optional
 	Backup *LocalBackupReference `json:"backup,omitempty"`
-	// newWorld checks the proposed content before replacing the world.
+	// newWorld starts a new world with the selected software and content instead
+	// of restoring a backup.
 	// +optional
 	NewWorld bool `json:"newWorld,omitempty"`
 }

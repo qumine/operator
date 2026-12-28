@@ -86,9 +86,9 @@ spec:
             properties:
               access:
                 description: |-
-                  access manages operators and the allowlist, live: listed entries are
-                  always present, entries added in game are kept, and entries removed
-                  here are removed from the server.
+                  access manages operators and the allowlist of a Java or Pumpkin server,
+                  live: listed entries are always present, entries added in game are kept,
+                  and entries removed here are removed from the server.
                 properties:
                   allowlist:
                     description: allowlist restricts who may join.
@@ -210,15 +210,17 @@ spec:
                       pattern: ^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$
                       type: string
                     kind:
-                      description: kind of the addon.
+                      description: |-
+                        kind decides where the addon is installed: Plugin in plugins/, Mod in
+                        mods/ and Datapack in the world's datapacks/.
                       enum:
                       - Plugin
                       - Datapack
                       - Mod
                       type: string
                     name:
-                      description: name identifies the addon and is used as its file
-                        name stem.
+                      description: name identifies the addon and is its file name
+                        without the extension.
                       maxLength: 64
                       minLength: 1
                       pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
@@ -264,9 +266,9 @@ spec:
                     default: true
                     description: |-
                       beforeUpdate takes a backup before changes to software, game version,
-                      loader, addons, modpack or Bedrock packs, provided the class supports backups.
-                      Rebuilding an image with the same selection does not trigger a backup.
-                      Defaults to true.
+                      build, loader, addons, modpack or Bedrock packs, provided the class
+                      supports backups. Rebuilding an image with the same selection does not
+                      trigger a backup. Defaults to true.
                     type: boolean
                   finalBackup:
                     default: true
@@ -316,8 +318,10 @@ spec:
                     pattern: ^sha256:[0-9a-f]{64}$
                     type: string
                   geyserURL:
-                    description: geyserURL names a specific standalone build from
-                      GeyserMC.
+                    description: |-
+                      geyserURL downloads this Geyser Standalone build from GeyserMC instead of
+                      the runtime image's default. Only for Java servers, and only together with
+                      geyserChecksum.
                     pattern: ^https://download[.]geysermc[.]org/v2/projects/geyser/versions/[0-9][0-9A-Za-z._+-]{0,63}/builds/[1-9][0-9]{0,9}/downloads/standalone$
                     type: string
                 type: object
@@ -408,8 +412,9 @@ spec:
                 type: object
               bedrockPacks:
                 description: |-
-                  bedrockPacks installs and activates resource and behavior packs in
-                  the Bedrock world. Archive order is significant.
+                  bedrockPacks installs and activates resource and behavior packs on Bedrock
+                  Dedicated Server. When two packs change the same thing, the first one
+                  wins.
                 items:
                   description: BedrockPack is a checksum-pinned .mcpack, .mcaddon
                     or ZIP archive.
@@ -439,11 +444,12 @@ spec:
                 x-kubernetes-list-type: atomic
               blueMap:
                 description: |-
-                  blueMap renders the world as a web map beside a Vanilla server, from
-                  26.1.2. The map has no live player positions. Servers with plugins or
-                  mods install BlueMap as an addon instead. The map is served on TCP port
-                  8100, named map, which the operator's proxy reaches like a spec.ports
-                  entry with appProtocol http. Applies at the next start.
+                  blueMap draws the world as a web map beside a Vanilla server from
+                  Minecraft 26.1.2. It needs a runtime image from Server 0.4.0 or newer. The
+                  map has no live player positions. Servers with plugins or mods install
+                  BlueMap as an addon instead. The map is served on TCP port 8100, named
+                  map, which the operator's proxy reaches like a spec.ports entry with
+                  appProtocol http. Applies at the next start.
                 properties:
                   acceptDownload:
                     description: |-
@@ -764,13 +770,15 @@ spec:
                   rule: duration(self) >= duration('5m') && duration(self) <= duration('168h')
               jvm:
                 default: {}
-                description: jvm customizes the Java virtual machine. Native runtimes
-                  ignore defaults.
+                description: |-
+                  jvm customizes the Java virtual machine. Bedrock and Pumpkin have none and
+                  accept only the defaults.
                 properties:
                   garbageCollector:
                     default: G1
-                    description: garbageCollector selects the garbage collector. Defaults
-                      to G1.
+                    description: |-
+                      garbageCollector selects the garbage collector. G1 suits most servers. ZGC
+                      has shorter pauses but uses more memory and CPU. Defaults to G1.
                     enum:
                     - G1
                     - ZGC
@@ -833,7 +841,8 @@ spec:
                 type: object
               messages:
                 description: |-
-                  messages overrides unavailable Gateway text per field. For maintenance,
+                  messages are what players see while the server is unavailable (with
+                  gateway exposure). Each field set here replaces the class's.
                   messages.stopped takes precedence over stoppedMessage.
                 properties:
                   failed:
@@ -859,8 +868,9 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   provisioning:
-                    description: provisioning is shown before the first container
-                      start.
+                    description: |-
+                      provisioning is shown until the server container starts, for example while
+                      the Pod waits for a node or its image.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -905,8 +915,8 @@ spec:
                     type: object
                   sleeping:
                     description: |-
-                      sleeping is shown while an OnDemand server sleeps. Joining wakes it,
-                      unless its wakePolicy is OnRequest.
+                      sleeping is shown while an OnDemand server sleeps or goes to sleep.
+                      Joining wakes it, unless its wakePolicy is OnRequest.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -975,7 +985,8 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   updating:
-                    description: updating is shown during a server update.
+                    description: updating is shown while an update is checked, backed
+                      up or rolled out.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -999,10 +1010,11 @@ spec:
                 type: object
               modpack:
                 description: |-
-                  modpack installs verified files on Fabric, Quilt, Forge or NeoForge.
-                  Modrinth packs declare their loader. A self-contained ServerZip needs
-                  an explicit loaderVersion. The agent preserves edited configuration.
-                  Updates follow the software and BeforeUpdate backup policy.
+                  modpack installs a pack on Fabric, Quilt, Forge or NeoForge. A Modrinth
+                  pack names its loader version. A ServerZip must contain the server's mods
+                  and needs software.loaderVersion. Pack configuration you edited is kept. A
+                  change waits for the next start, after a backup if backups.beforeUpdate is
+                  on.
                 properties:
                   checksum:
                     description: checksum pins the entire archive.
@@ -1064,18 +1076,19 @@ spec:
                   rule: '!has(self.file) || (has(self.format) && self.format == ''ServerZip'')'
               ports:
                 description: |-
-                  ports are extra ports the server's software listens on beside the
-                  game port, at most 8: voice chat (UDP), a Bedrock bridge, a web map
-                  (TCP with appProtocol http, reachable through the operator's proxy).
-                  The class's exposure.ports publishes them on the gateway's address,
-                  exposure.service adds them to the server's own Service, and without
-                  exposure they are reachable from the server's namespace only
-                  (status.ports, PortsExposed). The container ports apply at the next
-                  start, like addons; the Service follows at once, and a removed port
-                  is closed at once. UDP and TCP traffic on them does not wake a
-                  sleeping server. Names and (protocol, port) pairs are unique; 25565
-                  and 8080 (the game and agent ports) are refused, and 19132 while
-                  bedrock is set.
+                  ports are extra ports the server's software listens on beside the game
+                  port, at most 8, for example for voice chat (UDP) or a web map (TCP with
+                  appProtocol http). Ports with appProtocol http are never published: the
+                  server's namespace and the operator's proxy reach them. For the others,
+                  exposure.service adds them to the server's own Service, and gateway
+                  exposure gives them a separate Service if the class sets exposure.ports.
+                  Otherwise only the server's namespace reaches them (status.ports,
+                  PortsExposed). The container ports apply at the next start, like addons;
+                  the Service follows at once, and a removed port is closed at once. Traffic
+                  on them does not wake a sleeping server. Names and (protocol, port) pairs
+                  are unique. Reserved are 25565 and 8080, 19132 for Bedrock, 8100 with
+                  blueMap, 24454 and 24455 with voiceChat, and 9090 if the operator is
+                  installed with serverMetricsNamespace.
                 items:
                   description: ServerPort is an extra port the server's software listens
                     on.
@@ -1189,13 +1202,16 @@ spec:
                 x-kubernetes-list-type: map
               recovery:
                 description: |-
-                  recovery stages the matching software and content with a saved world.
-                  A new name requests one safety-backed restore. Keep the request and
-                  target unchanged until status.recovery reports a terminal result.
+                  recovery restores a world together with the software and content it ran
+                  with. Set software, addons, modpack and bedrockPacks to that selection in
+                  the same change. The operator checks the selection, takes a safety backup
+                  and then replaces the volume, once per name. Keep the request unchanged
+                  until status.recovery is Completed or Failed.
                 properties:
                   backup:
-                    description: backup must match both the server UID and the proposed
-                      content.
+                    description: |-
+                      backup is the completed backup to restore. It must be of this server, and
+                      the spec must select the software and content recorded in it.
                     properties:
                       name:
                         description: name of the MinecraftBackup.
@@ -1222,8 +1238,9 @@ spec:
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   newWorld:
-                    description: newWorld checks the proposed content before replacing
-                      the world.
+                    description: |-
+                      newWorld starts a new world with the selected software and content instead
+                      of restoring a backup.
                     type: boolean
                 required:
                 - name
@@ -1310,40 +1327,47 @@ spec:
               runStrategy:
                 default: Always
                 description: |-
-                  runStrategy decides when the server runs. Defaults to Always.
-                  Automation should always set it: a server-side apply that stops
-                  carrying it resets it to Always.
+                  runStrategy decides when the server runs: Always, OnDemand (sleeps while
+                  idle and wakes as wakePolicy says, needs gateway exposure) or Stopped
+                  (keeps the data). Defaults to Always. Automation should always set it: a
+                  server-side apply that stops carrying it resets it to Always.
                 enum:
                 - Always
                 - OnDemand
                 - Stopped
                 type: string
               serverList:
-                description: serverList overrides class defaults for unavailable Gateway
-                  responses. Omitted fields inherit the class settings.
+                description: |-
+                  serverList sets what the gateway shows in the server list while the server
+                  is unavailable. Fields left out use the class's.
                 properties:
                   bedrockProtocol:
-                    description: bedrockProtocol is the protocol number corresponding
+                    description: bedrockProtocol is the protocol number that belongs
                       to bedrockVersion.
                     format: int32
                     minimum: 1
                     type: integer
                   bedrockVersion:
                     description: |-
-                      bedrockVersion and bedrockProtocol supply the game version and protocol
-                      until the Gateway replica has a status from the backend.
+                      bedrockVersion is the game version shown to Bedrock players until the
+                      gateway replica has a status from the server. Set it together with
+                      bedrockProtocol.
                     maxLength: 32
                     pattern: ^[0-9]+([.][0-9]+)+$
                     type: string
                   javaIcon:
-                    description: javaIcon is a 64x64 PNG data URI for modern Java
-                      status. Invalid images are omitted.
+                    description: |-
+                      javaIcon is the server icon shown to Java 1.7 and newer while the server
+                      is unavailable: a 64x64 PNG as a data:image/png;base64, URI. The gateway
+                      leaves out an invalid image.
                     maxLength: 24598
                     pattern: ^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$
                     type: string
                   javaMaxPlayers:
-                    description: javaMaxPlayers is the capacity shown in modern Java
-                      status. Set zero to override a class capacity.
+                    description: |-
+                      javaMaxPlayers is the player limit shown to Java 1.7 and newer while the
+                      server is unavailable. It does not change the game's own limit. Zero on a
+                      server overrides the class's value.
                     format: int32
                     minimum: 0
                     type: integer
@@ -1368,30 +1392,37 @@ spec:
                 type: string
               software:
                 description: |-
-                  software selects the game and version in the class's runtime
-                  catalog. Several games can share an image digest. An older world
-                  data version is held back (DowngradeRejected). Vanilla may move to
-                  another Java runtime. Paper, Purpur, Leaf and Folia share a world format.
-                  Modded worlds keep their loader family. The selected loader
-                  appears in status.runtime.loaderVersion. Bedrock and Pumpkin each
-                  need their own volume format. A reset to a new world permits any
-                  software. Native Bedrock can use a Bedrock Gateway listener,
-                  a LoadBalancer or a private Service.
+                  software selects the game and version from the class's runtime catalog. A
+                  change the world cannot take is held back: software with another world
+                  format (IncompatibleSoftware) or an older version (DowngradeRejected).
+                  Vanilla worlds can move to any other Java software, Paper, Purpur, Leaf
+                  and Folia can replace each other, and modded worlds keep their loader.
+                  Bedrock and Pumpkin each have their own format. A reset to a new world
+                  accepts any software. Bedrock needs a class with a Bedrock gateway
+                  listener, a LoadBalancer Service or no exposure.
                 properties:
                   build:
-                    description: build selects a specific upstream Paper-family build.
+                    description: |-
+                      build is the exact Paper, Purpur, Leaf or Folia build, and needs a catalog
+                      with javaRuntimes. When omitted, the catalog's build applies. For a game
+                      version the catalog does not list, the runtime image picks the newest
+                      stable build, except for Purpur, which needs build and buildSHA256.
                     maxLength: 16
                     pattern: ^[1-9][0-9]*$
                     type: string
                   buildSHA256:
-                    description: buildSHA256 authenticates a Purpur build outside
-                      the bundled defaults.
+                    description: |-
+                      buildSHA256 is the SHA-256 of the Purpur server JAR, from a source you
+                      trust. A Purpur build that the runtime image does not bundle needs it.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                   loaderVersion:
                     description: |-
-                      loaderVersion selects an exact build. By default a modpack's
-                      requirement takes precedence over the catalog default.
+                      loaderVersion is the exact version of the Fabric, Quilt, Forge or NeoForge
+                      loader. When omitted, a Modrinth pack's own version applies, then the
+                      catalog's. For a game version the catalog does not list, the runtime image
+                      picks one. A version other than the catalog's needs a catalog with
+                      javaRuntimes.
                     maxLength: 64
                     pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
                     type: string
@@ -1477,10 +1508,10 @@ spec:
                     default: 10Gi
                     description: |-
                       size of the data volume. Defaults to 10Gi. Volumes only grow (the
-                      StorageClass must allow expansion): a size below the volume's current
-                      size is held back (StorageShrinkRejected), so a size that was never
-                      applied can still be corrected. Backups of the server are capped at
-                      this size.
+                      StorageClass must allow expansion): a size below the volume's current size
+                      is held back (StorageShrinkRejected), so a size that was never applied can
+                      still be corrected. A backup to an object store cannot be larger than the
+                      volume.
                     maxLength: 32
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -1499,8 +1530,9 @@ spec:
                 type: string
               voiceChat:
                 description: |-
-                  voiceChat enables the internal Simple Voice Chat relay. Requires
-                  gateway exposure, a voice listener and a compatible runtime.
+                  voiceChat lets players use Simple Voice Chat through the gateway's shared
+                  voice listener. It needs gateway exposure, the voice plugin or mod, and a
+                  runtime image with the voice probe.
                 type: boolean
               wakePolicy:
                 description: |-
@@ -1816,12 +1848,13 @@ spec:
                 type: object
               addresses:
                 description: |-
-                  addresses players can join with. With gateway exposure: each hostname
-                  the gateway serves for this server, with the port of every listener it
-                  is attached to (hostnames that lost a conflict are left out). With a
-                  LoadBalancer Service: each load balancer address with the game port.
-                  Empty for NodePort Services (the Routable condition names the node
-                  port) and without exposure.
+                  addresses players can join with. With gateway exposure: each hostname the
+                  gateway serves for this server, with the port of the class's Java
+                  listener, or of its Bedrock listener for Bedrock Dedicated Server
+                  (hostnames that lost a conflict are left out). With a LoadBalancer
+                  Service: each load balancer address with the game port. Empty for NodePort
+                  Services (the Routable condition names the node port) and without
+                  exposure.
                 items:
                   description: ServerAddress is an address players can join with.
                   properties:
@@ -1972,12 +2005,11 @@ spec:
                 type: object
               bedrockAddresses:
                 description: |-
-                  bedrockAddresses lists the dedicated server's addresses or the
-                  optional Bedrock endpoints of a Java server with spec.bedrock.
-                  With gateway exposure this includes each hostname the
-                  gateway serves for this server with the port of the Bedrock listener.
-                  With a LoadBalancer Service: each load balancer address with port
-                  19132. Bedrock clients take the hostname and port separately.
+                  bedrockAddresses are addresses Bedrock players can join with, for Bedrock
+                  Dedicated Server and for servers with spec.bedrock. With gateway exposure:
+                  each hostname the gateway serves for this server, with the port of the
+                  Bedrock listener. With a LoadBalancer Service: each load balancer address
+                  with port 19132. Bedrock clients take the hostname and port separately.
                 items:
                   description: ServerAddress is an address players can join with.
                   properties:
@@ -2008,20 +2040,23 @@ spec:
                 x-kubernetes-list-type: map
               checkedRuntime:
                 description: |-
-                  checkedRuntime caches the successful, volume-free check of an exact
-                  Java selection. runtime remains the last applied selection.
+                  checkedRuntime is the last runtime that a content check resolved for a
+                  selection the catalog does not list exactly. The check never touches the
+                  world. runtime is the one that was applied.
                 properties:
                   request:
+                    description: |-
+                      request is a hash of the image, software, modpack and addons that were
+                      checked. The result is reused while it matches.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                   runtime:
-                    description: |-
-                      RuntimeStatus records the runtime a server, backup or restore was resolved
-                      to. Image is always digest-pinned so restarts are reproducible.
+                    description: runtime is the exact runtime the check resolved.
                     properties:
                       build:
-                        description: build is the selected server build for a resolved
-                          distribution.
+                        description: |-
+                          build of the server software: the one the catalog entry names, if any, or
+                          the one a content check resolved.
                         maxLength: 64
                         pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
                         type: string
@@ -2038,7 +2073,9 @@ spec:
                         pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
                         type: string
                       installSHA256:
-                        description: installSHA256 authenticates a resolved Java installation.
+                        description: |-
+                          installSHA256 is the checksum of the installation a content check
+                          resolved. Unset for a selection taken from the catalog as it is.
                         pattern: ^[0-9a-f]{64}$
                         type: string
                       loaderVersion:
@@ -2317,12 +2354,11 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               recovery:
-                description: recovery records the most recent staged version and world
-                  restore.
+                description: recovery is the progress of the latest spec.recovery
+                  request.
                 properties:
                   backup:
-                    description: LocalBackupReference references a MinecraftBackup
-                      in the same namespace.
+                    description: backup the request asked for. Unset for a new world.
                     properties:
                       name:
                         description: name of the MinecraftBackup.
@@ -2344,24 +2380,22 @@ spec:
                     type: object
                   checkedSelection:
                     description: |-
-                      checkedSelection is the server controller's receipt for the verified
-                      local ZIP source and selection before it creates a restore.
+                      checkedSelection records that the operator checked the local server ZIP
+                      and the selection before it created the restore.
                     pattern: ^[a-f0-9]{64}$
                     type: string
                   message:
+                    description: message explains the phase, for people.
                     maxLength: 1024
                     type: string
                   name:
-                    description: ObjectName is the name of a Kubernetes object (RFC
-                      1123 subdomain).
+                    description: name of the request, from spec.recovery.name.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   phase:
-                    description: |-
-                      OperationPhase is the coarse state of a one-shot operation such as a backup
-                      or a restore. Conditions carry the details.
+                    description: phase of the recovery.
                     enum:
                     - Pending
                     - Running
@@ -2376,8 +2410,9 @@ spec:
                 description: runtime the server currently runs, or ran last.
                 properties:
                   build:
-                    description: build is the selected server build for a resolved
-                      distribution.
+                    description: |-
+                      build of the server software: the one the catalog entry names, if any, or
+                      the one a content check resolved.
                     maxLength: 64
                     pattern: ^[0-9A-Za-z][0-9A-Za-z._+-]*$
                     type: string
@@ -2394,7 +2429,9 @@ spec:
                     pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
                     type: string
                   installSHA256:
-                    description: installSHA256 authenticates a resolved Java installation.
+                    description: |-
+                      installSHA256 is the checksum of the installation a content check
+                      resolved. Unset for a selection taken from the catalog as it is.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                   loaderVersion:
@@ -2505,19 +2542,19 @@ spec:
                 x-kubernetes-list-type: map
               upgrade:
                 description: |-
-                  upgrade is the safety point for a replacement that has not yet
-                  accepted players. An unrelated failure must not suggest this backup.
+                  upgrade names the backup to go back to while an update has not accepted
+                  players yet. It is removed once the server is ready, so a later failure
+                  does not point to it.
                 properties:
                   attemptedContentSHA256:
                     description: |-
-                      attemptedContentSHA256 identifies a replacement that started touching
-                      files but has not yet accepted players. An offline capture of those
-                      files must not advertise the previous working version.
+                      attemptedContentSHA256 is the fingerprint of the updated content, set once
+                      the update has started on the world without accepting players. A backup
+                      taken from the stopped volume then is marked unready.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                   backup:
-                    description: LocalBackupReference references a MinecraftBackup
-                      in the same namespace.
+                    description: backup is the backup taken before the update.
                     properties:
                       name:
                         description: name of the MinecraftBackup.
@@ -2538,6 +2575,9 @@ spec:
                     - uid
                     type: object
                   targetHash:
+                    description: |-
+                      targetHash is a hash of the updated runtime and content the backup belongs
+                      to.
                     maxLength: 64
                     type: string
                 required:

@@ -49,8 +49,9 @@ type MinecraftRestore struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.resetDimension) || (has(self.source.backup) && self.safetyBackup && !has(self.expectedSelection))`,message="terrain reset requires a backup source and safety backup outside version recovery"
 // +kubebuilder:validation:XValidation:rule=`!has(self.expectedPackImportClaim) || has(self.expectedSelection)`,message="expectedPackImportClaim requires expectedSelection"
 type MinecraftRestoreSpec struct {
-	// resetDimension regenerates terrain, entities and points of interest
-	// in one dimension of a restored Java archive. The saved copy is unchanged.
+	// resetDimension regenerates the terrain, entities and points of interest of
+	// the Nether or the End while it restores a Java backup from an object
+	// store. The backup itself is unchanged.
 	// +optional
 	// +kubebuilder:validation:Enum=nether;end
 	ResetDimension string `json:"resetDimension,omitempty"`
@@ -71,14 +72,16 @@ type MinecraftRestoreSpec struct {
 	// +required
 	Source DataSource `json:"source"`
 
-	// expectedSelection is set by spec.recovery. The controller rechecks the
-	// authorized runtime and managed content immediately before commitment.
+	// expectedSelection is set by the operator for spec.recovery of a server.
+	// The restore fails if the server's software and content no longer match it.
+	// Leave it out of your own restores.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
 	ExpectedSelection string `json:"expectedSelection,omitempty"`
 
-	// expectedPackImportClaim pins the class-selected ZIP source verified
-	// before recovery. It is independent of the saved content identity.
+	// expectedPackImportClaim is set by the operator for a recovery with a local
+	// server ZIP. The restore fails if the class names another claim by then.
+	// Leave it out of your own restores.
 	// +optional
 	ExpectedPackImportClaim ObjectName `json:"expectedPackImportClaim,omitempty"`
 

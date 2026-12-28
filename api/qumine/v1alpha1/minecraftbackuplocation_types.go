@@ -14,8 +14,10 @@ import (
 //
 // Only the operator and its Jobs in its own namespace read the credentials;
 // whatever touches a server's data gets pre-signed URLs for a single object.
-// The store must support pre-signed URLs and server-side copy. Once a day the operator deletes archives that no MinecraftBackup
-// references and whose expiry has passed.
+// The store must support multipart uploads, pre-signed URLs and server-side
+// copy. Once a day the operator deletes archives that no MinecraftBackup in
+// this cluster references and whose expiry has passed, so never share a
+// bucket and prefix between operator installations.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -42,8 +44,10 @@ type MinecraftBackupLocation struct {
 // +kubebuilder:validation:XValidation:rule=`(self.method == 'ObjectStore') == has(self.objectStore)`,message="objectStore must be set if and only if method is ObjectStore"
 // +kubebuilder:validation:XValidation:rule=`self.method == 'VolumeSnapshot' || !has(self.volumeSnapshotClassName)`,message="volumeSnapshotClassName is only valid for method VolumeSnapshot"
 type MinecraftBackupLocationSpec struct {
-	// method of storing backups. It is immutable, because the backups stored
-	// in a location record its method.
+	// method is how backups are stored: ObjectStore archives them in an
+	// S3-compatible bucket, and VolumeSnapshot takes CSI snapshots, which stay
+	// in the cluster's storage. It is immutable, because the backups stored in a
+	// location record its method.
 	// +required
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf`,message="method is immutable"
 	Method BackupMethod `json:"method"`
@@ -74,7 +78,8 @@ type MinecraftBackupLocationSpec struct {
 type ObjectStoreLocation struct {
 	// endpoint of the S3-compatible API. When omitted, AWS S3 is used.
 	// Pre-signed URLs point at it, so server Pods must reach it: under the
-	// Internet egress policy, through a public address.
+	// Internet egress policy, through a public address or one the operator's
+	// --egress-allow-cidrs permits.
 	// +optional
 	Endpoint HTTPSURL `json:"endpoint,omitempty"`
 
@@ -99,7 +104,8 @@ type ObjectStoreLocation struct {
 
 	// prefix of the object keys of new backups, without a trailing slash and
 	// without "." or ".." segments. Backups record their complete key, so
-	// changing the prefix only affects new backups.
+	// changing the prefix only affects new backups. Never share a bucket and
+	// prefix between operator installations: each deletes the other's archives.
 	// +optional
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9!_.*'()-]+(/[A-Za-z0-9!_.*'()-]+)*$`
