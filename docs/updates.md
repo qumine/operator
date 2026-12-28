@@ -24,7 +24,7 @@ List up to eight extra TCP or UDP listeners of your [plugins or mods](addons.md)
 | Other ports with Gateway and class `exposure.ports` | The `<server>-ports` LoadBalancer (default) or NodePort Service |
 | Other ports without a publishing rule | Server namespace only |
 
-Names are unique lowercase DNS labels of up to 15 characters without `--`. Protocol and port pairs are unique and in 1024–65535. The game and agent use 25565 and 8080, and native Bedrock or `spec.bedrock` uses 19132. [Voice](voice.md) and [metrics](helm.md#game-pod-metrics) reserve ports too.
+Names are unique lowercase DNS labels of up to 15 characters without `--`. Protocol and port pairs are unique and in 1024–65535. 25565 and 8080 are reserved for the game and agent, and 19132 with native Bedrock or `spec.bedrock`. [Voice](voice.md) and [metrics](helm.md#game-pod-metrics) reserve ports too.
 
 Check `PortsExposed` and `status.ports` for the result. An empty address on a NodePort means any reachable node. The operator tries the requested number when it lies in 30000–32767.
 

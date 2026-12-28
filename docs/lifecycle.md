@@ -31,7 +31,7 @@ kubectl -n default patch minecraftserver survival --type=merge -p "{\"spec\":{\"
 
 Idle sleep needs fresh Gateway activity reports. A positive player count from the current game session also keeps the server awake for two minutes after each successful poll, which protects players who connect directly. A zero, missing or stale count leaves the decision to the Gateway idle timer, so sleep can start as soon as the count drops if the timer has already expired.
 
-If a player joins while the server drains for idle sleep and it is still ready and scaled up, the operator cancels the drain and restarts the idle timeout. Joins cannot cancel a requested sleep or an in-game `/stop`. A requested sleep can disconnect players, and it waits for a backup the agent is capturing.
+If Gateway reports a join while the server drains for idle sleep and it is still ready and scaled up, the operator cancels the drain and restarts the idle timeout. Joins cannot cancel a requested sleep or an in-game `/stop`. A requested sleep can disconnect players, and it waits for a backup the agent is capturing.
 
 ```sh
 kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"runStrategy":"OnDemand","idleTimeout":"10m"}}'

@@ -2,11 +2,11 @@
 
 Choose downloads that match your [runtime](software.md) and version, from sources you trust. Plugins and mods can read world data and run code. Keep a [backup](restore.md) and the previous manifest.
 
-The URLs and checksums below are placeholders. Compare the publisher's hash with `shasum -a 256 filename.jar` and write it as `sha256:` or `sha512:` followed by lowercase hex.
+The URLs and checksums below are placeholders. Compare the publisher's checksum with `shasum -a 256 filename.jar` or `shasum -a 512 filename.jar`, then write it in lowercase after `sha256:` or `sha512:`.
 
 ## Install a plugin
 
-Merge this fragment into a Paper server manifest. When you patch an array, include its existing entries. Each `name` becomes the file name. For a map in the browser, follow the [BlueMap guide](bluemap.md).
+Merge this fragment into a Paper server manifest. When you patch an array, include its existing entries. Each `name` is the file name without `.jar` or `.zip`. For a map in the browser, follow the [BlueMap guide](bluemap.md).
 
 | `kind` | Use it for |
 | --- | --- |

@@ -4,7 +4,7 @@ The proxy serves one server's console, logs, stats, files and HTTP ports, and ba
 
 ## Read one server’s stats
 
-This example reads the stats of the running [quickstart](quickstart.md) world with a ServiceAccount that can do nothing else. You need permission to read the CA, forward the Service, issue a token and create and bind this Role. Save it as `stats-reader.yaml` and check that the names are free.
+This example grants a ServiceAccount permission to read the stats of the running [quickstart](quickstart.md) server, `default/survival`. A Role only adds permissions, so [check what else the account can do](#effective-access). You need permission to read the CA, forward the Service, issue a token and create and bind this Role. Save it as `stats-reader.yaml` and check that the names are free.
 
 ```yaml
 apiVersion: v1

@@ -11,12 +11,12 @@ The generated pages list every field:
 - [MinecraftServer](https://operator.qumine.io/docs/minecraftserver/) · [MinecraftServerClass](https://operator.qumine.io/docs/minecraftserverclass/) · [MinecraftRuntimeCatalog](https://operator.qumine.io/docs/minecraftruntimecatalog/)
 - [MinecraftBackupLocation](https://operator.qumine.io/docs/minecraftbackuplocation/) · [MinecraftBackup](https://operator.qumine.io/docs/minecraftbackup/) · [MinecraftRestore](https://operator.qumine.io/docs/minecraftrestore/)
 
-These fields have their own guides. Those under `spec.exposure` and `spec.backups.liveBackupTimeout` belong to the class. `spec.messages` and `spec.serverList` work on both, and the server overrides the class field by field.
+These fields have their own guides. They belong to `MinecraftServer`, except `spec.exposure.gateway` and `spec.backups.liveBackupTimeout`, which belong to `MinecraftServerClass`. `spec.messages` and `spec.serverList` work on both, and the server overrides the class field by field.
 
 | Field | Purpose | Needs |
 | --- | --- | --- |
 | `spec.access` | [Operators and allowlist](access.md) on Java and Pumpkin | |
-| `spec.bedrockAccess` | [The same](access.md#bedrock-dedicated-server) on Bedrock Dedicated Server | Server v0.8.0 |
+| `spec.bedrockAccess` | [Operators and allowlist](access.md#bedrock-dedicated-server) on Bedrock Dedicated Server | Server v0.8.0 |
 | `spec.bedrock` | [Geyser](bedrock.md#check-geyser) or [Pumpkin's Bedrock listener](bedrock.md#pumpkin). Reports `BedrockReady`. | |
 | `spec.voiceChat` | [Shared voice](voice.md). Reports `VoiceChatReady`. The class picks the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). | |
 | `spec.blueMap` | [Web map](bluemap.md#add-a-map-to-vanilla) beside a Vanilla server. Reports `BlueMapReady`. | Server v0.4.0 |

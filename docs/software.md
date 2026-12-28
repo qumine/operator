@@ -37,7 +37,7 @@ The standalone Server chart accepts the string `auto`. On a `MinecraftServer`, r
 
 ## Flexible Java catalogs
 
-`spec.images` in the catalog holds the tested defaults. When the catalog also lists an image under `spec.javaRuntimes`, servers can request other exact versions of each distribution in `spec.images` that is not deprecated. Without `spec.javaRuntimes`, only the listed versions work.
+`spec.images` in the catalog lists the tested defaults. To request another Minecraft version on Java software, the catalog needs an entry for that distribution that is not deprecated, and a `spec.javaRuntimes` image for the Java major version the game needs. A version that is listed as deprecated stays unavailable. Without `spec.javaRuntimes`, only the listed versions work.
 
 Pumpkin and Bedrock differ:
 
@@ -110,14 +110,14 @@ Before you downgrade Operator, move local packs to a compatible source, verify t
 
 ## Content upgrades
 
-This is what happens when you change the software or content of a managed server. The [standalone Server chart](https://server.qumine.io/docs/helm/) has its own upgrade hook. A new server prepares bundled selections in the game Pod and can use a first check Job for flexible ones.
+A new server prepares bundled selections in the game Pod and can use a first check Job for flexible ones. The [standalone Server chart](https://server.qumine.io/docs/helm/) has its own upgrade hook.
 
 1. A software, loader, build, image, addon or pack change can trigger a Job with the **candidate image and configuration**. It cannot reach the world, and a running game can stay online. An unchanged restart skips the Job.
 2. `UpdatePending=True` with reason `CheckingContent` means the Job is running. `ContentCheckFailed` keeps the previous template and restart token. Read the message and Job logs, then fix the incompatible pin or missing file. For a temporary download error, use a fresh `spec.restartRequest`.
 3. When the update is due and backups are enabled, an initialized world gets a stopped-volume `BeforeUpdate` backup before its game, build, loader, managed addons or packs change or are removed. An image rebuild alone does not need one. By default, a class without a backup location updates without a backup. Set `spec.backups.requireBeforeUpdate: true` to keep the previous template instead.
 4. The agent checks local files and starts the game. The check Job cannot test every third-party mod or local edit. Until the new version first accepts players, `status.upgrade.backup` names the backup and UID to roll back to.
 
-To switch a saved selection and its world together, see [versioned recovery](recovery.md). This shows why an update is pending.
+To switch a saved selection and its world together, see [versioned recovery](recovery.md). To see why an update is pending, run this command.
 
 ```sh
 kubectl -n default get minecraftserver survival \

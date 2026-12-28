@@ -70,12 +70,12 @@ Use one GatewayClass for both releases. On the Bedrock-only Gateway Helm release
 
 Cross-play uses one MinecraftRoute with one hostname list. For a name to work in both editions, its public address must send Java TCP to the Java Gateway and Bedrock TCP and UDP to the Bedrock Gateway. With separate public addresses, list both names in the route, point each at its own address and tell players which one to use. The operator checks each listener's status and port, but it cannot verify DNS or load balancer forwarding.
 
-With two Gateways, an OnDemand world only goes to sleep on its own while both send fresh reports. Check `status.activity.gatewayReports` on the MinecraftRoute. Each Gateway's sequence must advance within two reporting intervals. Missing or stale reports keep the world running, and so do Gateways older than v0.4.0. You can always [request sleep](lifecycle.md#control-a-world).
+With two Gateways, an OnDemand world only goes to sleep on its own while both send fresh reports. Check `status.activity.gatewayReports` on the MinecraftRoute. Each Gateway's sequence must advance within two reporting intervals. Missing or stale reports keep the world running, and so do Gateways older than v0.4.0. You can still [request sleep](lifecycle.md#control-a-world).
 
 These optional fields sit beside the listener under `MinecraftServerClass.spec.exposure.gateway`. They work for native Bedrock and cross-play once Gateway and its MinecraftRoute CRD are at v0.4.0.
 
 - `bedrockWakePolicy` is `Disabled`, `OnJoin` or `OnDiscovery`. It can restrict the Gateway policy, and omitting it inherits that policy. Wakes also require the route to allow wake-on-join.
-- `bedrockJoinWaitTimeout` lets a join wait for up to 30 seconds, for example `8s`. The Gateway administrator caps it with the Helm setting `bedrock.joinWaitTimeout`, which defaults to `0s` and disables waiting, so set both. Omit the class timeout for an immediate unavailable response. Stopping, restoring or a startup failure releases waiting joins.
+- `bedrockJoinWaitTimeout` lets a join wait. It takes a positive duration of up to 30 seconds, for example `8s`. The Gateway administrator caps it with the Helm setting `bedrock.joinWaitTimeout`, which defaults to `0s` and disables waiting, so set both to positive durations. Omit the class timeout for an immediate unavailable response. Stopping, restoring or a startup failure releases waiting joins.
 
 Check `BedrockPublished` before you share the address. By default a join wakes a sleeping server, and a server-list refresh wakes it only with `OnDiscovery`. If the first join returns 503, try again after startup.
 
@@ -83,7 +83,7 @@ Check `BedrockPublished` before you share the address. By default a join wakes a
 
 **Run one [Bedrock Gateway replica](https://gateway.qumine.io/docs/bedrock/#replicas).** TCP signaling and UDP media must reach that replica on the same address and port, and Service affinity cannot guarantee this across protocols. The chart uses Recreate for Bedrock, so upgrades interrupt sessions. Java-only deployments can have more replicas.
 
-Check `kubectl -n default get minecraftserver public-world -o yaml` and the corresponding `minecraftroute`. Compare each parent's `observedGeneration` with the route's `metadata.generation`.
+Check `kubectl -n default get minecraftserver public-world -o yaml` and the corresponding `minecraftroute`. Compare the `observedGeneration` of each parent's conditions with the route's `metadata.generation`.
 
 | Gateway backend | Routable | BedrockPublished |
 | --- | --- | --- |

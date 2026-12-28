@@ -35,6 +35,8 @@ Reserve the `qumine-operator` ServiceAccount for the controller. The controller 
 
 With Gateway exposure, the game ports admit Gateway Pods selected by namespace and Gateway name. With direct Service exposure they are open to the public, and private games admit their own namespace. This depends on enforced NetworkPolicy and on nobody else setting those labels. The operator needs the agent port. [Game metrics](helm.md#game-pod-metrics) have their own collector selector. The default egress policy permits DNS and public destinations. For private stores or mirrors, see [egress exceptions](flags.md#networking-and-identity).
 
+<a id="contracts-implemented"></a>
+
 ## State and recovery
 
 The StatefulSet records the applied configuration, request tokens, sleep state and scheduling checkpoints, and the PVC holds the world record. If the status is lost, the operator rebuilds it from these, but usage counters can reset.

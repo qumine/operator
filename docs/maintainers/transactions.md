@@ -149,7 +149,7 @@ VolumeSnapshot locations take CSI snapshots.
 - Without a StatefulSet, recording the world commits the server's first volume, only on the volume the server selects and while no other volume holds a world. Otherwise the restore fails and the server keeps its volumes.
 - A restore commits only the claim that was filled. Its Job's Pod template records the claim's UID (`qumine.io/claim-uid`), checked uncached before the world is recorded and again before the switch. A snapshot restore commits only a claim provisioned from the backup's snapshot.
 - A restore completes only once an uncached read shows the server on the restored volume.
-- Whether a running restore committed is read uncached from the commit point, never from its metadata. One whose commit was made but not recorded therefore completes, and a copied restore restores.
+- Whether a running restore committed is read uncached from the commit point, never from its metadata. A restore whose switch succeeded before its status was saved therefore completes, and copying a restore's metadata cannot make a new one look committed.
 
 ### Rollback and cleanup
 

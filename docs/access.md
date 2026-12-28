@@ -22,7 +22,7 @@ spec:
 kubectl -n default patch minecraftserver survival --type=merge --patch-file access.yaml
 ```
 
-Operators can always join. Give them the lowest level that does the job (1–4, default 4) and a canonical lowercase UUID. Set UUIDs for allowlisted players too when you can. With `enforce`, which is on by default, reloading the list can kick online players.
+Operators can always join. Give them the lowest level that does the job (1–4, default 4). Each needs a canonical lowercase UUID. Set UUIDs for allowlisted players too when you can. With `enforce`, which is on by default, reloading the list can kick online players.
 
 ## Add or remove a player
 

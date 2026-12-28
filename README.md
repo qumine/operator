@@ -28,6 +28,8 @@ Install the operator, choose a runtime catalog and join a Paper server on your l
 
 For one world without a controller, use [QuMine Server](https://server.qumine.io/docs/) on its own. Add [QuMine Gateway](https://gateway.qumine.io/docs/) for shared hostnames and wake-on-join.
 
+<a id="what-can-i-do-with-operator"></a>
+
 ## Guides
 
 | I want to… | Guide |

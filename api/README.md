@@ -73,6 +73,8 @@ Without exposure, use the namespace network or a port forward. `Routable` is the
 
 The [authenticated proxy](../docs/proxy.md) serves the console, logs, stats, files, HTTP ports and backup downloads. It checks each named object, namespace, subresource and verb. The built-in `view`, `edit` and `admin` roles inherit some of these permissions, so [review effective access](../docs/proxy.md#effective-access).
 
+<a id="contracts"></a>
+
 ## Validation
 
 Kubernetes 1.35+ enforces the CRDs' OpenAPI and CEL checks. A ValidatingAdmissionPolicy reserves non-Manual backup triggers for the operator, so install the [complete release](../docs/manifests.md) including its ServiceAccount and policy. Grant status writes only to the operator. Admission does not check whether the catalog offers a version or the world is compatible, so read `Accepted` and `status.unappliedFields` after each change.

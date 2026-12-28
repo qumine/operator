@@ -15,7 +15,7 @@ Namespaces cannot start with `.`, so staging keys never collide with final keys.
 
 ## Upload
 
-For a live backup the controller derives the exact HTTPS origin from the storage SDK’s presigned URLs. It writes the backup UID and origin, separated by a newline, to the `backup-origin` key in the server’s existing read-only agent Secret. Signed paths and queries stay out of that Secret. The agent waits for that key before it disables saves, and the controller retries meanwhile. A location change affects the next backup without restarting the game.
+For a live backup the controller derives the exact HTTPS origin from the storage SDK’s presigned URLs. It writes the backup UID and origin, separated by a newline, to the `backup-origin` key in the server’s existing read-only agent Secret. Signed paths and queries stay out of that Secret. The agent waits for the key of its backup before it disables saves, and the controller retries meanwhile. A location change affects the next backup without restarting the game.
 
 A stopped-server capture Job reads `QUMINE_BACKUP_ORIGIN` from a separate key in its request Secret.
 
@@ -25,14 +25,14 @@ Pods in server namespaces (the agent of a running server, or the backup Job on a
 - The operator starts the multipart upload and pre-signs part URLs for the server's volume size (64 MiB parts, larger when that would take more than 1000 URLs, which must fit the Job request Secret), valid for six hours. Parts never exceed the agent's 512 MiB (`agent/v1` `MaxPartSize`), so a volume over 500 GiB fails its backup before anything is captured; back such servers up to a VolumeSnapshot location.
 - The uploader streams the archive into the parts in order (`agent/v1` `Upload`), whatever its size.
 - The operator completes the upload itself by listing the parts, after checking that they are numbered from 1 without gaps and add up to no more than the volume size. Over the limit, it aborts the upload and fails the backup. When completing returns an error (a response lost after the store committed it), a staged object within the limit is verified and published like any other.
-- Part URLs only allow writing parts of that upload, and only until it is completed or aborted. S3 does not check the size of single parts, so a misbehaving uploader can store at most the volume size in a staging key. The operator aborts it and the [lifecycle rule](../backups.md#bucket-lifecycle-rules-set-up-by-the-platform-team) removes it.
+- Part URLs only allow writing parts of that upload, and only until it is completed or aborted. S3 does not check the size of single parts, so a misbehaving uploader can put more than the volume size into staging. The operator then refuses to complete the upload and aborts it. The [lifecycle rule](../backups.md#bucket-lifecycle-rules-set-up-by-the-platform-team) clears uploads that were left incomplete.
 - The code is in `objectstore`. `TestMinIO` tests it against a real S3 API, RustFS in CI.
 
 ## Verification
 
 A Job in the operator's namespace (`qumine-operator verify`) gets the location's credentials from its Secret. It streams the staged object once to compute the SHA-256 and reports size, checksum and ETag in its termination message. The operator then copies the object server-side to the final key with `x-amz-copy-source-if-match` on that ETag (a multipart copy above 5 GB), records the checksum as object metadata and in the backup's status, marks the backup `Completed` and then deletes the staged object and the verification Job (retried until they are gone). A final key that already exists is never replaced.
 
-Backup data never passes through the operator process.
+Backup data never passes through the operator process. No upload URL covers a final key.
 
 ## Expiry and the sweep
 

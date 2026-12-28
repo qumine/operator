@@ -1,6 +1,6 @@
 # Publish a world and wake it on join
 
-Finish the [quickstart](quickstart.md) and install jq first. `survival` stays private, and this guide creates `public-world` beside it in `default`. It uses a public load balancer, which can cost money, and DNS you control. Anyone who knows the hostname can start the server, because Minecraft checks the allowlist only after startup.
+Finish the [quickstart](quickstart.md) and install jq first. `survival` stays private, and this guide creates `public-world` beside it in `default`. It uses a public load balancer, which can cost money, and DNS you control. Restrict who can create or change routes. Anyone who knows the hostname can start the server, because Minecraft checks the allowlist only after startup.
 
 ## Install Gateway and enable integration
 
@@ -85,7 +85,7 @@ kubectl -n default get minecraftroute public-world -o yaml
 2. Disconnect and watch `kubectl -n default get minecraftserver public-world -w`. After ten idle minutes with fresh activity reports, expect `Sleeping` and no game Pod. You can also [request sleep](lifecycle.md#control-a-world). The route stays. A server without hostnames cannot wake on join, so it does not idle-sleep.
 3. Join again. A Java server-list ping alone does not wake it. Watch `status.wakeRequests` on the route, then Provisioning, Starting and Running on the server.
 
-Gateway can hold a Java join until the server is ready, for the class startup timeout but at most five minutes. This works for [supported protocol profiles](https://gateway.qumine.io/docs/hold/#who-is-held) within [Gateway limits](https://gateway.qumine.io/docs/hold/#limits). Other players have to reconnect after startup. Bedrock players have to retry by default. With the [optional join wait](bedrock.md#connecting-through-gateway) they may still need to if it expires. A Stopped server needs an explicit start.
+Gateway can hold a Java join until the server is ready, for the class startup timeout but at most five minutes. This works for [supported protocol profiles](https://gateway.qumine.io/docs/hold/#who-is-held) within [Gateway limits](https://gateway.qumine.io/docs/hold/#limits). Java players have to reconnect after startup if their client is unsupported, Gateway is at capacity or the hold expires. Bedrock players have to retry unless the [optional join wait](bedrock.md#connecting-through-gateway) lasts long enough. A Stopped server needs an explicit start.
 
 If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Service exposure and the server [runs as Always](lifecycle.md#control-a-world). For `GatewayUnavailable`, check the integration and CRDs.
 
@@ -114,7 +114,7 @@ spec:
 | `sleeping` | An OnDemand world is draining for sleep or asleep |
 | `failed` | Startup failed, for example during a crash loop or an image pull failure |
 
-A stopped, restoring or failed route asks Gateway to release held joins. Players can read this text, so keep private details out. The server conditions have the diagnostics.
+A stopped, restoring or failed route asks Gateway to release held joins. Anyone who can reach the hostname can read this text, so keep private details out. The server conditions have the diagnostics.
 
 The older `spec.stoppedMessage` on a world still replaces the class's entire stopped message. The world's `spec.messages.stopped` fields apply last. None of these settings change the running game's MOTD.
 

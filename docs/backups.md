@@ -6,11 +6,11 @@ A cluster administrator sets up one of the two methods below and connects the cl
 
 ## S3-compatible storage
 
-Create a bucket and a dedicated identity with these permissions on the reserved area:
+Create a bucket and a dedicated identity with these permissions:
 
-- list keys and multipart uploads
-- read, write, copy and delete objects, and read object tags
-- list the parts of an upload and abort it
+- list the bucket's keys and multipart uploads
+- in the reserved area, read, write, copy and delete objects, and read object tags
+- in the reserved area, list the parts of an upload and abort it
 
 The store must support multipart uploads, presigned URLs and conditional copy by ETag. The controller, game Pods and Jobs need to reach it over trusted HTTPS. For private endpoints, review the [egress and CA settings](flags.md). Rotated credentials and CAs can take five minutes to reach the store client.
 
@@ -90,7 +90,7 @@ Final keys are `<prefix>/<namespace>/<server UID>/<backup UID>`. Keep the full k
 
 ## Upload
 
-Server Pods and Jobs get short-lived upload URLs, never the store's credentials. A multipart upload can take up to six hours, and the archive must fit the volume size. Use snapshots for volumes above 500 GiB.
+Game Pods and backup Jobs in server namespaces receive only short-lived upload URLs. The verification Job reads the store's credentials in the operator namespace. Upload URLs expire after six hours, and the archive must fit the volume size. Use snapshots for volumes above 500 GiB.
 
 With Server v0.3.0 or later, the agent stops a [live backup](https://server.qumine.io/docs/backups/#live-backup) of a running Java world after 30 minutes, including all uploads. The backup then fails. For larger worlds or slow uploads, set a longer limit on the class.
 

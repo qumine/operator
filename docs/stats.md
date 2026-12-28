@@ -8,7 +8,7 @@ GET /v1/namespaces/{ns}/servers/{name}/stats        get minecraftservers/stats
 
 The built-in `view`, `edit` and `admin` roles all include this permission, and the response can contain player names. Review [effective access](proxy.md#effective-access) before you share or cache responses.
 
-The [authenticated example](proxy.md#read-one-servers-stats) queries `default/survival` with a short-lived credential for that server only. In the response, check `state` first, then the timestamps on individual measurements.
+The [authenticated example](proxy.md#read-one-servers-stats) uses a short-lived token and a Role that grants access to the stats of `default/survival`. In the response, check `state` first, then the timestamps on individual measurements.
 
 ## Responses
 
