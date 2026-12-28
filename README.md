@@ -37,7 +37,9 @@ For a single world without a controller, see [QuMine Server](https://server.qumi
 | Bring an existing world into the cluster | [Archive or backup import](https://operator.qumine.io/docs/import/) |
 | Run a dedicated Bedrock world | [Native Bedrock](https://operator.qumine.io/docs/bedrock/#native-bedrock) |
 | Find out why a server is waiting | [Lifecycle](https://operator.qumine.io/docs/lifecycle/) · [Installation progress](https://operator.qumine.io/docs/stats/#installation-progress) |
-| Check players, tick performance and resource use | [Live stats](https://operator.qumine.io/docs/stats/) · [Player access](https://operator.qumine.io/docs/access/) |
+| Set operators and the allowlist on Java, Pumpkin or Bedrock | [Player access](https://operator.qumine.io/docs/access/) |
+| Check players, tick performance and resource use | [Live stats](https://operator.qumine.io/docs/stats/) |
+| Show a web map of the world | [BlueMap](https://operator.qumine.io/docs/bluemap/) |
 | Back up a world or roll back an update | [Backups](https://operator.qumine.io/docs/restore/) · [Recovery](https://operator.qumine.io/docs/recovery/) |
 | Let idle servers sleep and wake when players join | [Gateway integration](https://operator.qumine.io/docs/gateway/) |
 

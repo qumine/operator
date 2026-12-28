@@ -4,7 +4,7 @@ import ControlRoom from './ControlRoom.astro';
 const { hero } = Astro.locals.starlightRoute.entry.data;
 const strategies = [
   ['Always', 'Keep the server running between sessions.'],
-  ['OnDemand', 'Sleep after the idle timeout. Wake on join with Gateway.'],
+  ['OnDemand', 'Sleep after the idle timeout. Wake on join or only by request.'],
   ['Stopped', 'Stop the game and keep the world on disk.'],
 ];
 const guides = [
@@ -12,6 +12,8 @@ const guides = [
   ['Welcome Bedrock players', 'Choose a dedicated Bedrock world or cross-play on Java.', 'bedrock/#bedrock-players-on-java'],
   ['Import a server pack', 'Use a verified ZIP archive or update a Modrinth pack.', 'software/#server-zip-imports'],
   ['Recover a world', 'Choose a backup and follow the restore to a new volume.', 'restore/'],
+  ['Choose who can join', 'Set operators and an allowlist for Java, Pumpkin or Bedrock.', 'access/'],
+  ['Show a web map', 'Draw the world in 3D with BlueMap, on Vanilla too.', 'bluemap/'],
   ['Track performance', 'Find tick times, memory use and player counts.', 'stats/'],
   ['Troubleshoot startup', 'Check progress, storage and the game logs.', 'troubleshooting/'],
 ];
