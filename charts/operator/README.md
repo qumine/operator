@@ -9,7 +9,7 @@ helm install manager oci://ghcr.io/qumine/charts/qumine-operator \
   -n qumine-system --create-namespace --wait
 ```
 
-The image defaults to `appVersion` and `IfNotPresent`. For an explicit `ghcr.io/qumine/operator:latest` override use `image.tag=latest` with `image.pullPolicy=Always`. The tag resolves at container startup. Registry updates alone do not restart Pods.
+The chart runs the image of its own release. To follow `ghcr.io/qumine/operator:latest` instead, set `image.tag=latest` and `image.pullPolicy=Always`. Kubernetes resolves the tag when a container starts, so a new image alone does not restart Pods.
 
 - [Install the operator](https://operator.qumine.io/docs/helm/)
 - [Create a server](https://operator.qumine.io/docs/)

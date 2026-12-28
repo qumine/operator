@@ -2,9 +2,9 @@
 
 ## Set operators and allowlist
 
-For a Java or Pumpkin world, verify account identities before granting access. Bedrock Dedicated Server has [lists of its own](#bedrock-dedicated-server). Replace the example names and UUIDs with real values. Inspect `kubectl -n default get minecraftserver survival -o yaml` first. Merge patches replace whole arrays, so include all existing entries you intend to keep.
+On a Java or Pumpkin world, `spec.access` lists operators and allowed players. Bedrock Dedicated Server has [lists of its own](#bedrock-dedicated-server). Replace the example names and UUIDs with accounts you have verified.
 
-Save this patch as `access.yaml`.
+A merge patch replaces whole lists, so check `kubectl -n default get minecraftserver survival -o yaml` first and include every entry you want to keep. Save this as `access.yaml`.
 
 ```yaml
 spec:
@@ -22,19 +22,19 @@ spec:
 kubectl -n default patch minecraftserver survival --type=merge --patch-file access.yaml
 ```
 
-Operators can always join. Pick the lowest useful level (1–4, default 4). Operators need canonical lowercase UUIDs. Pin allowlist UUIDs too when possible. Enforcement defaults on and can kick online players when lists reload.
+Operators can always join. Give them the lowest level that does the job (1–4, default 4). Each needs a canonical lowercase UUID. Set UUIDs for allowlisted players too when you can. With `enforce`, which is on by default, reloading the list can kick online players.
 
 ## Add or remove a player
 
-Append `- {name: Robin}` under `players` and reapply the patch. For a Java name alone the agent resolves the account once. To revoke access, remove the entry from both lists where present and reapply. Use `operators: []` or `players: []` to clear the last entry. Keep `enabled: true` to restrict joins. Check the result in game.
+Append `- {name: Robin}` under `players` and apply the patch again. For a Java name alone, the agent resolves the account once. To revoke access, remove the player from both lists and apply it again. `operators: []` or `players: []` clears the last entry. Keep `enabled: true` to restrict joins. Check the result in game.
 
 With [Floodgate](bedrock.md#bedrock-players-on-java), use the mapped name and UUID from the authenticated account, for example `{name: ".River", uuid: 33333333-4444-5555-8666-777777777777}`. Include the leading dot in the 16-character limit.
 
 ## Review in-game differences
 
-Players with permission can change operator roles and the allowlist in game with `/op`, `/deop` and `/whitelist`. The runtime keeps those changes until you edit the lists in `spec.access`.
+Players with permission can change operators and the allowlist in game with `/op`, `/deop` and `/whitelist`. The runtime keeps those changes until you edit the lists in `spec.access`.
 
-The agent compares `ops.json`, `whitelist.json` and the `white-list` property with the last settings it applied. Review the differences in `status.access` before copying changes you want to keep into `spec.access`.
+`status.access` shows how the server differs from the settings the agent last applied. The agent compares `ops.json`, `whitelist.json` and the `white-list` property. To keep a change, copy it into `spec.access`.
 
 ```yaml
 status:
@@ -56,11 +56,11 @@ Empty lists mean the server matches `spec.access`. No `status.access` means ther
 
 ## When it is written
 
-- **A change to `spec.access` clears the report.** `status.access` appears only when the agent has applied the current lists. It usually returns within a minute or two, or after the next start if a live change has to wait for one.
-- **Stopped or asleep.** The last report stays. The next start keeps the in-game changes, so it stays true.
-- **A restore clears it.** A restore replaces `ops.json` and `whitelist.json` with the world. The report returns once the restored server's Pod is ready. A server that stays stopped after the restore has no `status.access` until it starts.
-- **Once a minute.** The operator reads the agent every minute and writes `status.access` only when the report's content changed. `observedTime` is when it first read that content.
-- **Display only.** The agent runs beside the server's plugins and mods, so do not trust its report blindly. Entries with a UUID, name or level the API would refuse are left out and counted in `invalid`. Each list of additions holds at most 32 entries, and `moreAdded` counts the rest. Removals stop at 64 operators and 256 players, the most `spec.access` can list. If the agent could not read the files, the previous report stays.
+- **A change to `spec.access` clears the report.** It returns once the agent has applied the current lists, usually within a minute or two. If a live change has to wait for a start, it returns after that start.
+- **Stopped or asleep.** The last report stays.
+- **A restore clears it**, because it replaces `ops.json` and `whitelist.json` with the world. It returns once the restored server is ready.
+- **The operator reads the agent once a minute.** `observedTime` is when it first read the current content.
+- **Display only.** Plugins and mods can influence the report, so do not rely on it for security. `invalid` counts entries left out because the API would refuse their UUID, name or level. Each list of additions holds at most 32 entries, and `moreAdded` counts the rest. Removals stop at 64 operators and 256 players, the most `spec.access` can list.
 
 ## Before Minecraft 1.7.6
 
@@ -85,9 +85,9 @@ spec:
         - {name: Another Player}
 ```
 
-- **Names** must match exactly, capitals included. An allowlist entry with a name alone belongs to the first player who joins under it, and follows that account through a rename. Set the `xuid` too when you know it.
+- **Names** must match exactly, capitals included. A name alone belongs to the first player who joins under it, even after a rename. Set the `xuid` too when you know it.
 - **Operators** need an XUID, which appears in `status.bedrockAccess` and in the proxy's stats once the player has joined. They are always on the allowlist. An operator you remove gets the server's default role.
 - **Losing access** kicks a player who is online. Bedrock logs nothing about a refused join.
-- **Without `spec.bedrockAccess`** the server's own files stay as they are. Once set, only entries it added are removed again. `allowlist` replaces the `allow-list` property.
+- **Without `spec.bedrockAccess`** the server's own files stay as they are. Once it is set, only entries that came from it are removed again. `allowlist` replaces the `allow-list` property.
 
-`status.bedrockAccess` lists the operators and the allowlist the server really has, in-game changes included. `applied` is `true` once the server took over the current `spec.bedrockAccess`. The report stays while the server sleeps, and a restore clears it.
+`status.bedrockAccess` lists the operators and allowlist the server has, in-game changes included. `applied` is `true` once the server took over the current `spec.bedrockAccess`. The report stays while the server sleeps, and a restore clears it.

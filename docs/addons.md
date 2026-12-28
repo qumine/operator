@@ -1,10 +1,18 @@
 # Install addons and modpacks
 
-Start with a compatible [runtime](software.md). Use trusted, version-matched downloads. Plugins and mods can read world data and run code. Compare publisher hashes with `shasum -a 256 filename.jar` and replace the illustrative URLs and checksums below. Use `sha256:` or `sha512:` followed by lowercase hex. Keep a [backup](restore.md) and the previous manifest.
+Choose downloads that match your [runtime](software.md) and version, from sources you trust. Plugins and mods can read world data and run code. Keep a [backup](restore.md) and the previous manifest.
+
+The URLs and checksums below are placeholders. Compare the publisher's checksum with `shasum -a 256 filename.jar` or `shasum -a 512 filename.jar`, then write it in lowercase after `sha256:` or `sha512:`.
 
 ## Install a plugin
 
-Merge this fragment into a Paper server manifest. Keep the entire list when replacing arrays. Each name becomes a file stem. Use `Plugin` for Paper, Purpur, Leaf or compatible Folia plugins, `Mod` with lowercase names for Fabric, Quilt, Forge or NeoForge, or `Datapack` for a data pack. For a map in the browser, follow the [BlueMap guide](bluemap.md).
+Merge this fragment into a Paper server manifest. When you patch an array, include its existing entries. Each `name` is the file name without `.jar` or `.zip`. For a map in the browser, follow the [BlueMap guide](bluemap.md).
+
+| `kind` | Use it for |
+| --- | --- |
+| `Plugin` | Paper, Purpur, Leaf and compatible Folia plugins |
+| `Mod` | Fabric, Quilt, Forge and NeoForge mods. Names are lowercase. |
+| `Datapack` | Data packs |
 
 ```yaml
 spec:
@@ -17,7 +25,7 @@ spec:
 
 ## Install a Modrinth pack
 
-Use a new compatible world. Set the exact game and loader family from the pack. Check the catalog permits the loader. Use a server-compatible `.mrpack` or follow [Server ZIP imports](software.md#server-zip-imports) for self-contained distributions.
+Start with a new world. Set the exact game and loader family from the pack and check that the catalog permits the loader. The `.mrpack` must work on a server. For self-contained server ZIPs, follow [Server ZIP imports](software.md#server-zip-imports).
 
 ```yaml
 spec:
@@ -27,4 +35,6 @@ spec:
     checksum: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Apply the full manifest, inspect `UpdatePending` and [check content](software.md#content-upgrades) before requesting a restart. Check `Ready` and `status.runtime`, then test a client with matching mods. To update, change source and checksum together. Remove the entry or `modpack` to uninstall. Keep previous files available for [recovery](recovery.md). See [pack layout and exclusions](https://server.qumine.io/docs/content/).
+Apply the full manifest and [check `UpdatePending`](software.md#content-upgrades) before you request a restart. Once the server is `Ready`, check `status.runtime` and join with a client that has matching mods.
+
+To update an addon or pack, change its source and checksum together. To uninstall it, remove the entry or `modpack`. Keep previous files available for [recovery](recovery.md). See [pack layout and exclusions](https://server.qumine.io/docs/content/).

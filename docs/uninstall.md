@@ -1,6 +1,6 @@
 # Retire a world or uninstall Operator
 
-**To keep playing later, [stop the server](lifecycle.md#control-a-world).** Stopping keeps its claim. Deleting a MinecraftServer asks the controller to delete its PVCs. The quickstart `local` class has no backup storage and can lose the world without a final backup. Namespace deletion can bypass final capture even on a protected class. Uninstalling removes management and can strand workloads and finalizers.
+**To keep playing later, [stop the server](lifecycle.md#control-a-world) instead.** Stopping keeps its claim. Deleting a MinecraftServer also deletes its PVCs. The quickstart `local` class has no backup storage unless you added it, so its worlds can be lost without a final backup. Deleting a namespace can skip the final backup even on a protected class. Uninstalling the operator first leaves workloads unmanaged and can leave finalizers stuck.
 
 ## Inventory and preserve data
 
@@ -11,22 +11,24 @@ kubectl get minecraftserverclasses,minecraftruntimecatalogs,minecraftbackuplocat
 kubectl -n default describe minecraftserver survival
 ```
 
-Pause automation that might recreate resources. Let active operations finish. Save the desired manifests, catalog digests, packs and access settings securely. [Set up storage](backups.md), [capture each world](restore.md) and verify an independent copy by restoring it separately. For object storage use the [download endpoint](proxy.md#endpoint-reference) and compare SHA-256. For snapshots arrange a provider export. Keep the controller, credentials, operator key, class, catalog, namespace and storage available throughout cleanup.
+Pause automation that might recreate resources and let active operations finish. Save the manifests, catalog digests, packs and access settings securely.
+
+[Set up storage](backups.md), [back up each world](restore.md#take-a-manual-backup) and verify an independent copy by restoring it separately. For object storage, use the [download endpoint](proxy.md#endpoint-reference) and compare SHA-256. For snapshots, arrange a provider export. Keep the controller, credentials, operator key, class, catalog, namespace and storage available throughout cleanup.
 
 ## Delete only a retired world
 
-Only after confirming the copy and accepting PVC deletion, run this for the intended world.
+Run this only after you have checked the copy and accept that the PVC is deleted.
 
 ```sh
 kubectl -n default delete minecraftserver survival --wait=false
 kubectl -n default get minecraftserver,minecraftbackup,pvc
 ```
 
-An initialized world with class storage and `finalBackup: true` normally waits for its own completed Final backup from the stopped volume. Disabling it waives that protection. A missing class, failed capture or conflicting backup can block deletion. Inspect events and the backup, fix class or storage access and let the controller finish. Confirm ownership before removing a failed operation for retry. Never strip finalizers to speed up deletion. Check PVC disappearance and the underlying volume’s reclaim policy separately.
+With class storage and `finalBackup: true`, deleting an initialized world normally waits for its Final backup from the stopped volume. A missing class, failed backup or conflicting backup can block deletion. Read the events and the backup, fix class or storage access and let the controller finish. Before you remove a failed operation to retry, confirm that it belongs to this server. Never strip finalizers to speed up deletion. Afterwards, check that the PVC is gone. The underlying volume follows its reclaim policy.
 
 ## Remove an installation
 
-1. Repeat the inventory across **all** namespaces. If you need managed backups for later restores, keep Operator and their locations running. Deleting a MinecraftBackup normally deletes the archive or snapshot. Server deletion also [limits retention](schedules.md). Namespace deletion can leave archives subject to the orphan sweep.
-2. Once copies are safe, let retention expire or explicitly delete only retired restores and backups. Wait for finalizers. Retire unused classes, locations and catalogs by name after checking references. Locations can stay protected while backups exist. Confirm no worlds, operations, data claims or dependent clients still need the installation.
-3. For the quickstart Helm release, check `helm status manager -n qumine-system`, then run `helm uninstall manager -n qumine-system --wait`. Helm retains CRDs. For manifest installs, use the original verified bundle as an inventory. Remove the controller Deployment and proxy Service by name, then only its dedicated admission binding, policy, role bindings, roles and ServiceAccount after checking ownership. Review generated Secrets and ConfigMaps separately.
-4. **Never delete the full install bundle or CRD bundle as cleanup.** CRD deletion erases stored resources cluster-wide. Leave shared namespaces, storage infrastructure, Gateway, its CRDs and unrelated grants alone. Retain the six definitions for reinstalls. If management was removed prematurely, reinstall a compatible controller with its original settings and credentials before resuming.
+1. Repeat the inventory across **all** namespaces. If you need managed backups for later restores, keep Operator and their locations running. Deleting a MinecraftBackup normally deletes the archive or snapshot. Deleting a server [limits how long its backups are kept](schedules.md#retention-and-safeguards), and deleting a namespace can leave its archives to the orphan sweep.
+2. Once your copies are safe, delete only restores and backups you no longer need, or let retention expire. Wait for finalizers. Then delete unused classes, locations and catalogs by name after checking what refers to them. A location stays protected while backups use it. Confirm that no worlds, operations, data claims or clients still need the installation.
+3. For the quickstart Helm release, check `helm status manager -n qumine-system`, then run `helm uninstall manager -n qumine-system --wait`. For a manifest install, use the original verified bundle as an inventory. Remove the controller Deployment and proxy Service by name, then its admission binding, policy, role bindings, roles and ServiceAccount after checking that they belong to it. Review generated Secrets and ConfigMaps separately.
+4. **Never delete the full install bundle or CRD bundle as cleanup.** Deleting the CRDs erases stored resources across the cluster. Helm keeps the six CRDs, and a reinstall needs them. Leave shared namespaces, storage infrastructure, Gateway, its CRDs and unrelated grants alone. If you removed the operator too early, reinstall a compatible controller with its original settings and credentials before you continue.

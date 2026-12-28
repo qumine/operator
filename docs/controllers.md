@@ -12,7 +12,7 @@
 
 ### Controller identity
 
-The controller Deployment opts in to the Kubernetes API token on the `qumine-operator` ServiceAccount. Other Pods using that account inherit `automountServiceAccountToken: false` unless they override it. Reserve this account for the controller. The controller disables namespace Service environment variables with `enableServiceLinks: false`. Kubernetes API discovery and the explicit `POD_NAME` and `POD_NAMESPACE` fields remain available.
+Reserve the `qumine-operator` ServiceAccount for the controller. The controller Deployment opts in to its Kubernetes API token. Other Pods using the account inherit `automountServiceAccountToken: false` unless they override it.
 
 ### Objects of a server
 
@@ -33,12 +33,10 @@ The controller Deployment opts in to the Kubernetes API token on the `qumine-ope
 
 ## Network boundaries
 
-For Gateway exposure, the game ports admit Gateway Pods selected by namespace and Gateway name. Direct Service exposure allows public game ingress. Private games admit their own namespace. Reserve control of those labels and enforce NetworkPolicy. The operator needs the agent port. [Game metrics](helm.md#game-pod-metrics) have a separate collector selector. The default egress policy permits DNS and public destinations. Review [egress exceptions](flags.md#networking-and-identity) before using private stores or mirrors.
+With Gateway exposure, the game ports admit Gateway Pods selected by namespace and Gateway name. With direct Service exposure they are open to the public, and private games admit their own namespace. This depends on enforced NetworkPolicy and on nobody else setting those labels. The operator needs the agent port. [Game metrics](helm.md#game-pod-metrics) have their own collector selector. The default egress policy permits DNS and public destinations. For private stores or mirrors, see [egress exceptions](flags.md#networking-and-identity).
 
-## Contracts implemented
-
-See [update behavior and ports](updates.md), [sleep and wake](gateway.md#test-routing-sleep-and-wake) and [volume ownership](lifecycle.md#volume-use). The operator pins a missing server UID on operations. Clients should supply it to avoid targeting a recreated server.
+<a id="contracts-implemented"></a>
 
 ## State and recovery
 
-The StatefulSet records applied configuration, request tokens, sleep state and scheduling checkpoints. The PVC holds the world record. Reconciliation can reconstruct these after loss of status. Usage counters can reset. A restore stages data separately and commits by switching the active claim. The controller normally deletes the replaced claim after confirming the switch. [Plan recovery first](restore.md).
+The StatefulSet records the applied configuration, request tokens, sleep state and scheduling checkpoints, and the PVC holds the world record. If the status is lost, the operator rebuilds it from these, but usage counters can reset.

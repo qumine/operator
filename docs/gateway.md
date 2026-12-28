@@ -1,17 +1,17 @@
 # Publish a world and wake it on join
 
-Start after the [quickstart](quickstart.md) with jq installed. Keep `survival` private and create `public-world` separately. This example uses the `default` namespace, a public load balancer and DNS you control. Check costs and restrict route writers. Anyone who knows the hostname can trigger startup before Minecraft checks the allowlist.
+Finish the [quickstart](quickstart.md) and install jq first. `survival` stays private, and this guide creates `public-world` beside it in `default`. It uses a public load balancer, which can cost money, and DNS you control. Restrict who can create or change routes. Anyone who knows the hostname can start the server, because Minecraft checks the allowlist only after startup.
 
 ## Install Gateway and enable integration
 
-Check the context and the upstream Gateway API v1 definitions. If missing, follow [Gateway prerequisites](https://gateway.qumine.io/docs/#1-install-the-gateway). Use a CNI that enforces NetworkPolicy. For an existing Gateway reuse its listener, namespace policy and address.
+Check the context and the upstream Gateway API v1 definitions. If they are missing, follow the [Gateway prerequisites](https://gateway.qumine.io/docs/#1-install-the-gateway). Your network plugin must enforce NetworkPolicy. If you already run a QuMine Gateway, reuse its listener, namespace policy and address.
 
 ```sh
 kubectl config current-context
 kubectl get crd gatewayclasses.gateway.networking.k8s.io gateways.gateway.networking.k8s.io
 ```
 
-For a fresh install, limit route attachment to `default`. On a shared cluster choose a dedicated namespace instead and substitute it throughout. Save as `edge.yaml`.
+For a fresh install, save this as `edge.yaml`. It lets only `default` attach routes. On a shared cluster, choose a dedicated namespace and substitute it throughout.
 
 ```yaml
 gateway:
@@ -30,7 +30,7 @@ kubectl -n qumine-system get service edge-gateway
 kubectl get crd minecraftroutes.gateway.qumine.io
 ```
 
-Verify the `java` listener and port. Point your hostname at the external IP (A or AAAA) or load balancer hostname (CNAME) and allow TCP 25565. Enable integration on the quickstart release at its installed chart version. For a version change follow [coordinated upgrades](upgrades.md) first.
+Check the `java` listener and its port. Point your hostname at the external IP (A or AAAA) or load balancer hostname (CNAME) and allow TCP 25565. Then enable integration on the quickstart release at its installed chart version. To change the version too, follow [coordinated upgrades](upgrades.md) first.
 
 ```sh
 chart_version=$(helm list -n qumine-system --filter '^manager$' -o json | jq -er '.[0].chart | ltrimstr("qumine-operator-")')
@@ -39,13 +39,13 @@ helm upgrade manager oci://ghcr.io/qumine/charts/qumine-operator \
   --reuse-values --set gateway.enabled=true --wait
 ```
 
-This grants route access and enables discovery. If the CRD was missing at startup, restart the Operator deployment after installing it. [Standalone operation](helm.md#pair-with-qumine-gateway) needs none of these grants.
+This lets the operator write routes. If the MinecraftRoute CRD was missing when the operator started, restart its deployment after installing the CRD.
 
 ## Create a routed class and world
 
-[Configure and verify `worlds`](backups.md) first. Confirm the `default` catalog includes Paper 26.3 and review the [EULA](https://aka.ms/MinecraftEULA). Only create the server if you accept it. Replace `play.example.org` with your DNS name. For a setup without backups omit **both** `backups` sections and remember deletion can erase the world without a final copy.
+[Set up and verify the `worlds` backup location](backups.md) first. Confirm that the `default` catalog includes Paper 26.3. The manifest accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA), so create the server only if you agree. Replace `play.example.org` with your DNS name. Without backups, omit **both** `backups` sections. Deleting the server can then erase the world without a final copy.
 
-Save as `public.yaml`. Use unused names. The operator creates and maintains `MinecraftRoute/public-world`. Do not apply a manual route.
+Save as `public.yaml` and check that the names are free. The operator creates and maintains `MinecraftRoute/public-world`, so don't apply one yourself.
 
 ```yaml
 apiVersion: qumine.io/v1alpha1
@@ -81,17 +81,17 @@ kubectl -n default get minecraftroute public-world -o yaml
 
 ## Test routing, sleep and wake
 
-1. Check `Accepted`, `Ready` and `Routable` on the server. Match the route parent to `minecraft/java`. Check `Accepted`, `ResolvedRefs` and `Programmed` against the route generation, hostname conflicts and the Service endpoints. If another port fails, check [publication by listener](bedrock.md#publication-conditions) for the Java or Bedrock result. Join via your DNS name with a matching Java client.
-2. Disconnect and watch `kubectl -n default get minecraftserver public-world -w`. After ten idle minutes with fresh activity reports, expect `Sleeping` and no game Pod. Alternatively [request sleep](lifecycle.md#control-a-world). The route stays present. Without hostnames a Gateway-backed server cannot wake on join and does not idle-sleep.
-3. Join again. Java list pings alone do not wake it. Watch `status.wakeRequests` on the route, then Provisioning, Starting and Running on the server. The operator records the wake baseline before draining and acknowledges a wake after applying the run state. Stale reports pause idle sleep.
+1. Check `Accepted`, `Ready` and `Routable` on the server. The route's parent should be `minecraft/java`. On the route, check that `Accepted`, `ResolvedRefs` and `Programmed` are current for its generation and that no hostname conflicts. Check that the Service has endpoints. If another port fails, see [publication by listener](bedrock.md#publication-conditions). Then join by your DNS name with a matching Java client.
+2. Disconnect and watch `kubectl -n default get minecraftserver public-world -w`. After ten idle minutes with fresh activity reports, expect `Sleeping` and no game Pod. You can also [request sleep](lifecycle.md#control-a-world). The route stays. A server without hostnames cannot wake on join, so it does not idle-sleep.
+3. Join again. A Java server-list ping alone does not wake it. Watch `status.wakeRequests` on the route, then Provisioning, Starting and Running on the server.
 
-During startup or sleep the managed Java hold uses the class startup timeout capped at five minutes. Only [supported protocol profiles](https://gateway.qumine.io/docs/hold/#who-is-held) within [Gateway limits](https://gateway.qumine.io/docs/hold/#limits) can wait and transfer. Unsupported clients, exhausted capacity or a timeout mean reconnecting after startup. Bedrock players retry by default and may still need to reconnect if the [optional join wait](bedrock.md#connecting-through-gateway) expires. A Stopped server needs an explicit start.
+Gateway can hold a Java join until the server is ready, for the class startup timeout but at most five minutes. This works for [supported protocol profiles](https://gateway.qumine.io/docs/hold/#who-is-held) within [Gateway limits](https://gateway.qumine.io/docs/hold/#limits). Java players have to reconnect after startup if their client is unsupported, Gateway is at capacity or the hold expires. Bedrock players have to retry unless the [optional join wait](bedrock.md#connecting-through-gateway) lasts long enough. A Stopped server needs an explicit start.
 
-If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Service exposure and the effective strategy is Always. Check [lifecycle status](lifecycle.md#control-a-world). For `GatewayUnavailable` check integration and CRDs.
+If `Accepted=False` reports `SleepRequiresGateway`, the class has private or Service exposure and the server [runs as Always](lifecycle.md#control-a-world). For `GatewayUnavailable`, check the integration and CRDs.
 
 ## Customize lifecycle messages
 
-These settings need Operator v0.3.0 or later with its CRDs. Set `spec.messages` on a MinecraftServerClass for shared text or on a MinecraftServer for one world. Each nonempty world field overrides the corresponding class field. Missing fields use built-in text. For example, to change the list entry and retry instructions during a restore, add this to either resource.
+These settings need Operator v0.3.0 or later with its CRDs. Set `spec.messages` on a MinecraftServerClass for shared text or on a MinecraftServer for one world. A world overrides the class field by field, and missing fields use built-in text. This example sets the restore and maintenance messages on either resource.
 
 ```yaml
 spec:
@@ -114,15 +114,15 @@ spec:
 | `sleeping` | An OnDemand world is draining for sleep or asleep |
 | `failed` | Startup failed, for example during a crash loop or an image pull failure |
 
-A stopped, restoring or failed route asks Gateway to release held joins. A running retry can accept holds again. Operator keeps Pod errors and logs out of player messages. Treat all configured text as public. Check the server conditions for diagnostics. A world without a route, including a new backup import before initial provisioning, has no Gateway response.
+A stopped, restoring or failed route asks Gateway to release held joins. Anyone who can reach the hostname can read this text, so keep private details out. The server conditions have the diagnostics.
 
-The legacy world `spec.stoppedMessage` still replaces the entire class stopped message. World `spec.messages.stopped` fields apply last. These settings leave the live game's MOTD, server list hints and standalone operation unchanged.
+The older `spec.stoppedMessage` on a world still replaces the class's entire stopped message. The world's `spec.messages.stopped` fields apply last. None of these settings change the running game's MOTD.
 
 ## Customize the server list
 
-`spec.serverList` needs Operator v0.3.0 or later with its CRDs, and Gateway v0.3.1 or later with its MinecraftRoute CRD. Existing worlds can leave it unset.
+`spec.serverList` sets what Gateway shows while the game is unavailable. It needs Operator v0.3.0 or later with its CRDs, and Gateway v0.3.1 or later with its MinecraftRoute CRD.
 
-For example, add these defaults to a MinecraftServerClass with Java and Bedrock listeners. Choose a Bedrock pair that matches your backend.
+This example sets defaults on a MinecraftServerClass with Java and Bedrock listeners. Choose a Bedrock version and protocol that match your server.
 
 ```yaml
 spec:
@@ -132,7 +132,7 @@ spec:
     bedrockProtocol: 944
 ```
 
-To show 40 slots for one world, add the following to its MinecraftServer. It inherits the class's Bedrock hints and any class icon.
+To show 40 slots for one world, add this to its MinecraftServer. It still inherits the class's Bedrock hints and any class icon.
 
 ```yaml
 spec:
@@ -140,8 +140,8 @@ spec:
     javaMaxPlayers: 40
 ```
 
-- Modern Java clients see the configured capacity while the game is unavailable. Zero overrides an inherited capacity. This leaves the game's player limit unchanged.
+- Modern Java clients see the configured capacity while the game is unavailable. Zero overrides an inherited capacity. The game's own player limit is unchanged.
 - Set `javaIcon` on either resource to a 64×64 PNG encoded as a `data:image/png;base64,` URI of at most 24,598 characters including the prefix. Gateway omits invalid images.
 - Set `bedrockVersion` and `bedrockProtocol` together. Each Gateway replica uses the hints until it receives status from the Bedrock backend.
 
-Remove a world override to inherit the class setting again. Remove the settings on both resources before downgrading the route CRD. Private and direct Service worlds ignore these fields.
+Remove a world's setting to inherit the class again. Before you downgrade the route CRD, remove the settings from both resources. Private and direct Service worlds ignore them.

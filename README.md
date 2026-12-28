@@ -24,11 +24,13 @@
 
 [**Create your first Minecraft server →**](https://operator.qumine.io/docs/)
 
-Install the operator, choose a runtime catalog and join a Paper server on your local cluster. Stopping keeps the world. Deleting the quickstart server can remove its volume without a final backup. [Configure storage](https://operator.qumine.io/docs/backups/) before [cleanup](https://operator.qumine.io/docs/uninstall/).
+Install the operator, choose a runtime catalog and join a Paper server on your local cluster. Stopping a server keeps its world. Deleting it can delete the world too, because the quickstart has no backup storage. [Set up backups](https://operator.qumine.io/docs/backups/) and read [how to retire a world](https://operator.qumine.io/docs/uninstall/) before you delete anything.
 
-For a single world without a controller, see [QuMine Server](https://server.qumine.io/docs/). Add [QuMine Gateway](https://gateway.qumine.io/docs/) for shared hostnames and wake-on-join.
+For one world without a controller, use [QuMine Server](https://server.qumine.io/docs/) on its own. Add [QuMine Gateway](https://gateway.qumine.io/docs/) for shared hostnames and wake-on-join.
 
-## What can I do with Operator?
+<a id="what-can-i-do-with-operator"></a>
+
+## Guides
 
 | I want to… | Guide |
 | --- | --- |

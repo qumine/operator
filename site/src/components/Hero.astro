@@ -8,13 +8,13 @@ const strategies = [
   ['Stopped', 'Stop the game and keep the world on disk.'],
 ];
 const guides = [
-  ['Connect through Gateway', 'Give worlds their own hostnames and enable wake-on-join.', 'gateway/'],
-  ['Welcome Bedrock players', 'Choose a dedicated Bedrock world or cross-play on Java.', 'bedrock/#bedrock-players-on-java'],
-  ['Import a server pack', 'Use a verified ZIP archive or update a Modrinth pack.', 'software/#server-zip-imports'],
-  ['Recover a world', 'Choose a backup and follow the restore to a new volume.', 'restore/'],
+  ['Connect through Gateway', 'Give worlds their own hostnames and wake them when players join.', 'gateway/'],
+  ['Let Bedrock players join', 'Run a Bedrock world or add cross-play to a Java server.', 'bedrock/#bedrock-players-on-java'],
+  ['Import a server pack', 'Install a server ZIP or a Modrinth pack.', 'software/#server-zip-imports'],
+  ['Recover a world', 'Restore a backup to a new volume.', 'restore/'],
   ['Choose who can join', 'Set operators and an allowlist for Java, Pumpkin or Bedrock.', 'access/'],
   ['Show a web map', 'Draw the world in 3D with BlueMap, on Vanilla too.', 'bluemap/'],
-  ['Track performance', 'Find tick times, memory use and player counts.', 'stats/'],
+  ['Track performance', 'Read tick times, memory use and player counts.', 'stats/'],
   ['Troubleshoot startup', 'Check progress, storage and the game logs.', 'troubleshooting/'],
 ];
 ---
@@ -33,7 +33,7 @@ const guides = [
 <section id="strategy">
   <div>
     <h2>When should the server run?</h2>
-    <p>Start or stop the quickstart world, or set up a routed world for automatic sleep.</p>
+    <p>Every server has a run strategy that you can change at any time. The commands use the quickstart server.</p>
     <fieldset>
       <legend>Choose a run strategy</legend>
       {strategies.map(([name, detail], i) => (
@@ -43,13 +43,13 @@ const guides = [
         </label>
       ))}
     </fieldset>
-    <a class="guide" href="/docs/lifecycle/">Explore the server lifecycle</a>
+    <a class="guide" href="/docs/lifecycle/">Read about the server lifecycle</a>
   </div>
   <div class="example" aria-live="polite">
     {strategies.map(([name]) => (
       <div data-strategy={name}>
         {name === 'OnDemand' ? (
-          <p>OnDemand needs a Gateway class. The private quickstart class falls back to Always. <a href="/docs/gateway/">Create a Gateway-backed world and test sleep and wake</a>.</p>
+          <p>OnDemand needs a class with Gateway exposure. The private quickstart server runs as Always. <a href="/docs/gateway/">Set up a world that sleeps and wakes</a>.</p>
         ) : <Code wrap lang="sh" title="survival" code={`kubectl -n default patch minecraftserver survival --type=merge -p '${JSON.stringify({ spec: { runStrategy: name } })}'`} />}
       </div>
     ))}
@@ -57,7 +57,7 @@ const guides = [
 </section>
 
 <nav aria-label="Operator guides">
-  <h2>What would you like to do?</h2>
+  <h2>Common tasks</h2>
   <div class="guides">
     {guides.map(([title, detail, path]) => (
       <a href={'/docs/' + path}><strong>{title}</strong><span>{detail}</span></a>

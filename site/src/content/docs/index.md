@@ -1,8 +1,8 @@
 ---
 title: Minecraft servers on Kubernetes
-description: Create a Minecraft server, keep its world on persistent storage, schedule backups and wake it when players join with QuMine Operator.
+description: QuMine Operator creates Minecraft servers on Kubernetes, keeps their worlds on persistent storage, and can back them up on a schedule and wake them when players join.
 template: splash
 hero:
-  title: Give every world a home.
-  tagline: Run Minecraft servers on Kubernetes with QuMine Operator. Choose the software, schedule backups and let idle servers sleep until friends join again.
+  title: Run Minecraft servers on Kubernetes.
+  tagline: QuMine Operator runs the software you choose and keeps each world on persistent storage. You can schedule backups and let idle servers sleep until someone joins.
 ---
