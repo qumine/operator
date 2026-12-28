@@ -177,10 +177,9 @@ type MinecraftBackupStatus struct {
 	// +optional
 	ExpirationTime *metav1.Time `json:"expirationTime,omitempty"`
 
-	// capturedBy records who captured the data: the agent of the running
-	// server (Agent), or the operator's Job from the stopped volume
-	// (Operator). Only Operator backups are independent of the server's
-	// plugin and mod code.
+	// capturedBy records who captured the data: the agent of the running server
+	// (Agent), or the operator from the stopped volume (Operator). Only Operator
+	// backups are independent of the server's plugin and mod code.
 	// +optional
 	CapturedBy BackupCapturer `json:"capturedBy,omitempty"`
 
@@ -208,20 +207,21 @@ type MinecraftBackupStatus struct {
 	// +kubebuilder:validation:Minimum=0
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 
-	// runtime the server ran when the backup was taken. Restoring requires a
-	// runtime with at least runtime.dataVersion.
+	// runtime that last ran the world. Restoring requires a runtime with at
+	// least runtime.dataVersion.
 	// +optional
 	Runtime *RuntimeStatus `json:"runtime,omitempty"`
 
-	// contentSHA256 is the fingerprint of the selection that last opened this
-	// world successfully. Pair it with runtime and a matching saved manifest.
-	// No download locations or credentials are stored here.
+	// contentSHA256 is the fingerprint of the software, addons and packs that
+	// last ran this world successfully, or of the failed update if unready is
+	// true. spec.recovery needs a server spec that matches it. It contains no
+	// URLs or credentials.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
 	ContentSHA256 string `json:"contentSHA256,omitempty"`
 
-	// unready marks a capture of an upgrade attempt that did not reach
-	// readiness. It is useful for diagnosis, not a known-good version.
+	// unready is true if an update had started on the world without accepting
+	// players. Use such a backup for diagnosis, not as a known-good version.
 	// +optional
 	Unready bool `json:"unready,omitempty"`
 }

@@ -145,8 +145,9 @@ spec:
                     properties:
                       bedrockJoinWaitTimeout:
                         description: |-
-                          bedrockJoinWaitTimeout lets Bedrock joins wait for a ready backend,
-                          subject to the Gateway cap. Omit for an immediate response.
+                          bedrockJoinWaitTimeout lets a Bedrock join wait this long for the server
+                          to be ready. The gateway's bedrock.joinWaitTimeout caps it and defaults to
+                          0s, which disables waiting. Omit it for an immediate response.
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
@@ -318,8 +319,10 @@ spec:
                         type: string
                       bedrockWakePolicy:
                         description: |-
-                          bedrockWakePolicy limits Bedrock wakes on native and cross-play routes.
-                          Omit to inherit the Gateway policy.
+                          bedrockWakePolicy limits how Bedrock players wake a sleeping server:
+                          Disabled, OnJoin, or OnDiscovery, which also wakes it when a client
+                          refreshes its server list. It cannot allow more than the gateway's own
+                          policy, which applies when it is omitted.
                         enum:
                         - Disabled
                         - OnJoin
@@ -480,10 +483,10 @@ spec:
                       proxyProtocol:
                         default: None
                         description: |-
-                          proxyProtocol is sent to servers whose software can accept it (Paper,
-                          Purpur, Leaf, Folia), so they see players' real addresses for bans and rate
-                          limits. The operator configures the server to expect it. Other
-                          software always gets None. Defaults to None.
+                          proxyProtocol V2 lets servers see players' real addresses, for bans and
+                          rate limits. It applies to Paper, Purpur, Leaf and Folia from Minecraft
+                          1.18 and to Pumpkin from 26.4, and the operator configures them to expect
+                          it. Other software and versions always get None. Defaults to None.
                         enum:
                         - None
                         - V2
@@ -611,7 +614,8 @@ spec:
                     default: OnNextStart
                     description: |-
                       updatePolicy decides when class edits and catalog image updates reach
-                      running servers. Defaults to OnNextStart.
+                      running servers: at their next start (OnNextStart) or at once, with a
+                      restart (Immediate). Defaults to OnNextStart.
                     enum:
                     - OnNextStart
                     - Immediate
@@ -646,8 +650,9 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   provisioning:
-                    description: provisioning is shown before the first container
-                      start.
+                    description: |-
+                      provisioning is shown until the server container starts, for example while
+                      the Pod waits for a node or its image.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -692,8 +697,8 @@ spec:
                     type: object
                   sleeping:
                     description: |-
-                      sleeping is shown while an OnDemand server sleeps. Joining wakes it,
-                      unless its wakePolicy is OnRequest.
+                      sleeping is shown while an OnDemand server sleeps or goes to sleep.
+                      Joining wakes it, unless its wakePolicy is OnRequest.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -762,7 +767,8 @@ spec:
                             && self.indexOf(''\n'') == self.lastIndexOf(''\n'')'
                     type: object
                   updating:
-                    description: updating is shown during a server update.
+                    description: updating is shown while an update is checked, backed
+                      up or rolled out.
                     properties:
                       disconnectMessage:
                         description: disconnectMessage is shown to a player who tries
@@ -816,9 +822,10 @@ spec:
                 type: object
               packImportClaim:
                 description: |-
-                  packImportClaim names the administrator-provided PVC in each server
-                  namespace for local ServerZip files. Leave unset to allow only HTTPS.
-                  The game and its content check can read the entire claim.
+                  packImportClaim is the name of a PVC with local server ZIPs, which an
+                  administrator provides in each server namespace. Leave it out to allow
+                  only HTTPS downloads. Every game and content check that uses the claim can
+                  read all of it.
                 maxLength: 253
                 minLength: 1
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -890,31 +897,37 @@ spec:
                     x-kubernetes-list-type: atomic
                 type: object
               serverList:
-                description: serverList sets defaults for unavailable Gateway responses.
-                  Each world can override these settings.
+                description: |-
+                  serverList sets what the gateway shows in the server list while a server
+                  of this class is unavailable. Each server can override it.
                 properties:
                   bedrockProtocol:
-                    description: bedrockProtocol is the protocol number corresponding
+                    description: bedrockProtocol is the protocol number that belongs
                       to bedrockVersion.
                     format: int32
                     minimum: 1
                     type: integer
                   bedrockVersion:
                     description: |-
-                      bedrockVersion and bedrockProtocol supply the game version and protocol
-                      until the Gateway replica has a status from the backend.
+                      bedrockVersion is the game version shown to Bedrock players until the
+                      gateway replica has a status from the server. Set it together with
+                      bedrockProtocol.
                     maxLength: 32
                     pattern: ^[0-9]+([.][0-9]+)+$
                     type: string
                   javaIcon:
-                    description: javaIcon is a 64x64 PNG data URI for modern Java
-                      status. Invalid images are omitted.
+                    description: |-
+                      javaIcon is the server icon shown to Java 1.7 and newer while the server
+                      is unavailable: a 64x64 PNG as a data:image/png;base64, URI. The gateway
+                      leaves out an invalid image.
                     maxLength: 24598
                     pattern: ^data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABA[A-Za-z0-9+/]+={0,2}$
                     type: string
                   javaMaxPlayers:
-                    description: javaMaxPlayers is the capacity shown in modern Java
-                      status. Set zero to override a class capacity.
+                    description: |-
+                      javaMaxPlayers is the player limit shown to Java 1.7 and newer while the
+                      server is unavailable. It does not change the game's own limit. Zero on a
+                      server overrides the class's value.
                     format: int32
                     minimum: 0
                     type: integer

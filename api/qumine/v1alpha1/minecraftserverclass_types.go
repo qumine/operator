@@ -86,9 +86,10 @@ type MinecraftServerClassSpec struct {
 	// +required
 	CatalogName ObjectName `json:"catalogName"`
 
-	// packImportClaim names the administrator-provided PVC in each server
-	// namespace for local ServerZip files. Leave unset to allow only HTTPS.
-	// The game and its content check can read the entire claim.
+	// packImportClaim is the name of a PVC with local server ZIPs, which an
+	// administrator provides in each server namespace. Leave it out to allow
+	// only HTTPS downloads. Every game and content check that uses the claim can
+	// read all of it.
 	// +optional
 	PackImportClaim ObjectName `json:"packImportClaim,omitempty"`
 
@@ -134,7 +135,8 @@ type MinecraftServerClassSpec struct {
 	// +kubebuilder:default={}
 	Network *ClassNetwork `json:"network,omitempty"`
 
-	// serverList sets defaults for unavailable Gateway responses. Each world can override these settings.
+	// serverList sets what the gateway shows in the server list while a server
+	// of this class is unavailable. Each server can override it.
 	// +optional
 	ServerList *ServerList `json:"serverList,omitempty"`
 
@@ -216,14 +218,17 @@ type ExposureGateway struct {
 	// +kubebuilder:validation:XValidation:rule=`!has(self.port)`,message="bedrockParentRef must select its listener by sectionName, not port"
 	BedrockParentRef *gwapiv1.ParentReference `json:"bedrockParentRef,omitempty"`
 
-	// bedrockWakePolicy limits Bedrock wakes on native and cross-play routes.
-	// Omit to inherit the Gateway policy.
+	// bedrockWakePolicy limits how Bedrock players wake a sleeping server:
+	// Disabled, OnJoin, or OnDiscovery, which also wakes it when a client
+	// refreshes its server list. It cannot allow more than the gateway's own
+	// policy, which applies when it is omitted.
 	// +optional
 	// +kubebuilder:validation:Enum=Disabled;OnJoin;OnDiscovery
 	BedrockWakePolicy string `json:"bedrockWakePolicy,omitempty"`
 
-	// bedrockJoinWaitTimeout lets Bedrock joins wait for a ready backend,
-	// subject to the Gateway cap. Omit for an immediate response.
+	// bedrockJoinWaitTimeout lets a Bedrock join wait this long for the server
+	// to be ready. The gateway's bedrock.joinWaitTimeout caps it and defaults to
+	// 0s, which disables waiting. Omit it for an immediate response.
 	// +optional
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
@@ -246,10 +251,10 @@ type ExposureGateway struct {
 	// +kubebuilder:default=voice
 	VoiceSectionName gwapiv1.SectionName `json:"voiceSectionName,omitempty"`
 
-	// proxyProtocol is sent to servers whose software can accept it (Paper,
-	// Purpur, Leaf, Folia), so they see players' real addresses for bans and rate
-	// limits. The operator configures the server to expect it. Other
-	// software always gets None. Defaults to None.
+	// proxyProtocol V2 lets servers see players' real addresses, for bans and
+	// rate limits. It applies to Paper, Purpur, Leaf and Folia from Minecraft
+	// 1.18 and to Pumpkin from 26.4, and the operator configures them to expect
+	// it. Other software and versions always get None. Defaults to None.
 	// +optional
 	// +kubebuilder:default=None
 	ProxyProtocol ProxyProtocol `json:"proxyProtocol,omitempty"`
@@ -316,7 +321,8 @@ type ClassLifecycle struct {
 	StopGracePeriod *metav1.Duration `json:"stopGracePeriod,omitempty"`
 
 	// updatePolicy decides when class edits and catalog image updates reach
-	// running servers. Defaults to OnNextStart.
+	// running servers: at their next start (OnNextStart) or at once, with a
+	// restart (Immediate). Defaults to OnNextStart.
 	// +optional
 	// +kubebuilder:default=OnNextStart
 	UpdatePolicy UpdatePolicy `json:"updatePolicy,omitempty"`
@@ -392,11 +398,12 @@ type ClassNetwork struct {
 
 // ClassMessages are shown in place of a server that cannot take players.
 type ClassMessages struct {
-	// provisioning is shown before the first container start.
+	// provisioning is shown until the server container starts, for example while
+	// the Pod waits for a node or its image.
 	// +optional
 	Provisioning *StateMessage `json:"provisioning,omitempty"`
 
-	// updating is shown during a server update.
+	// updating is shown while an update is checked, backed up or rolled out.
 	// +optional
 	Updating *StateMessage `json:"updating,omitempty"`
 
@@ -408,8 +415,8 @@ type ClassMessages struct {
 	// +optional
 	Failed *StateMessage `json:"failed,omitempty"`
 
-	// sleeping is shown while an OnDemand server sleeps. Joining wakes it,
-	// unless its wakePolicy is OnRequest.
+	// sleeping is shown while an OnDemand server sleeps or goes to sleep.
+	// Joining wakes it, unless its wakePolicy is OnRequest.
 	// +optional
 	Sleeping *StateMessage `json:"sleeping,omitempty"`
 

@@ -176,10 +176,14 @@ spec:
                     selection and reporting its exact installation without starting a game.
                   properties:
                     image:
+                      description: image reference, pinned by digest.
                       maxLength: 512
                       pattern: ^[\x21-\x3f\x41-\x7e]+@sha256:[a-f0-9]{64}$
                       type: string
                     javaMajor:
+                      description: |-
+                        javaMajor is the Java major version of the image. The image serves the
+                        game versions that need this Java version.
                       format: int32
                       maximum: 255
                       minimum: 8

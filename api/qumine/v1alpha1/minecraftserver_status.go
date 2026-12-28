@@ -221,12 +221,13 @@ type MinecraftServerStatus struct {
 	// +kubebuilder:validation:MaxItems=16
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// addresses players can join with. With gateway exposure: each hostname
-	// the gateway serves for this server, with the port of every listener it
-	// is attached to (hostnames that lost a conflict are left out). With a
-	// LoadBalancer Service: each load balancer address with the game port.
-	// Empty for NodePort Services (the Routable condition names the node
-	// port) and without exposure.
+	// addresses players can join with. With gateway exposure: each hostname the
+	// gateway serves for this server, with the port of the class's Java
+	// listener, or of its Bedrock listener for Bedrock Dedicated Server
+	// (hostnames that lost a conflict are left out). With a LoadBalancer
+	// Service: each load balancer address with the game port. Empty for NodePort
+	// Services (the Routable condition names the node port) and without
+	// exposure.
 	// +optional
 	// +listType=map
 	// +listMapKey=hostname
@@ -234,12 +235,11 @@ type MinecraftServerStatus struct {
 	// +kubebuilder:validation:MaxItems=64
 	Addresses []ServerAddress `json:"addresses,omitempty"`
 
-	// bedrockAddresses lists the dedicated server's addresses or the
-	// optional Bedrock endpoints of a Java server with spec.bedrock.
-	// With gateway exposure this includes each hostname the
-	// gateway serves for this server with the port of the Bedrock listener.
-	// With a LoadBalancer Service: each load balancer address with port
-	// 19132. Bedrock clients take the hostname and port separately.
+	// bedrockAddresses are addresses Bedrock players can join with, for Bedrock
+	// Dedicated Server and for servers with spec.bedrock. With gateway exposure:
+	// each hostname the gateway serves for this server, with the port of the
+	// Bedrock listener. With a LoadBalancer Service: each load balancer address
+	// with port 19132. Bedrock clients take the hostname and port separately.
 	// +optional
 	// +listType=map
 	// +listMapKey=hostname
@@ -259,17 +259,19 @@ type MinecraftServerStatus struct {
 	// +optional
 	Runtime *RuntimeStatus `json:"runtime,omitempty"`
 
-	// recovery records the most recent staged version and world restore.
+	// recovery is the progress of the latest spec.recovery request.
 	// +optional
 	Recovery *RecoveryStatus `json:"recovery,omitempty"`
 
-	// upgrade is the safety point for a replacement that has not yet
-	// accepted players. An unrelated failure must not suggest this backup.
+	// upgrade names the backup to go back to while an update has not accepted
+	// players yet. It is removed once the server is ready, so a later failure
+	// does not point to it.
 	// +optional
 	Upgrade *UpgradeStatus `json:"upgrade,omitempty"`
 
-	// checkedRuntime caches the successful, volume-free check of an exact
-	// Java selection. runtime remains the last applied selection.
+	// checkedRuntime is the last runtime that a content check resolved for a
+	// selection the catalog does not list exactly. The check never touches the
+	// world. runtime is the one that was applied.
 	// +optional
 	CheckedRuntime *CheckedRuntime `json:"checkedRuntime,omitempty"`
 
@@ -706,22 +708,28 @@ type BackupReferenceStatus struct {
 
 // CheckedRuntime binds the result to the image, software and selected content.
 type CheckedRuntime struct {
+	// request is a hash of the image, software, modpack and addons that were
+	// checked. The result is reused while it matches.
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
-	Request string        `json:"request"`
+	Request string `json:"request"`
+	// runtime is the exact runtime the check resolved.
 	Runtime RuntimeStatus `json:"runtime"`
 }
 
 // UpgradeStatus pins the automatic backup to one replacement template.
 type UpgradeStatus struct {
+	// backup is the backup taken before the update.
 	// +required
 	Backup LocalBackupReference `json:"backup"`
+	// targetHash is a hash of the updated runtime and content the backup belongs
+	// to.
 	// +required
 	// +kubebuilder:validation:MaxLength=64
 	TargetHash string `json:"targetHash"`
 
-	// attemptedContentSHA256 identifies a replacement that started touching
-	// files but has not yet accepted players. An offline capture of those
-	// files must not advertise the previous working version.
+	// attemptedContentSHA256 is the fingerprint of the updated content, set once
+	// the update has started on the world without accepting players. A backup
+	// taken from the stopped volume then is marked unready.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
 	AttemptedContentSHA256 string `json:"attemptedContentSHA256,omitempty"`
@@ -729,17 +737,21 @@ type UpgradeStatus struct {
 
 // RecoveryStatus identifies the request even after the restore is collected.
 type RecoveryStatus struct {
-	// checkedSelection is the server controller's receipt for the verified
-	// local ZIP source and selection before it creates a restore.
+	// checkedSelection records that the operator checked the local server ZIP
+	// and the selection before it created the restore.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
 	CheckedSelection string `json:"checkedSelection,omitempty"`
+	// name of the request, from spec.recovery.name.
 	// +required
 	Name ObjectName `json:"name"`
+	// backup the request asked for. Unset for a new world.
 	// +optional
 	Backup *LocalBackupReference `json:"backup,omitempty"`
+	// phase of the recovery.
 	// +required
 	Phase OperationPhase `json:"phase"`
+	// message explains the phase, for people.
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	Message string `json:"message,omitempty"`
