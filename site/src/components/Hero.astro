@@ -13,7 +13,7 @@ const guides = [
   ['Import a server pack', 'Install a server ZIP or a Modrinth pack.', 'software/#server-zip-imports'],
   ['Recover a world', 'Restore a backup to a new volume.', 'restore/'],
   ['Choose who can join', 'Set operators and an allowlist for Java, Pumpkin or Bedrock.', 'access/'],
-  ['Show a web map', 'Show the world in 3D with BlueMap, on Vanilla too.', 'bluemap/'],
+  ['Show a web map', 'Draw the world in 3D with BlueMap, on Vanilla too.', 'bluemap/'],
   ['Track performance', 'Read tick times, memory use and player counts.', 'stats/'],
   ['Troubleshoot startup', 'Check progress, storage and the game logs.', 'troubleshooting/'],
 ];
@@ -49,7 +49,7 @@ const guides = [
     {strategies.map(([name]) => (
       <div data-strategy={name}>
         {name === 'OnDemand' ? (
-          <p>OnDemand needs QuMine Gateway. Without it, the server runs as Always. <a href="/docs/gateway/">Set up a world that sleeps and wakes</a>.</p>
+          <p>OnDemand needs a class with Gateway exposure. The private quickstart server runs as Always. <a href="/docs/gateway/">Set up a world that sleeps and wakes</a>.</p>
         ) : <Code wrap lang="sh" title="survival" code={`kubectl -n default patch minecraftserver survival --type=merge -p '${JSON.stringify({ spec: { runStrategy: name } })}'`} />}
       </div>
     ))}

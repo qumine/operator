@@ -44,7 +44,7 @@ function rules(field) {
   if (field['x-kubernetes-list-map-keys']) notes.push('Keys ' + field['x-kubernetes-list-map-keys'].join(', '));
   for (const validation of field['x-kubernetes-validations'] ?? []) {
     const label = validation.rule.includes('oldSelf') ? 'Update rule' : 'Validation';
-    notes.push(label + ' — ' + (validation.message || '`' + validation.rule + '`'));
+    notes.push(label + ' — ' + (validation.message ? literals(validation.message) : '`' + validation.rule + '`'));
   }
   return notes.map(note => '- ' + note).join('\n');
 }
@@ -61,21 +61,33 @@ const guidance = {
 // Kubernetes conditions and Gateway API references have long generic
 // descriptions. Say only what applies to QuMine's own fields.
 const shared = {
-  'conditions[].lastTransitionTime': 'When the status last changed.',
+  'conditions[].lastTransitionTime': 'When the condition\'s status last changed.',
   'conditions[].message': 'Details for people. May be empty.',
   'conditions[].observedGeneration': 'The metadata.generation this condition was set for. A lower number than the current one means it is out of date.',
   'conditions[].reason': 'CamelCase identifier for the last change.',
   'arentRef.group': 'API group of the Gateway. Must be gateway.networking.k8s.io.',
   'arentRef.kind': 'Must be Gateway.',
   'arentRef.name': 'Name of the Gateway.',
-  'arentRef.namespace': 'Namespace of the Gateway. Must be set.',
-  'arentRef.port': 'Must not be set. Select the listener with sectionName.',
-  'arentRef.sectionName': 'Name of the listener. Must be set.',
+  'arentRef.namespace': 'Namespace of the Gateway.',
+  'arentRef.port': 'Select the listener with sectionName instead.',
+  'arentRef.sectionName': 'Name of the listener. It must allow routes from the server\'s namespace.',
+  'gateway.proxyProtocol': 'V2 sends players\' real addresses, for bans and rate limits, to Paper, Purpur, Leaf and Folia from 1.18 and Pumpkin from 26.4. Other versions and software receive plain TCP.',
 };
+// The class validates its Gateway references more strictly than the shared type.
+const presence = { 'arentRef.namespace': 'required', 'arentRef.sectionName': 'required', 'arentRef.port': 'forbidden' };
+
+const bySuffix = (map, path) => map[Object.keys(map).find(key => path.endsWith(key))];
+
+// Keep wildcards, flags and placeholders that Markdown would change.
+function literals(text) {
+  return text.replace(/"([^"]*)"|(?:<[\w ]+>\/?)+/g,
+    (match, quoted) => quoted === undefined || /^-|\*|--|</.test(quoted) ? '`' + (quoted ?? match) + '`' : match)
+    .replace(/`[^`]*`|</g, match => match === '<' ? '&lt;' : match);
+}
 
 function describe(path, field) {
-  const suffix = Object.keys(shared).find(key => path.endsWith(key));
-  return shared[suffix] ?? field.description?.replace(/\s+/g, ' ').replaceAll('<', '&lt;');
+  const text = bySuffix(shared, path) ?? field.description;
+  return text && literals(text.replace(/\s+/g, ' '));
 }
 
 function fields(parent, prefix, depth = 0) {
@@ -83,7 +95,7 @@ function fields(parent, prefix, depth = 0) {
   for (const [key, field] of Object.entries(parent.properties ?? {})) {
     const path = prefix ? prefix + '.' + key : key;
     const envelope = !prefix && ['apiVersion', 'kind', 'metadata'].includes(key);
-    const required = envelope ? 'manifest identity' : parent.required?.includes(key) ? 'required' : 'optional';
+    const required = envelope ? 'manifest identity' : bySuffix(presence, path) ?? (parent.required?.includes(key) ? 'required' : 'optional');
     const value = 'default' in field ? ' · default `' + JSON.stringify(field.default) + '`' : '';
     const item = field.items ?? field.additionalProperties;
     const title = depth < 2 && (field.properties || item?.properties)
