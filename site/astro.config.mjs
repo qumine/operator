@@ -1,5 +1,6 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { analytics } from './analytics.mjs';
 import { sections } from './navigation.mjs';
 import { site } from './url.mjs';
 
@@ -31,6 +32,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:image', content: new URL('/images/logo.png', site).href } },
         { tag: 'meta', attrs: { property: 'og:image:alt', content: 'QuMine Operator redstone control console' } },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary' } },
+        analytics,
       ],
     }),
   ],
