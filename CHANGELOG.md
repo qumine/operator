@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- The CRDs' field descriptions, which `kubectl explain` and the [reference](docs/reference.md#resource-fields) show, are complete and corrected. They now say, for example, which servers `proxyProtocol` applies to and that installations must not share a backup prefix. The schemas are otherwise unchanged.
+
 ## 0.12.0 · 2026-12-27
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server. Upgrade it before you apply the catalog of Server v0.9.0.
