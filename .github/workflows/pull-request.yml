@@ -89,6 +89,8 @@ jobs:
           go mod tidy -diff
       - name: Check generated files
         run: make verify
+      - name: Compare the contract copies with their pinned releases
+        run: hack/contracts.sh pinned
       - name: Save the default-branch cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
