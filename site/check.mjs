@@ -54,7 +54,11 @@ for (const file of readdirSync('dist', { recursive: true })) {
   anchors.set(page, new Set());
   headings.set(page, []);
   code.set(page, new Set());
-  inspect(parse(readFileSync('dist/' + file, 'utf8')), page);
+  const html = readFileSync('dist/' + file, 'utf8');
+  if (html.includes("plausible?.('404')") !== (file === '404.html')) {
+    throw new Error('Expected the 404 event on the 404 page only: ' + page);
+  }
+  inspect(parse(html), page);
 }
 
 // Astro rejects a navigation entry without a page, but not the reverse.
