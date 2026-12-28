@@ -22,7 +22,7 @@ function example(kind) {
     .find(block => block.includes('\nkind: ' + kind + '\n'));
   if (!manifest) throw new Error('Missing example for ' + kind);
   const uid = manifest.includes('_uid:') ? ' Replace sample UIDs with live values.' : '';
-  return 'Adapt the [worked example](../' + source + ') and verify prerequisites before applying.' + uid + '\n\n```yaml\n' +
+  return 'This manifest comes from the [guide](../' + source + ') that lists its prerequisites.' + uid + '\n\n```yaml\n' +
     manifest.replace(/\$\{server_uid:[^}]+\}/g, '11111111-2222-4333-8444-555555555555')
       .replace(/\$\{backup_uid:[^}]+\}/g, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee') + '\n```';
 }
@@ -52,11 +52,31 @@ function rules(field) {
 // Deployment and deletion behavior depends on other objects and cannot be
 // inferred from the schema defaults alone. Keep release schemas untouched.
 const guidance = {
-  MinecraftServer: 'Manage one Java or native Bedrock world. A resolvable [class and catalog](classes.md) are essential. Stopping keeps the PVC. [Deleting a server](uninstall.md) can remove it without a backup.',
-  MinecraftBackup: 'Capture one world. Folia, Bedrock and Pumpkin need a stopped volume. See [scheduling and expiry](schedules.md).',
-  MinecraftBackupLocation: '**Reserve a unique bucket or non-overlapping prefix per installation.** The [orphan sweep](backups.md#expiry-and-the-sweep) can delete another cluster’s archives.',
-  MinecraftRestore: 'Replace a world on a new claim. [Protect your data](restore.md) before submitting. A successful switch normally deletes the original PVC.',
+  MinecraftServer: 'One Java or Bedrock server with its own world. It needs a [class and catalog](classes.md). Stopping keeps the PVC. [Deleting a server](uninstall.md) can remove it without a backup.',
+  MinecraftBackup: 'A backup of one world. Folia, Bedrock and Pumpkin need a stopped volume. See [scheduling and expiry](schedules.md).',
+  MinecraftBackupLocation: '**Reserve a unique bucket or non-overlapping prefix per installation.** The [orphan sweep](backups.md#expiry-and-the-sweep) can delete another cluster\'s archives.',
+  MinecraftRestore: 'Replaces a world on a new claim. A successful switch normally deletes the original PVC, so [protect your data](restore.md) first.',
 };
+
+// Kubernetes conditions and Gateway API references have long generic
+// descriptions. Say only what applies to QuMine's own fields.
+const shared = {
+  'conditions[].lastTransitionTime': 'When the status last changed.',
+  'conditions[].message': 'Details for people. May be empty.',
+  'conditions[].observedGeneration': 'The metadata.generation this condition was set for. A lower number than the current one means it is out of date.',
+  'conditions[].reason': 'CamelCase identifier for the last change.',
+  'arentRef.group': 'API group of the Gateway. Must be gateway.networking.k8s.io.',
+  'arentRef.kind': 'Must be Gateway.',
+  'arentRef.name': 'Name of the Gateway.',
+  'arentRef.namespace': 'Namespace of the Gateway. Must be set.',
+  'arentRef.port': 'Must not be set. Select the listener with sectionName.',
+  'arentRef.sectionName': 'Name of the listener. Must be set.',
+};
+
+function describe(path, field) {
+  const suffix = Object.keys(shared).find(key => path.endsWith(key));
+  return shared[suffix] ?? field.description?.replace(/\s+/g, ' ').replaceAll('<', '&lt;');
+}
 
 function fields(parent, prefix, depth = 0) {
   const result = [];
@@ -69,7 +89,7 @@ function fields(parent, prefix, depth = 0) {
     const title = depth < 2 && (field.properties || item?.properties)
       ? '#'.repeat(depth + 2) + ' ' + path : '**`' + path + '`**';
     result.push(title, '`' + type(field) + '` · ' + required + value,
-      field.description?.replace(/\s+/g, ' ').replaceAll('<', '&lt;'), rules(field));
+      describe(path, field), rules(field));
     if (item) {
       const constraints = rules(item);
       if (constraints) result.push('For each item', constraints);
@@ -86,7 +106,7 @@ export function resourceGuide(kind) {
     guidance[kind] ?? schema.description?.replace(/\s+/g, ' '),
     '## Example', example(kind),
     '## Reading the schema',
-    'Supply apiVersion, kind and metadata with a name or generateName. Required fields apply when their parent exists. Defaults shown here come from the CRD. Controller behavior can supply additional defaults. `[]` marks list items and `{}` marks map values. Only the controller writes status. Check update rules on the resource and its parents for immutability and conditional changes.',
+    'A required field applies only when its parent exists. Defaults come from the CRD, and the controller can add others. `[]` marks list items and `{}` map values. Only the controller writes status. An update rule also applies to the fields below it.',
     rules(schema), ...fields(schema, ''),
   ].filter(Boolean).join('\n\n');
 }

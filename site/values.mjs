@@ -4,16 +4,16 @@ import { parse } from 'yaml';
 const groups = {
   'Image and registry': {
     'image.repository': 'Image path without a tag. Change this and `image.tag` together for a custom build.',
-    'image.tag': 'Empty selects the chart appVersion. Set `"latest"` with `Always` for `ghcr.io/qumine/operator:latest` at startup. See [release selection](helm.md#choosing-a-release).',
+    'image.tag': 'Empty selects the chart appVersion. See [release selection](helm.md#choosing-a-release).',
     'image.pullPolicy': '`IfNotPresent`, `Always` or `Never`. Use `Always` for a moving tag.',
     imagePullSecrets: 'Existing Secrets in the release namespace, for example `[{name: ghcr-pull}]`. See [registry access](helm.md#registry-access).',
   },
   'Controller Pods': {
-    replicaCount: 'One controller leads reconciliation. Multiple replicas also serve the management proxy.',
+    replicaCount: 'One replica leads reconciliation. All replicas serve the management proxy.',
     extraArgs: 'Additional [controller flags](flags.md). Supply one argument per list entry.',
     'resources.requests.cpu': 'CPU requested for each controller Pod.',
     'resources.requests.memory': 'Memory requested for each controller Pod.',
-    'resources.limits.memory': 'Memory ceiling per controller Pod. Game resources are configured separately.',
+    'resources.limits.memory': 'Memory limit for each controller Pod. Each server sets its own game resources.',
   },
   'Networking and downloads': {
     'gateway.enabled': 'Grant route access after [installing QuMine Gateway](gateway.md).',
@@ -39,7 +39,7 @@ export function valuesGuide(yaml) {
   const defaults = new Map();
   collect(parse(yaml), defaults);
   const lines = [
-    'Search for a key with site search or Find in page. Use nested keys in a values file or dotted paths with Helm. [Download values.yaml](/downloads/values.yaml)',
+    'Use nested keys in a values file or dotted paths with `--set`. [Download values.yaml](/downloads/values.yaml)',
   ];
   for (const [heading, entries] of Object.entries(groups)) {
     lines.push('', '## ' + heading, '', '| Key and type | Default and usage |', '| --- | --- |');
