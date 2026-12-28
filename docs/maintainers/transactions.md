@@ -4,7 +4,7 @@
 
 **What is held back** (`resolve`) is only what the server's state cannot take:
 
-- Software, addons, `spec.modpack` and `spec.bedrockPacks` are held back together to keep the world compatible. Vanilla can change to another Java runtime. Paper, Purpur, Leaf and Folia can change among each other. A Fabric, Quilt, Forge or NeoForge world keeps its loader. While software is held back, a changed addon list or modpack is held back with it and the applied ones stay.
+- Software, addons, `spec.modpack` and `spec.bedrockPacks` are held back together to keep the world compatible, and the applied ones stay. Vanilla can change to another Java runtime. Paper, Purpur, Leaf and Folia can change among each other. A Fabric, Quilt, Forge or NeoForge world keeps its loader.
 - Downgrades, and removed and deprecated catalog entries.
 - Volume shrink, unknown time zones and unparsable schedules.
 - `OnDemand` without gateway exposure, which runs `Always`.
@@ -59,7 +59,7 @@ These rules apply to `OnDemand` servers.
 ### Queue and Lease
 
 - One operation per server runs at a time, in creation order. A restore's safety backup runs as part of the restore.
-- A safety backup is told by its `BeforeRestore` trigger, which the admission policy reserves for the operator, and the restore's server UID. Its name and `qumine.io/safety-backup-of` annotation are not enough, because a user can give them to a `Manual` backup.
+- The operator recognizes a safety backup by its `BeforeRestore` trigger, which the admission policy reserves for the operator, and the restore's server UID. Its name and `qumine.io/safety-backup-of` annotation are not enough, because a user can give them to a `Manual` backup.
 - An operation is admitted by an optimistic write of its UID to the server's operation Lease (read uncached) before its first side effect. Two operations that both see themselves first in the queue therefore never both run.
 - The reservation lapses once its holder has left the queue. An admitted operation keeps its turn when an older one joins the queue late.
 
@@ -86,8 +86,7 @@ These rules apply to `OnDemand` servers.
 
 ### Object store upload
 
-- The archive goes through a multipart upload with pre-signed part URLs, an operator-side size check and verification in a Job. A conditional server-side copy then moves it to the final key (see [backup storage](../backups.md)).
-- Uploads are capped at the server's volume size.
+The archive is uploaded in parts, checked, verified in a Job and copied to its final key. See [object store mechanics](object-store.md#upload).
 
 ### Snapshots: save pause
 
@@ -118,11 +117,9 @@ VolumeSnapshot locations take CSI snapshots.
 
 - Pruning keeps `spec.backups.keep` scheduled backups.
 - `status.expirationTime` is the earliest of `retainUntil` and the class's retention for the trigger, with failed backups kept a week.
-- Deletion, namespace termination, the sweep and the upload origin are described in [object store mechanics](object-store.md).
+- [Object store mechanics](object-store.md) covers deletion, the sweep and the upload origin.
 
 ## Restores
-
-The API describes what a restore does. These rules keep it safe.
 
 ### Holding the server
 
@@ -157,7 +154,7 @@ The API describes what a restore does. These rules keep it safe.
 ### Rollback and cleanup
 
 - A restore that fails or is deleted before its commit rolls back: its volume, Job and request Secret are deleted.
-- After the switch, `complete` calls `deleteReplaced` before reporting success. The controller checks the active claim and server identity again. It normally deletes other data claims, but preserves them when it cannot confirm the switch or an expected ZIP grant changed. See the [commit](../../restore/restore.go) and [volume](../../restore/volume.go) code.
+- After the switch, `complete` calls `deleteReplaced` before reporting success. The controller checks the active claim and server identity again. It normally deletes other data claims, but preserves them when it cannot confirm the switch or an expected ZIP grant changed.
 
 ### Bootstrap
 

@@ -44,7 +44,7 @@ go test ./backup ./restore ./queue
 go test ./proxy ./job
 ```
 
-Use `optest` to drive reconciliation deterministically and `make test` for the API server, standalone and integration scenarios. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. For a schema change also test the oldest and newest supported Kubernetes versions. After changing Go declarations run `make generate manifests` and include the output. `make verify` checks for drift. Include new suites that depend on Kubernetes in the `test-compat` package list. See [running checks](CONTRIBUTING.md#running-checks) for the full local check list and [setup](CONTRIBUTING.md#set-up-a-checkout) for the tool versions.
+Use `make test` for the API server, standalone and integration scenarios. A bare `go test ./...` skips envtest without `KUBEBUILDER_ASSETS`. For a schema change also test the oldest and newest supported Kubernetes versions. After changing Go declarations run `make generate manifests` and include the output. `make verify` checks for drift. Include new suites that depend on Kubernetes in the `test-compat` package list. See [running checks](CONTRIBUTING.md#running-checks) for the full local check list and [setup](CONTRIBUTING.md#set-up-a-checkout) for the tool versions.
 
 ## Release examples
 
@@ -54,7 +54,7 @@ Keep install commands independent of the QuMine release number. Omit `--version`
 
 Follow the [commit and PR title conventions](CONTRIBUTING.md#commits-and-pull-request-titles). Use Conventional Commits for every commit on a PR branch and for the PR title, for example `fix(restore): preserve the original volume on failure`. Mark breaking changes with `!` and document the migration. Operator is squash-only, so the PR title should summarize the result that belongs on `main`.
 
-Prefer small, focused commits that can be tested and reverted independently. Keep tests and generated outputs with the code they cover. Run the relevant checks for each commit and avoid mixing unrelated changes.
+Prefer small, focused commits that can be tested and reverted independently. Keep tests and generated outputs with the code they cover, and run the relevant checks for each commit.
 
 Follow the [DCO sign-off instructions](CONTRIBUTING.md#dco-sign-off). Only add a contributor's `Signed-off-by` trailer with their explicit authorization for the contribution. Use `git commit -s` for sign-off or `git commit -sS` to also sign cryptographically. Check each commit's trailer against its author before opening the PR. A verified SSH signature alone does not replace DCO sign-off.
 
