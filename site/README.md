@@ -21,6 +21,10 @@ The [CRD generator](crds.mjs) reads the storage version of each schema in the [c
 
 The build compares [flag table](../docs/flags.md) entries with flag registrations in the [controller](../cmd/operator/). Put each flag in the first column, wrapped in backticks, and document binary defaults separately from Helm settings. When moving a section, keep an anchor and link at the original URL. Empty Unreleased sections keep their anchor on Pages.
 
+## Analytics
+
+[analytics.mjs](analytics.mjs) adds our self-hosted [Plausible](https://plausible.io/data-policy) to every page. It counts page views and outbound link clicks without cookies. The script loads only on `operator.qumine.io`, so local builds send nothing.
+
 ## Artwork
 
 The clock tower overlooks two server racks connected by redstone to the Operator console. Use the [daylight scene](src/assets/control-room.webp) for the light theme and the [dusk scene](src/assets/control-room-dusk.webp) for the dark theme. Both are transparent 1800 × 1200 WebP renders with identical framing.
