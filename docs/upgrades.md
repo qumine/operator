@@ -2,19 +2,22 @@
 
 ## Upgrade precautions
 
-Check your context and [back up every world](backups.md). Keep the source catalog, manifests and verified independent copies. Helm does not upgrade CRDs automatically and retains them on uninstall. For a manifest installation use the [two verified bundles from one release](manifests.md). For Helm use the sequence below.
+Upgrade the CRDs before the controller and its clients. Helm does not upgrade CRDs and keeps them on uninstall. For Helm, use the sequence below. For a manifest installation, apply the [two verified bundles from one release](manifests.md).
 
-The [stats proxy](stats.md) can expose player names alongside TPS and MSPT. Review `minecraftservers/stats` grants, including the aggregated view role, when upgrading.
+Before you start:
 
-For [adaptive Java heap sizing](software.md#java-heap-sizing), update the MinecraftServer CRD and controller and select a compatible Server image. The old CRD wrote `spec.jvm.heapPercentage: 75` even when the manifest omitted it. Stored percentages stay fixed. To switch an existing server, remove the field from the live resource and any managed manifest after upgrading the CRD. Check the stored spec after applying the change. The next rollout reuses the world volume. Older agents and controllers use 75% when the field is absent.
+- [Back up every world](backups.md) and keep verified independent copies.
+- Keep the source manifests and catalog, with its original digests, for [recovery](recovery.md).
+- Set `spec.backups.requireBeforeUpdate: true` on servers that must not change software without a backup.
+- Allow the content check Job network access to the configured sources and temporary disk space.
 
-The `qumine-operator` ServiceAccount disables automatic token mounting. The controller Pod explicitly requests its API token. Reserve this account for the controller. If you reuse it for a custom workload, review that workload’s identity before upgrading.
+**Stats access.** The [stats proxy](stats.md) can expose player names. Review who can read it, [including through the built-in `view` role](proxy.md#effective-access).
 
-For an initialized world, enable backups on its class. Set `spec.backups.requireBeforeUpdate: true` on the server to block upgrades if its class has no backup location. The check Job needs network access to the configured sources and temporary disk space. Keep the original catalog digests available for [recovery](recovery.md). Upgrade the CRDs before the controller and its clients.
+**Java heap size.** For [adaptive sizing](software.md#java-heap-sizing), update the MinecraftServer CRD and controller and select a compatible Server image. The CRD of Operator 0.1.0 wrote `spec.jvm.heapPercentage: 75` even when the manifest omitted it, and stored percentages stay fixed. To switch an existing server, remove the field from the live resource and any managed manifest after upgrading the CRD, then check the stored spec. Older agents and controllers use 75% when the field is absent.
 
 ## Upgrade the Helm release
 
-Check the [release notes](../CHANGELOG.md). In an empty directory [verify and download the latest stable release](releases.md#verify-a-release) once. Continue in that same shell with its resolved `tag`, verified CRDs and chart archive. Supply your reviewed existing settings as `values.yaml`, including any explicit image overrides. Check those overrides are compatible with this release. Stop on any failure.
+Read the [release notes](../CHANGELOG.md). In an empty directory, [verify and download the latest stable release](releases.md#verify-a-release). Continue in the same shell, which has the resolved `tag`, verified CRDs and chart archive. Save your existing settings as `values.yaml` and check that any image overrides are compatible with this release. Stop on any failure.
 
 ```sh
 kubectl config current-context
@@ -28,8 +31,8 @@ kubectl -n qumine-system rollout status deployment/qumine-operator
 kubectl get minecraftservers -A
 ```
 
-Compare the server conditions and active claims with your inventory. Check that standalone servers remain private or Service-backed and that Gateway routes are still programmed where enabled. Keep existing PVCs in place. Older clients must preserve fields they do not understand.
+Compare the server conditions and active claims with the state before the upgrade. Standalone servers should still be private or Service-backed, and Gateway routes still programmed. Keep existing PVCs in place. Older clients must preserve fields they do not understand.
 
 ## Roll back the controller
 
-Check `helm history manager -n qumine-system` and select a compatible revision. Roll back the entire release together. Keep the newer CRDs while objects still use the expanded fields. A controller rollback does not revert Minecraft data. For a game downgrade follow [versioned recovery](recovery.md).
+Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. A controller rollback does not revert Minecraft data. To go back to an older game version, follow [versioned recovery](recovery.md).

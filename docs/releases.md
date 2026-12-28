@@ -1,10 +1,10 @@
 # Verify QuMine Operator releases
 
-The [latest stable release](https://github.com/qumine/operator/releases/latest) provides a Linux image for amd64 and arm64, the Helm archive and [two manifest bundles](manifests.md). For installation, follow the [Helm guide](helm.md). For compatibility and migration steps, read the [changelog](../CHANGELOG.md).
+The [latest stable release](https://github.com/qumine/operator/releases/latest) has a Linux image for amd64 and arm64, the Helm archive and [two manifest bundles](manifests.md). To install it, follow the [Helm guide](helm.md). The [changelog](../CHANGELOG.md) covers compatibility and migration steps.
 
 ## Verify a release
 
-Use a current GitHub CLI, shasum and an empty directory. Run both blocks in the same shell and stop at the first error. Resolve the latest stable tag once, then verify that exact release. The image alias `ghcr.io/qumine/operator:latest` can move between checks. GitHub's [immutable release attestation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) covers the tag, commit and uploaded release files.
+You need a current GitHub CLI, shasum and an empty directory. Run both blocks in the same shell and stop at the first error. They resolve the latest stable tag once and verify that exact release, because the image alias `ghcr.io/qumine/operator:latest` can move between checks. GitHub's [immutable release attestation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) covers the tag, commit and uploaded release files.
 
 ```sh
 repo=qumine/operator
@@ -17,7 +17,7 @@ gh release verify-asset "$tag" checksums.txt -R "$repo"
 shasum -a 256 -c checksums.txt
 ```
 
-Verify build provenance separately with [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Sign in to GHCR for OCI verification. These checks require the Operator repository, its release workflow and the exact tag. For a known commit, also pass `--source-digest` with its full SHA.
+Next, verify the build provenance with [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Sign in to GHCR for the OCI checks. They require the Operator repository, its release workflow and the exact tag. For a known commit, also pass `--source-digest` with its full SHA.
 
 ```sh
 verify_operator() {
@@ -33,10 +33,8 @@ verify_operator "oci://ghcr.io/qumine/operator:$version"
 verify_operator "oci://ghcr.io/qumine/charts/qumine-operator:$version"
 ```
 
-For deployments pinned by digest, verify the same `@sha256:…` reference you intend to deploy. The image attestation covers the multi-platform index. The Helm archive and the registry manifest have distinct digests. Use GitHub CLI for this chart's provenance. Helm's `--verify` requires a separate PGP `.prov` file.
+If you deploy by digest, verify the same `@sha256:…` reference. The image attestation covers the multi-platform index. Helm's `--verify` does not work here, because it needs a separate PGP `.prov` file.
 
 ## Development images
 
-Use the matching chart and versioned image for a reproducible deployment. The [development image](maintainers/publishing.md#development-images) is opt-in.
-
-Maintainers can find [publication and delivery procedures](maintainers/publishing.md) in the repository.
+The [development image](maintainers/publishing.md#development-images) is opt-in. For a reproducible deployment, use a released chart and its image.

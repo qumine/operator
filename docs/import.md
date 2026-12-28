@@ -1,12 +1,16 @@
 # Import an existing world
 
-Create a new server to test an import without touching the original. For an existing initialized server use [restore](restore.md). A [server pack](software.md#server-zip-imports) installs software and mods separately.
+Import into a new server, so the original stays untouched. To replace the world of an existing server, use [restore](restore.md). A [server pack](software.md#server-zip-imports) installs software and mods, not a world.
 
-Stop writes to the source and keep a verified independent copy. Check the [class and catalog](classes.md), [EULA](https://aka.ms/MinecraftEULA), loader, plugins and world data version. The examples assume you accept the EULA and `local` supports Paper 26.3. Use the source selection and managed content, avoid downgrades and never mix native and Java formats. Allow space for both archive and extracted files.
+Stop writes to the source and keep a verified independent copy. Use the source's game version, loader, plugins and other content. Avoid downgrades, and never mix native and Java formats. Allow space for both the archive and the extracted files.
+
+The examples accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and assume that the [class](classes.md) `local` supports Paper 26.3.
 
 ## Start from an archive
 
-Use a trusted ZIP, tar.gz or tar.zst (zstd window at most 32 MiB). Put the **contents** of the server data directory at the root, for example `world/level.dat` alongside the other server files. Inspect plugins and remove secrets. Check the exact archive against a trusted digest with `shasum -a 256 world.zip`. Supply the lowercase digest after `sha256:`. Use an HTTPS source reachable from the game Pod under its network policy. Anyone who can read the server can see the URL. Avoid credentials and sensitive query strings.
+Use a trusted ZIP, tar.gz or tar.zst (zstd window at most 32 MiB). Put the **contents** of the server data directory at the root, for example `world/level.dat` alongside the other server files. Inspect plugins and remove secrets.
+
+Compare the output of `shasum -a 256 world.zip` with a trusted digest and write it in lowercase after `sha256:`. The game Pod downloads the archive over HTTPS, so its network policy has to allow the source. Anyone who can read the server can see the URL, so leave credentials and sensitive query strings out of it.
 
 Save as `import.yaml`, replacing the URL and example checksum.
 
@@ -29,7 +33,7 @@ Run `kubectl create -f import.yaml` once. The game Pod verifies the archive befo
 
 ## Start from a backup
 
-Alternatively, use a completed [backup](restore.md#take-a-manual-backup) in the same namespace. Check `status.runtime`, `status.contentSHA256`, size and expiry first. Keep the original backup and location accessible. Use compatible storage for snapshots. This creates a separate world on a fresh claim.
+You can also start from a completed [backup](restore.md#take-a-manual-backup) in the same namespace. This creates a separate world on a fresh claim. Check the backup's `status.runtime`, `status.contentSHA256`, size and expiry first, and keep the backup and its location accessible. Snapshots need compatible storage.
 
 ```sh
 kubectl -n default get minecraftbackup survival-before-update -o yaml
@@ -57,4 +61,9 @@ YAML
 
 Watch `kubectl -n default get minecraftserver imported -w`. Check `DataInitialized=True`, `Ready=True` and join via `kubectl -n default port-forward service/imported 25566:25565` at `localhost:25566`. Verify dimensions, player data and access before moving traffic.
 
-If `DataInitialized=False` with `BootstrapFailed`, describe the server. Check Pod logs for archive errors or inspect `minecraftrestore/imported-bootstrap` for backup errors. Correct the source before `status.dataInitializedTime` is set. For a failed internal restore, confirm it belongs to this server and remove only that failed restore to let Operator recreate it. For an archive, fix the digest or reachability and [retry startup](lifecycle.md#control-a-world). Removing bootstrap after failure can start an empty world. Bootstrap can only be added at creation. After initialization, remove the field or leave it unchanged.
+If `DataInitialized=False` with `BootstrapFailed`, describe the server. You can correct the source until `status.dataInitializedTime` is set.
+
+- **Archive:** read the Pod logs, fix the digest or reachability and [retry startup](lifecycle.md#control-a-world).
+- **Backup:** inspect `minecraftrestore/imported-bootstrap`. Confirm that it belongs to this server, then delete only that failed restore. Operator creates it again.
+
+Do not remove `bootstrap` after a failure, because the server can then start with an empty world. You can add it only at creation. After initialization, remove it or leave it unchanged.

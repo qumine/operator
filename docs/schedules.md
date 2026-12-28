@@ -1,6 +1,6 @@
 # Schedule and retain backups
 
-First [verify a manual backup](backups.md#connect-the-class-and-verify). A schedule cannot create storage. Start with an initialized world and a class with `spec.backups.locationName`. This example runs at 03:15 UTC each day.
+[Set up backup storage and verify a manual backup](backups.md#connect-the-class-and-verify) first. The world must be initialized. This example runs at 03:15 UTC each day.
 
 ```sh
 kubectl -n default patch minecraftserver survival --type=merge \
@@ -9,21 +9,26 @@ kubectl -n default get minecraftserver survival -o jsonpath='{.status.nextSchedu
 kubectl -n default get minecraftbackups --watch
 ```
 
-Use five cron fields or a preset such as `@daily`. Schedules always use UTC, regardless of `spec.timeZone`. Set `schedule` to `""` to disable future runs. Inspect `Accepted` for `InvalidSchedule` and `Degraded` for `ScheduledBackupFailed`.
+Use five cron fields or a preset such as `@daily`. Schedules always use UTC, regardless of `spec.timeZone`. Set `schedule` to `""` to disable future runs. If nothing runs, check `Accepted` for `InvalidSchedule` and `Degraded` for `ScheduledBackupFailed`.
 
 ## When a slot passes
 
-An unfinished scheduled backup or an uninitialized world skips the slot. After downtime only the newest missed slot is eligible. A refused create can be retried. Backups and restores serialize per server. Check the backup trigger, `status.capturedBy` and `Succeeded`. A scheduled object alone does not prove you have a usable backup.
+A slot is skipped while an earlier scheduled backup is unfinished or the world is uninitialized. After downtime only the newest missed slot can still run. If creating the backup is refused, the operator can try again. Backups and restores of one server run one at a time. A scheduled object alone does not prove that you have a usable backup, so check `Succeeded`.
 
-Folia, native Bedrock and Pumpkin need a stopped volume. Arrange a [stop](lifecycle.md) or sleep window and wait for completion before starting again. A restart alone can immediately reclaim the volume. Sleeping servers stay asleep during capture.
+Folia, native Bedrock and Pumpkin need a stopped volume. Plan a [stop](lifecycle.md#control-a-world) or sleep window and wait for the backup before you start again. A restart is not enough, because the new Pod can take the volume right away. Sleeping servers stay asleep during the backup.
 
 ## Retention and safeguards
 
 | Setting | Effect |
 | --- | --- |
 | `keep` | Keep the newest completed scheduled backups for this server UID (1–365, default 7). Older ones are deleted. Manual and protection backups are separate. |
-| `beforeUpdate` | Defaults to true. With storage, capture the stopped world before changing software, game, build, loader, addons or packs. A same-selection image rebuild alone does not trigger it. |
-| `requireBeforeUpdate` | Defaults off. Takes precedence over `beforeUpdate` and holds an initialized world’s upgrade if its class cannot back it up. |
-| `finalBackup` | Defaults to true. With class storage, deletion normally waits for a completed stopped-volume backup. Without storage or with this disabled the PVC can be deleted without one. [Do not delete the namespace first](uninstall.md). |
+| `beforeUpdate` | Defaults to true. With storage, back up the stopped world before changing software, game, build, loader, addons or packs. Rebuilding an image with the same selection does not trigger it. |
+| `requireBeforeUpdate` | Defaults to false. Holds an initialized world's upgrade if its class cannot back it up. Takes precedence over `beforeUpdate`. |
+| `finalBackup` | Defaults to true. With storage, deletion normally waits for a completed backup of the stopped volume. Without storage or with this disabled, the PVC can be deleted without one. [Do not delete the namespace first](uninstall.md). |
 
-The class’s `spec.backups.automaticBackupRetention` defaults to 168h for BeforeUpdate and BeforeRestore. `finalBackupRetention` defaults to 720h for Final and caps other backups after server deletion. A manual backup has no schedule count limit. Failed backups normally expire after seven days. A backup’s `spec.retainUntil` can shorten retention. Check `status.expirationTime` and keep independent copies outside the sweep. Only the operator may set non-Manual triggers. Large worlds may need a longer [live backup limit](backups.md#upload).
+The class sets how long other backups are kept:
+
+- `spec.backups.automaticBackupRetention` (default 168h) covers BeforeUpdate and BeforeRestore backups.
+- `spec.backups.finalBackupRetention` (default 720h) covers Final backups and caps every other backup once its server is deleted.
+
+Manual backups have no count limit. Failed backups normally expire after seven days. `spec.retainUntil` on a backup can shorten its retention. Check `status.expirationTime`, and keep independent copies outside the sweep. Large worlds may need a longer [live backup limit](backups.md#upload).

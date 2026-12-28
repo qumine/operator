@@ -8,11 +8,11 @@ Three workflows cover every change:
 | [Dev Release](../.github/workflows/dev-release.yml) | Pushes to `main` and manual runs | `Checks`, `Publish`, `Publish Docs`, `Test End-to-End` |
 | [Release](../.github/workflows/release.yml) | Version tags and their manual approval | `Checks`, `Rehearse`, `Publish`, `Announce` |
 
-`Checks` repeats the four pull request jobs before anything is published. `Test End-to-End` is the [end-to-end test](e2e-test.md), which runs only on request.
+`Checks` repeats the four pull request jobs before anything is published. The [end-to-end test](e2e-test.md) runs only on request.
 
 ## Required checks
 
-Pull requests and merge groups run four checks in parallel. None has a path filter. GitHub creates a [merge group](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) against the current base and earlier queued changes, so its commit needs its own results. A newer push to the same PR cancels the older PR run.
+All four checks run in parallel, without path filters, on pull requests and merge groups. GitHub creates a [merge group](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) against the current base and earlier queued changes, so its commit needs its own results. A newer push to the same PR cancels the older PR run.
 
 | Check | What runs |
 | --- | --- |
@@ -21,12 +21,12 @@ Pull requests and merge groups run four checks in parallel. None has a path filt
 | `Build` | Operator build, Helm, install bundle, GoReleaser and signed tag checks |
 | `Docs` | Documentation site and its links |
 
-Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles). All four checks must pass and review conversations must be resolved before merging. See [CI administration](maintainers/ci.md) for cache settings.
+All four must pass and review conversations must be resolved before merging. Pull requests use [Conventional Commits and DCO sign-off](../CONTRIBUTING.md#commits-and-pull-request-titles). See [CI administration](maintainers/ci.md) for cache settings.
 
 ## Reproduce a failure
 
-See [contributor checks](../CONTRIBUTING.md#test-your-changes). Use `make test` for 1.37, or `make test-1.35` or `make test-1.36` for the other versions. Each suite starts isolated API servers and etcd. Tests run with `-count=1`, and `make test` adds `-race`. CI disables the race detector’s one-second wait on process exit.
+Use `make test` for 1.37, or `make test-1.35` or `make test-1.36` for the other versions. Each suite starts isolated API servers and etcd. Tests run with `-count=1`, and `make test` adds `-race`. CI disables the race detector's one-second wait on process exit. See [contributor checks](../CONTRIBUTING.md#running-checks) for the rest.
 
-The suites share a runner and a Go build cache. All three start together when both the build and test dependency caches match exactly. Otherwise, 1.37 and then 1.36 run first to compile shared dependencies with and without the race detector. Failures still allow the other suites to report results, and any failing suite fails the check.
+The suites share a runner and a Go build cache. All three start together when both the build and test dependency caches match exactly. Otherwise, 1.37 and then 1.36 run first to compile shared dependencies with and without the race detector. If one suite fails, the others still report results, and the check fails.
 
 CI checks the envtest index for the latest available patch in each minor, even on a cache hit. Local runs prefer installed binaries. Run `make test-1.35 ENVTEST_VERSION_SUFFIX='!'` to check for newer patches, or use the version in the CI log with `make test-compat ENVTEST_K8S_VERSION=1.35.0` to reproduce a particular run.

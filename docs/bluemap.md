@@ -1,6 +1,6 @@
 # Show a BlueMap
 
-[BlueMap](https://bluemap.bluecolored.de/) draws a 3D map of a Java world and serves it to browsers. Install it as an ordinary [addon](addons.md). It runs inside the game server and can show live player positions.
+[BlueMap](https://bluemap.bluecolored.de/) draws a 3D map of a Java world and serves it to browsers. On servers with plugins or mods, install it as an [addon](addons.md). It can show live player positions.
 
 | Software | BlueMap file |
 | --- | --- |
@@ -21,7 +21,7 @@ Choose the file for your exact game version from [BlueMap’s downloads](https:/
 
 **Read this first.** BlueMap needs textures from the Minecraft client. By setting `accept-download` to `true` you accept [Mojang’s EULA](https://aka.ms/MinecraftEULA), confirm that you own Minecraft: Java Edition and let BlueMap download the client from Mojang. This is separate from the server’s `spec.eula`. Without it, BlueMap draws nothing and its web server stays off.
 
-Merge this fragment into a Paper server manifest. Keep existing entries when you extend a list.
+Merge this fragment into a Paper server manifest and keep existing list entries.
 
 ```yaml
 spec:
@@ -46,9 +46,11 @@ spec:
 
 For a mod, use `kind: Mod`, the lowercase name `bluemap` and paths under `config/bluemap/` instead of `plugins/BlueMap/`.
 
-Set both folders **before BlueMap’s first start**. It copies them into the other files it creates and does not move an existing map. If you also manage `webserver.conf`, set the same `webroot` there, or the map answers 404. [Backups](backups.md) skip `cache/`, so the rendered map does not enlarge them. It survives restarts, but a restored world renders its map again. The map still uses space on the world volume.
+Set both folders **before BlueMap's first start**. It does not move an existing map. If you also manage `webserver.conf`, set the same `webroot` there, or the map answers 404.
 
-[Restart the game](lifecycle.md#control-a-world) and follow the log. BlueMap draws explored terrain after the game saves it, so the map of a new world starts almost empty. The first render can take a long time on a large world. It shares CPU and memory with the game and uses one render thread unless you set `render-thread-count` in `core.conf`.
+[Backups](backups.md) skip `cache/`, so the rendered map does not enlarge them, and a restored world renders its map again. The map survives restarts and uses space on the world volume.
+
+[Restart the game](lifecycle.md#control-a-world) and follow the log. BlueMap draws explored terrain after the game saves it, so the map of a new world starts almost empty. The first render of a large world can take a long time. It shares CPU and memory with the game and uses one render thread unless you set `render-thread-count` in `core.conf`.
 
 ```sh
 kubectl -n default logs survival-0 -c server | grep -i bluemap
@@ -67,15 +69,17 @@ spec:
     acceptDownload: true # Only if you accept Mojang's EULA and own Java Edition
 ```
 
-The map starts with the next start. The first start of a world imported with `bootstrap.archive` has no map, because an import needs an empty volume.
+The map appears after the next start. A world imported with `bootstrap.archive` has no map on its first start, because an import needs an empty volume.
 
-This map has **no live player positions**. It updates after the game saves. The container adds a request of 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. It reads the world without write access and keeps the map under `cache/bluemap`, which backups skip. The map can take more space than the world itself, so leave room on the volume. From Server runtime v0.7.1, BlueMap stops drawing when less than 10% or 1 GiB is free. BlueMap downloads the Minecraft client from Mojang directly, not through a download mirror.
+This map has **no live player positions** and updates after the game saves. BlueMap reads the world without write access and downloads the Minecraft client from Mojang directly, not through a download mirror.
+
+The container requests 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. The map is stored under `cache/bluemap`, which backups skip. It can take more space than the world itself, so leave room on the volume. From Server runtime v0.7.1, BlueMap stops drawing when less than 10% or 1 GiB is free.
 
 ```sh
 kubectl -n default get minecraftserver survival -o jsonpath='{.status.conditions[?(@.type=="BlueMapReady")]}'
 ```
 
-`BlueMapReady` reports the map separately, so a broken map never keeps players out. The operator checks about once a minute. For `BlueMapUnavailable`, read `kubectl -n default logs survival-0 -c bluemap`. `RestartRequired` means the map starts with the next start.
+`BlueMapReady` reports the map separately, so a broken map never keeps players out. The operator checks about once a minute. For `BlueMapUnavailable`, read `kubectl -n default logs survival-0 -c bluemap`. `RestartRequired` means the map waits for the next start.
 
 Port 8100 is named `map` and needs no `spec.ports` entry. Open or publish it as below.
 
@@ -114,11 +118,11 @@ spec:
       ports: [{protocol: TCP, port: 8100}]
 ```
 
-Point an HTTPS Ingress or HTTPRoute at the `survival-map` Service. You own both objects. Delete them when you retire the map or the server.
+Point an HTTPS Ingress or HTTPRoute at the `survival-map` Service. Operator does not manage these objects, so delete them when you retire the map or the server.
 
 ## Sleep, statistics and removal
 
-- The map's port is offline while the world sleeps or is stopped. Opening it does not wake the world or keep it awake.
+- The map's port is offline while the world sleeps or is stopped. Opening the map does not wake the world or keep it awake.
 - The drawn map stays on the volume, so a dashboard can still show it. The [file proxy](proxy.md#endpoint-reference) serves its files without starting the game, from `cache/bluemap/web` on Vanilla or the `webroot` you set. Tiles and `textures.json` are stored with `.gz` added to their names, so answer them with `Content-Encoding: gzip`. Live players and markers are not available.
 - The plugin and mod report their version and the game version to BlueMap’s author. Set `metrics` to `false` in `core.conf` to turn this off. Operator’s Vanilla map does not report.
-- To remove BlueMap, delete its addon, port and configs or `spec.blueMap`, restart the game and remove `cache/bluemap` through the [file proxy](proxy.md#endpoint-reference). The world itself is not changed.
+- To remove BlueMap, delete its addon, port and configs or `spec.blueMap`, restart the game and remove `cache/bluemap` through the file proxy. The world itself is not changed.

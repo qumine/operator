@@ -1,6 +1,6 @@
 # Install with Kubernetes manifests
 
-Choose this method if you manage resources with kubectl or Kustomize. For chart values and opt-in Gateway support, use the [Helm guide](helm.md) instead. Install one controller per cluster.
+Use this method if you manage resources with kubectl or Kustomize. For chart values, use the [Helm guide](helm.md) instead. Install one controller per cluster.
 
 ## Choose a bundle
 
@@ -13,7 +13,7 @@ Choose this method if you manage resources with kubectl or Kustomize. For chart 
 
 ## Install and check readiness
 
-Check the target context first. Wait for the API to recognize the CRDs before starting the controller.
+Check the target context first. The controller needs the CRDs, so wait for the API to recognize them.
 
 ```sh
 kubectl config current-context
@@ -23,10 +23,10 @@ kubectl apply --server-side -f qumine-install.yaml
 kubectl -n qumine-system rollout status deployment/qumine-operator
 ```
 
-Continue with [the runtime catalog and server class](quickstart.md#2-choose-the-server-images). The controller image manages worlds. The catalog supplies the separate game images.
+Continue with [the runtime catalog and server class](quickstart.md#2-choose-the-server-images). The catalog supplies the game images.
 
 ## Manage changes
 
-The manifest deployment detects the MinecraftRoute CRD at startup. Set `--gateway-integration=false` in your overlay to disable that integration. Review [controller flags](flags.md) and [upgrade precautions](upgrades.md) before changing a running installation.
+The manifest deployment detects the MinecraftRoute CRD at startup. Set `--gateway-integration=false` in your overlay to turn that off. Read the [controller flags](flags.md) and [upgrade precautions](upgrades.md) before you change a running installation.
 
-Keep the CRDs and stored worlds when replacing the controller. Deleting the whole install bundle also deletes the CRDs and their custom resources. Follow [safe removal](uninstall.md).
+Keep the CRDs when you replace the controller. Deleting the whole install bundle also deletes the CRDs and every custom resource. Follow [safe removal](uninstall.md).

@@ -1,6 +1,6 @@
 # Server lifecycle
 
-Read `MinecraftServer.status.phase` for a short label. Read the conditions for decisions and show their messages when a transition takes time. A client that polls can miss short phases. A new object can have no status until the operator observes it.
+`MinecraftServer.status.phase` is a short label for display. For decisions, read the conditions. Their messages explain a transition that takes time. A client that polls can miss short phases, and a new object has no status until the operator observes it.
 
 | Request | Normal sequence |
 |---|---|
@@ -8,11 +8,9 @@ Read `MinecraftServer.status.phase` for a short label. Read the conditions for d
 | Join an idle server or request a wake | Sleeping → Provisioning → Starting → Running |
 | Start a stopped server | Stopped → Provisioning → Starting → Running |
 
-See [how to stop and restart a server](quickstart.md#stop-and-restart-the-world) or [recover a saved world](restore.md).
-
 ## Control a world
 
-Use the [quickstart](quickstart.md) server. Run each command separately when needed. **Stopping keeps the PVC. Deleting `survival` on the original `local` class can delete the PVC without a final backup.** An initialized world with [storage](backups.md) and final capture enabled normally waits for a completed backup during deletion. Deleting the namespace can bypass capture. [Retire worlds before uninstalling](uninstall.md).
+These commands use the [quickstart](quickstart.md) server. Each one works on its own. **Stopping keeps the PVC. Deleting `survival` on the original `local` class can delete the PVC without a final backup.** Read [how to retire a world](uninstall.md) before you delete a server or namespace.
 
 ```sh
 # Stop and keep data
@@ -29,9 +27,11 @@ kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"run
 kubectl -n default patch minecraftserver survival --type=merge -p "{\"spec\":{\"restartRequest\":\"$(date +%s)\"}}"
 ```
 
-For [Gateway-backed servers](gateway.md), substitute the routed name below. `idleTimeout` is 5m–168h (default 15m). Automatic idle sleep needs fresh Gateway activity reports. A positive agent player count from the current game session blocks idle sleep for two minutes after each successful poll. This protects players who connect directly. A zero, missing or stale count leaves the Gateway idle timer in control, so sleep can start as soon as the count drops if the timer has already expired.
+[Gateway-backed servers](gateway.md) can also sleep. Replace `public-world` with your server's name. `idleTimeout` is 5m–168h (default 15m).
 
-If Gateway reports a join during an idle drain while the server is still ready and scaled up, the operator cancels the drain and restarts the idle timeout. Joins cannot cancel forced sleep or an in-game `/stop`. Forced sleep can disconnect players and waits for active agent capture.
+Idle sleep needs fresh Gateway activity reports. A positive player count from the current game session also keeps the server awake for two minutes after each successful poll, which protects players who connect directly. A zero, missing or stale count leaves the decision to the Gateway idle timer, so sleep can start as soon as the count drops if the timer has already expired.
+
+If a player joins while the server drains for idle sleep and it is still ready and scaled up, the operator cancels the drain and restarts the idle timeout. Joins cannot cancel a requested sleep or an in-game `/stop`. A requested sleep can disconnect players, and it waits for a backup the agent is capturing.
 
 ```sh
 kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"runStrategy":"OnDemand","idleTimeout":"10m"}}'
@@ -47,14 +47,20 @@ kubectl -n default patch minecraftserver public-world --type=merge -p "{\"spec\"
 kubectl -n default patch minecraftserver public-world --type=merge -p "{\"spec\":{\"startRequest\":\"$(date +%s)\"}}"
 ```
 
-Use a different token on each request (the examples change once per second). Check `status.observedStartRequest`, `observedRestartRequest` or `observedSleepRequest` and phase. A wake token does not start a Stopped world. Change its strategy. A restart token while stopped or asleep has no effect. An in-game `/stop` with a clean exit restarts an Always world and puts an OnDemand world to sleep.
+Use a different token on each request. The examples change once per second. To see whether the operator acted, check the phase and `status.observedStartRequest`, `observedRestartRequest` or `observedSleepRequest`.
+
+- A wake token does not start a Stopped world. Change its `runStrategy`.
+- A restart token has no effect while the server is stopped or asleep.
+- An in-game `/stop` with a clean exit restarts an Always world and puts an OnDemand world to sleep.
 
 ```sh
 kubectl -n default get minecraftserver survival -o yaml
 kubectl -n default describe minecraftserver survival
 ```
 
-Compare `spec.runStrategy` with `status.unappliedFields`. On a private or direct class, OnDemand falls back to `Always` with `Accepted=False`, reason `SleepRequiresGateway` and `effectiveValue: Always`. Check `status.appliedClass`. For a failed start read `Ready`, `status.lastTermination`, [events and logs](troubleshooting.md), fix the cause and use a fresh restart token to reset backoff.
+On a private or direct class, OnDemand runs as `Always`. The server reports `Accepted=False` with reason `SleepRequiresGateway`, and `status.unappliedFields` shows `effectiveValue: Always`. `status.appliedClass` names the class in effect.
+
+For a failed start, read `Ready`, `status.lastTermination` and the [events and logs](troubleshooting.md). Fix the cause, then use a fresh restart token to reset the backoff.
 
 ## Wake only by request
 
@@ -64,25 +70,26 @@ Anyone who knows the address of a sleeping server can wake it by joining, includ
 kubectl -n default patch minecraftserver public-world --type=merge -p '{"spec":{"wakePolicy":"OnRequest"}}'
 ```
 
-Only a fresh `startRequest` then wakes the server, also while it goes to sleep. Someone who joins while it sleeps, or while it goes to sleep, gets the [`sleeping` message](gateway.md#customize-lifecycle-messages) at once and is not held on a loading screen. Say there how to wake the server. A class message that asks players to join needs an override on the server.
+Only a fresh `startRequest` then wakes the server, also while it goes to sleep. Anyone who joins while it sleeps or goes to sleep gets the [`sleeping` message](gateway.md#customize-lifecycle-messages) at once and is not held on a loading screen. Use that message to say how to wake the server. If the class's message asks players to join, override it on the server.
 
-The setting applies at once and changes nothing about the running game. It covers Java and Bedrock, whatever the class's `bedrockWakePolicy`. Joins that were refused do not wake the server after a change back to `OnJoin`.
+The setting applies at once and does not affect the running game. It covers Java and Bedrock, whatever the class's `bedrockWakePolicy`. After a change back to `OnJoin`, joins that were refused earlier do not wake the server.
 
 ## What the phases mean
 
-- **Pending** covers a blocked initial configuration or a pending bootstrap restore. Check Accepted and DataInitialized. A valid creation can go straight to Provisioning.
-- **Provisioning** begins when the operator prepares an accepted start. It covers allocating or reusing storage, preparing configuration, waiting for a node and pulling the image. The operator also uses it when a backup, the file manager or a required Bedrock load balancer address delays a start at zero replicas. Ready is false. Progressing is true and its message explains the wait.
-- **Starting** begins when the server container runs. The agent may still be installing addons or starting Java. A retry in the same Pod retains the startup diagnostics.
-- **Running** means the Pod is ready. The agent checks Minecraft with a local status ping. Check Routable separately for the public address and BedrockPublished for Bedrock.
-- **Stopping** covers the interval between scaling down and the Pod disappearing. A server draining for sleep first reports Progressing with reason GoingToSleep.
+- **Pending** means the initial configuration is blocked or a bootstrap restore has not finished. Check Accepted and DataInitialized.
+- **Provisioning** begins when the operator prepares an accepted start. It covers storage, configuration, waiting for a node and pulling the image. A backup, the file manager or a required Bedrock load balancer address can also delay a start here. Ready is false, and the Progressing message explains the wait.
+- **Starting** begins when the server container runs. The agent may still be installing addons or starting Java.
+- **Running** means the Pod is ready. The agent checks Minecraft with a local status ping. Check Routable for the public address and BedrockPublished for Bedrock.
+- **Stopping** lasts from scaling down until the Pod is gone. A server draining for sleep first reports Progressing with reason GoingToSleep.
 - **Sleeping** has no game Pod and permits wake-on-join, unless [only a request wakes it](#wake-only-by-request). **Stopped** has no game Pod and requires a start.
-- **Restoring** takes precedence during a restore. **Failed** reports repeated startup crashes. Inspect Ready and lastTermination for the cause.
+- **Restoring** takes precedence over the other phases during a restore.
+- **Failed** means repeated startup crashes. Check Ready and lastTermination for the cause.
 
-A provisioning update is visible before the volume and workload are applied. It does not advance the applied generation or consume a wake request. A server can be Routable before it is ready, as the gateway can already display its startup message. Routes use separate [lifecycle messages](gateway.md#customize-lifecycle-messages) for Provisioning and Starting.
+A server can be Routable before it is ready, because Gateway can already show its startup message.
 
 ## Volume use
 
-`VolumeHeld` is independent of the phase. Opening files on a sleeping server keeps it asleep. A join during file access changes the phase to Provisioning while the operator removes the files Pod. A terminating files Pod still holds the volume.
+`VolumeHeld` is independent of the phase. Opening files on a sleeping server keeps it asleep. If a player joins meanwhile, the phase changes to Provisioning while the operator removes the files Pod. A terminating files Pod still holds the volume.
 
 | VolumeHeld | Reason | Meaning |
 |---|---|---|
@@ -91,7 +98,7 @@ A provisioning update is visible before the volume and workload are applied. It 
 | True | Restore | A restore has reserved the server's data. |
 | False | Released | No auxiliary operation currently claims the volume. Minecraft itself may be using it. |
 
-A restore or offline backup takes precedence while a files Pod is being removed. If an older operator has not reported the condition, its value is unknown. Always use the operator's file and backup APIs for access. A status read cannot grant a lock.
+A restore or offline backup takes precedence while a files Pod is being removed. If the condition is absent, for example with an older operator, the state is unknown. Reading the status does not lock the volume, so use the operator's file and backup APIs for access.
 
 ## Require the saved world
 
