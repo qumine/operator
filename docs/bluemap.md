@@ -69,7 +69,7 @@ spec:
 
 The map starts with the next start. The first start of a world imported with `bootstrap.archive` has no map, because an import needs an empty volume.
 
-This map has **no live player positions**. It updates after the game saves. The container adds a request of 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. It reads the world without write access and keeps the map under `cache/bluemap`, which backups skip. The map can take more space than the world itself, so leave room on the volume. From the first Server runtime after v0.7.0, BlueMap stops drawing when less than 10% or 1 GiB is free. BlueMap downloads the Minecraft client from Mojang directly, not through a download mirror.
+This map has **no live player positions**. It updates after the game saves. The container adds a request of 100m CPU and 768 MiB of memory, with limits of one CPU and 1 GiB. It reads the world without write access and keeps the map under `cache/bluemap`, which backups skip. The map can take more space than the world itself, so leave room on the volume. From Server runtime v0.7.1, BlueMap stops drawing when less than 10% or 1 GiB is free. BlueMap downloads the Minecraft client from Mojang directly, not through a download mirror.
 
 ```sh
 kubectl -n default get minecraftserver survival -o jsonpath='{.status.conditions[?(@.type=="BlueMapReady")]}'

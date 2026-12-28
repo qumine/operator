@@ -19,7 +19,7 @@ Use [addons](addons.md) to install plugins. List at most eight extra TCP or UDP 
 | Other ports with Gateway and class `exposure.ports` | The `<server>-ports` LoadBalancer (default) or NodePort Service |
 | Other ports without a publishing rule | Server namespace only |
 
-Use unique names (lowercase DNS labels up to 15 characters, no `--`) and unique protocol/port pairs in 1024–65535. Reserve the game and agent ports 25565 and 8080, plus 19132 for native Bedrock or Geyser. Check [voice](voice.md) and [metrics](helm.md#game-pod-metrics) reservations before enabling those features.
+Use unique names (lowercase DNS labels up to 15 characters, no `--`) and unique protocol/port pairs in 1024–65535. Reserve the game and agent ports 25565 and 8080, plus 19132 for native Bedrock or with `spec.bedrock` set. Check [voice](voice.md) and [metrics](helm.md#game-pod-metrics) reservations before enabling those features.
 
 With extra ports, check `PortsExposed` and `status.ports`. An empty NodePort address means any reachable node. The operator tries the requested number when it lies in 30000–32767. If Kubernetes allocates another number, `NodePortChanged` warns that the plugin may advertise the wrong port. `AddressPending` means provisioning is incomplete. `NotExposed` means the class does not publish the port.
 

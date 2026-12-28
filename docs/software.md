@@ -6,6 +6,14 @@ Each `MinecraftRuntimeCatalog` entry names a game, version, world data version a
 
 Use a separate volume for each native world format. Bedrock Dedicated Server needs amd64 and a class with a Bedrock Gateway listener, a private Service or a dual-protocol LoadBalancer on port 19132. Pumpkin serves Java clients on TCP 25565, and [Bedrock clients](bedrock.md#pumpkin) when you ask for it. The operator keeps both on offline backups. Native servers take no JVM settings or Java addons. The optional [`spec.bedrock` translator](bedrock.md#bedrock-players-on-java) is for Java runtimes only. Paper releases through 1.17.1 receive plain TCP even when a class prefers PROXY v2.
 
+### Old Minecraft releases
+
+Minecraft 1.3.1 to 1.7.10 need Operator v0.12.0 and a catalog from Server v0.9.0 or later. Vanilla runs every release, Paper 1.7.10, and Forge 1.5.2, 1.6 and 1.7.10.
+
+- Players before 1.7 need [Gateway v0.6.0 or later](https://gateway.qumine.io/docs/connections/#minecraft-13-to-16) to join by hostname. They can wake a sleeping server but have to join again once it runs.
+- Before 1.7.6 the game knows [operators and allowlisted players by name](access.md#before-minecraft-176).
+- Worlds from before 1.9 carry no data version, so the operator refuses an older release line than the one that last ran them, such as 1.6.4 after 1.7.10.
+
 ## Java heap sizing
 
 Leave `spec.jvm.heapPercentage` unset to let the Server agent choose the maximum Java heap at startup from the container memory limit. The [Server sizing guide](https://server.qumine.io/docs/runtime/#jvm-sizing) describes the curve. At the default `spec.resources.memory: 2Gi`, a compatible agent targets 65%. At 8 GiB it targets 85%. The remaining memory covers the agent, JVM native allocations and other container costs.

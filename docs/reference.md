@@ -8,7 +8,9 @@ Choose a `MinecraftServerClass` by name or use the cluster default. The class se
 
 ## Resource fields
 
-For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`. For [Geyser](bedrock.md#check-geyser), `BedrockReady` works the same way.
+For [shared voice](voice.md), set `spec.voiceChat: true` on the world. The class selects the listener with `spec.exposure.gateway.voiceSectionName` (default `voice`). Check `VoiceChatReady` independently of `Ready` and `Routable`. For [Geyser](bedrock.md#check-geyser) and [Pumpkin](bedrock.md#pumpkin), `BedrockReady` works the same way.
+
+`spec.access` sets [operators and the allowlist](access.md) on Java and Pumpkin. Bedrock Dedicated Server uses [`spec.bedrockAccess`](access.md#bedrock-dedicated-server), which needs Server v0.8.0 or later.
 
 `spec.blueMap` adds a [web map](bluemap.md#add-a-map-to-vanilla) beside a Vanilla server and reports `BlueMapReady`. It needs Server v0.4.0 or later.
 
