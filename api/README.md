@@ -64,10 +64,10 @@ A class exposes its servers in one of two ways:
 | --- | --- | --- |
 | Java including Pumpkin | TCP 25565 | Java listener or Service port |
 | Native Bedrock | TCP and UDP 19132 | Bedrock listener or dual-protocol LoadBalancer |
-| Geyser alongside Java | TCP and UDP 19132 plus Java TCP 25565 | Separate Bedrock and Java listeners or LoadBalancer |
+| Geyser alongside Java, or Pumpkin with `spec.bedrock` | TCP and UDP 19132 plus Java TCP 25565 | Separate Bedrock and Java listeners or LoadBalancer |
 | [Shared voice](../docs/voice.md) | Plugin on loopback UDP 24454, private bridge TCP and UDP 24455 | Gateway UDP 24454 by default |
 
-`Routable` follows Java for Java worlds including Geyser. `BedrockPublished` tracks the separate Bedrock parent for Geyser. Native Bedrock uses only the Bedrock parent for both and requires current-generation Accepted, ResolvedRefs and Programmed, the QuMine controller and a known port. See [publication conditions](../docs/bedrock.md#publication-conditions). Deliver Bedrock TCP and UDP to one Gateway replica. Java startup holds depend on [supported profiles and capacity](https://gateway.qumine.io/docs/hold/#who-is-held). Reconnect after startup if a hold is unavailable or expires.
+`Routable` follows Java for Java worlds including Geyser and Pumpkin. `BedrockPublished` tracks their separate Bedrock parent. Native Bedrock uses only the Bedrock parent for both and requires current-generation Accepted, ResolvedRefs and Programmed, the QuMine controller and a known port. See [publication conditions](../docs/bedrock.md#publication-conditions). Deliver Bedrock TCP and UDP to one Gateway replica. Java startup holds depend on [supported profiles and capacity](https://gateway.qumine.io/docs/hold/#who-is-held). Reconnect after startup if a hold is unavailable or expires.
 
 ## Management proxy
 

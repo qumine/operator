@@ -20,7 +20,7 @@ spec:
       version: "26.3"
       build: "277"
       dataVersion: 5023
-      image: ghcr.io/qumine/server@sha256:e72fe7ec7bf89aea94462501e33841206834b6a01780e2e0a9be53c24762a549
+      image: ghcr.io/qumine/server@sha256:784f6b9c36e0f325406db611e77b4248a41de939017ae997cee913c9ce525b33
 ```
 
 To use this catalog, create it first and set `spec.catalogName: paper-only` on a new class. Choose the StorageClass before provisioning. Omission uses the cluster default. A class change affects every server using it and does not migrate existing claims. Keep old image digests and content available for recovery.

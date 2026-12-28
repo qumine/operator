@@ -44,7 +44,7 @@ The 200 body passes `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `sta
 ```
 
 - `ticks` is optional. TPS measures completed ticks per second. MSPT measures mean work per tick and is absent on native Bedrock. Folia measures the global tick only. Treat missing measurements as gaps.
-- `roster` is optional. When `complete` is false the game supplied only a sample. The proxy does not persist roster samples or tick windows. The separate access lists and drift reports can contain names. Sleeping, wake decisions and readiness are unchanged.
+- `roster` is optional. When `complete` is false the game supplied only a sample. On Bedrock Dedicated Server, `roster.xuids` maps names to Xbox IDs. The proxy does not persist roster samples or tick windows. The separate access lists and drift reports can contain names. Sleeping, wake decisions and readiness are unchanged.
 
 - `resources` is absent when the node has no cgroup v2, or the server runs an agent older than this field. Treat that as "not available", not as an error.
 - `cpuMillis` is the average over the agent's last ~10 seconds, 0 until it has two readings. For an exact average over a longer interval, take the difference of two `cpuUsageMicros` readings with the same `session` (a new session means the container restarted and the counter started again).
