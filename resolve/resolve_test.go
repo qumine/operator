@@ -622,7 +622,7 @@ func TestLwjgl3ifyImage(t *testing.T) {
 			t.Errorf("%q: %s, want %s", loader, got, image(want))
 		}
 		r := Compute(in)
-		if r.Desired == nil || string(r.Desired.Runtime.Image) != image(want) {
+		if r.Desired == nil || r.Desired.Runtime.Image != image(want) {
 			t.Fatalf("%q: %+v", loader, r)
 		}
 		// A new pin is always checked first.
