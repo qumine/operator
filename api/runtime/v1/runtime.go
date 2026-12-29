@@ -239,6 +239,10 @@ type ServerConfig struct {
 	ProxyProtocol ProxyProtocol `json:"proxyProtocol"`
 	// Bootstrap is applied only when the data directory holds no world yet.
 	Bootstrap *Bootstrap `json:"bootstrap,omitempty"`
+	// ConfirmQuestion is the ID of what Forge asked before it opened the
+	// world, for someone who accepts it. It covers the questions they saw, on
+	// that world with those mods, and nothing else.
+	ConfirmQuestion string `json:"confirmQuestion,omitempty"`
 	// Ports are the extra ports the server's software listens on
 	// (spec.ports). Left out when empty, so the config of a server without
 	// them does not change.

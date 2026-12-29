@@ -84,6 +84,9 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if why := templateProblem(obs, tmpl); why != "" && run.replicas > 0 {
 		p.refuse(why)
 	}
+	if err := p.holdQuestion(tmpl); err != nil {
+		return ctrl.Result{}, err
+	}
 	// Bedrock must advertise the load balancer's address: a server that does
 	// not run yet waits for it. One that runs keeps its environment.
 	bedrock := templateBedrockPod(srv, obs, plan, tmpl)
@@ -352,7 +355,7 @@ func (r *Reconciler) sleepEvent(srv *v1alpha1.MinecraftServer, run runDecision) 
 // report publishes the status of a pass that applied everything.
 func (r *Reconciler) report(ctx context.Context, p *pass, tmpl appliedTemplate, sched scheduleResult) (ctrl.Result, error) {
 	srv, obs, st, plan, run := p.srv, p.obs, p.st, p.plan, p.run
-	st.next.LastBackup = lastBackup(p.backups)
+	st.next.LastBackup, st.next.Question = lastBackup(p.backups), st.question
 	violations := p.spec.Violations
 	if sched.violation != nil {
 		violations = append(violations, *sched.violation)

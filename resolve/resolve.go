@@ -250,18 +250,19 @@ func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1
 		bootstrap = &v1alpha1.DataSource{NewWorld: in.NewWorld}
 	}
 	cfg := runtimev1.ServerConfig{
-		EULAAccepted:  spec.EULA != nil && spec.EULA.Accepted,
-		Software:      sw,
-		Game:          game(in),
-		Properties:    propertiesOf(spec.Properties),
-		Addons:        content.Addons,
-		Modpack:       content.Modpack,
-		BedrockPacks:  content.BedrockPacks,
-		TimeZone:      timeZone(in, r),
-		ProxyProtocol: proxyProtocol(in.Class, sw),
-		Bootstrap:     bootstrapOf(bootstrap),
-		Ports:         portsOf(spec.Ports),
-		Configs:       configsOf(spec.Configs),
+		EULAAccepted:    spec.EULA != nil && spec.EULA.Accepted,
+		Software:        sw,
+		Game:            game(in),
+		Properties:      propertiesOf(spec.Properties),
+		Addons:          content.Addons,
+		Modpack:         content.Modpack,
+		BedrockPacks:    content.BedrockPacks,
+		TimeZone:        timeZone(in, r),
+		ProxyProtocol:   proxyProtocol(in.Class, sw),
+		Bootstrap:       bootstrapOf(bootstrap),
+		ConfirmQuestion: spec.ConfirmQuestion,
+		Ports:           portsOf(spec.Ports),
+		Configs:         configsOf(spec.Configs),
 	}
 	if !sw.Type.Native() {
 		cfg.JVM = jvm(in)

@@ -426,6 +426,18 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$`
 	SleepRequest string `json:"sleepRequest,omitempty"`
+
+	// confirmQuestion accepts what the game asked before it opened the world:
+	// set it to status.question.id. The server then starts, after a
+	// BeforeUpdate backup, and the game removes what the question lists. It
+	// covers exactly what was asked, on that world with those mods. If the
+	// game asks more, the server stops again with a new question. Clear it
+	// once the server ran: a backup of the same world, restored later, could
+	// otherwise be opened without asking.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^([0-9a-f]{32})?$`
+	ConfirmQuestion string `json:"confirmQuestion,omitempty"`
 }
 
 // EULA records the acceptance of the Minecraft EULA.

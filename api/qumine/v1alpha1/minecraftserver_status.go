@@ -304,6 +304,15 @@ type MinecraftServerStatus struct {
 	// +optional
 	LastTermination *TerminationStatus `json:"lastTermination,omitempty"`
 
+	// question is what the game asked before it opened the world, such as
+	// whether blocks of a missing mod may be removed. The world is unchanged,
+	// and the server doesn't start again (phase Failed, Ready=False with
+	// reason WorldQuestion) until someone decides: spec.confirmQuestion
+	// accepts it, and other software, mods or world, or a new startRequest or
+	// restartRequest, try again.
+	// +optional
+	Question *QuestionStatus `json:"question,omitempty"`
+
 	// wake records the wake requests the operator has already acted on.
 	// +optional
 	Wake *WakeStatus `json:"wake,omitempty"`
@@ -529,6 +538,25 @@ type TerminationStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	Message string `json:"message,omitempty"`
+}
+
+// QuestionStatus is a question of the game that only a person can answer.
+type QuestionStatus struct {
+	// id is what spec.confirmQuestion accepts. It covers this question, any
+	// that were confirmed before it, the world and the mods.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
+	ID string `json:"id"`
+
+	// message is the question as the game wrote it, cut to 3072 characters.
+	// It is for display only: mods can write it.
+	// +optional
+	// +kubebuilder:validation:MaxLength=3072
+	Message string `json:"message,omitempty"`
+
+	// askedTime is when the game asked.
+	// +optional
+	AskedTime *metav1.Time `json:"askedTime,omitempty"`
 }
 
 // UnappliedField is a spec field the operator held back.

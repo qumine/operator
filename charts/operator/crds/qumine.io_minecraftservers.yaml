@@ -671,6 +671,18 @@ spec:
                   rule: self.map(f, f.set.size()).sum() <= 16
                 - message: config values may have at most 1024 characters in all
                   rule: self.map(f, f.set.map(k, k.value.size()).sum()).sum() <= 1024
+              confirmQuestion:
+                description: |-
+                  confirmQuestion accepts what the game asked before it opened the world:
+                  set it to status.question.id. The server then starts, after a
+                  BeforeUpdate backup, and the game removes what the question lists. It
+                  covers exactly what was asked, on that world with those mods. If the
+                  game asks more, the server stops again with a new question. Clear it
+                  once the server ran: a backup of the same world, restored later, could
+                  otherwise be opened without asking.
+                maxLength: 32
+                pattern: ^([0-9a-f]{32})?$
+                type: string
               eula:
                 description: |-
                   eula records that whoever runs this server accepted the Minecraft End
@@ -2353,6 +2365,34 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              question:
+                description: |-
+                  question is what the game asked before it opened the world, such as
+                  whether blocks of a missing mod may be removed. The world is unchanged,
+                  and the server doesn't start again (phase Failed, Ready=False with
+                  reason WorldQuestion) until someone decides: spec.confirmQuestion
+                  accepts it, and other software, mods or world, or a new startRequest or
+                  restartRequest, try again.
+                properties:
+                  askedTime:
+                    description: askedTime is when the game asked.
+                    format: date-time
+                    type: string
+                  id:
+                    description: |-
+                      id is what spec.confirmQuestion accepts. It covers this question, any
+                      that were confirmed before it, the world and the mods.
+                    pattern: ^[0-9a-f]{32}$
+                    type: string
+                  message:
+                    description: |-
+                      message is the question as the game wrote it, cut to 3072 characters.
+                      It is for display only: mods can write it.
+                    maxLength: 3072
+                    type: string
+                required:
+                - id
+                type: object
               recovery:
                 description: recovery is the progress of the latest spec.recovery
                   request.

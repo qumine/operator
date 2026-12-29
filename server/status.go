@@ -77,6 +77,8 @@ type statusBuilder struct {
 	// keepLastTermination leaves status.lastTermination as it was, so the
 	// next pass still sees a clean exit as new.
 	keepLastTermination bool
+	// question is what the server waits for (holdQuestion).
+	question *v1alpha1.QuestionStatus
 	// goingToSleep says why an awake OnDemand server is going to sleep.
 	goingToSleep string
 }
@@ -276,6 +278,8 @@ func (b *statusBuilder) phase() v1alpha1.ServerPhase {
 		return v1alpha1.ServerRestoring
 	case b.bootstrapping != "" || b.bootstrapFailed != "" || (b.blockedBy != nil && obs.sts == nil):
 		return v1alpha1.ServerPending
+	case replicas == 0 && b.question != nil && b.startWait == "":
+		return v1alpha1.ServerFailed
 	case replicas == 0 && pod == nil && b.sleeping:
 		return v1alpha1.ServerSleeping
 	case replicas == 0 && pod != nil:
@@ -305,6 +309,9 @@ func (b *statusBuilder) ready() {
 		reason, msg = v1alpha1.ServerReasonCrashLooping, "the server keeps crashing on start: "+waitingMessage(pod)
 		if r, m := exitReason(pod); r != "" && r != agentv1.ReasonServerExited {
 			reason, msg = r, m
+		}
+		if q := b.question; q != nil {
+			reason, msg = agentv1.ReasonWorldQuestion, "the game asks before it opens the world, see status.question: "+q.Message
 		}
 	case v1alpha1.ServerStopped, v1alpha1.ServerStopping:
 		reason, msg = reasonStopped, "the server is stopped"
@@ -432,7 +439,10 @@ func lastTermination(pod *corev1.Pod) *v1alpha1.TerminationStatus {
 	if cs == nil || cs.LastTerminationState.Terminated == nil {
 		return nil
 	}
-	t := cs.LastTerminationState.Terminated
+	return terminationStatus(cs.LastTerminationState.Terminated)
+}
+
+func terminationStatus(t *corev1.ContainerStateTerminated) *v1alpha1.TerminationStatus {
 	reason := cmp.Or(t.Reason, "Unknown")
 	out := &v1alpha1.TerminationStatus{Reason: kube.Truncate(reason, 64), Message: kube.Truncate(t.Message, maxTerminationMsg), ExitCode: new(t.ExitCode)}
 	if !t.FinishedAt.IsZero() {

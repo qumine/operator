@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Update the CRDs before the controller. Upgrading Operator restarts no running server.
+
+- Forge for Minecraft 1.7.10 to 1.12.2 asks before it opens a world that would lose something. The server now waits for your decision with phase `Failed` and the question in `status.question`, instead of starting again and again or whenever someone joins. `spec.confirmQuestion` accepts exactly what was asked, after a backup. [Details](docs/lifecycle.md#when-the-game-asks-about-the-world). It needs a Server release that reports `WorldQuestion`.
+
 ## 0.12.1 · 2026-12-29
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.

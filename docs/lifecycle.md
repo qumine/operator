@@ -74,6 +74,28 @@ Only a fresh `startRequest` then wakes the server, also while it goes to sleep. 
 
 The setting applies at once and does not affect the running game. It covers Java and Bedrock, whatever the class's `bedrockWakePolicy`. After a change back to `OnJoin`, joins that were refused earlier do not wake the server.
 
+## When the game asks about the world
+
+Forge for Minecraft 1.7.10 to 1.12.2 asks before it opens a world that would lose something, such as the blocks of a mod that is gone. The runtime answers "cancel", which leaves the world as it is. The operator then keeps the server stopped, with phase `Failed`, reason `WorldQuestion` and the question in `status.question`. This also holds after an operator restart. Joins, sleep requests and other settings don't start the server.
+
+```sh
+kubectl -n default get minecraftserver survival -o jsonpath='{.status.question.id}{"\n"}{.status.question.message}{"\n"}'
+```
+
+You have these ways out:
+
+- **Bring back what is missing:** change the modpack, the addons or the software. If you changed files on the volume instead, set a new `startRequest` or `restartRequest`.
+- **Go back:** [restore a backup](restore.md), or start a new world.
+- **Accept the loss:** set `confirmQuestion` to the question's ID.
+
+```sh
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"confirmQuestion":"<status.question.id>"}}'
+```
+
+The operator first takes a `BeforeUpdate` backup, under the same rules as [before an update](updates.md). If that backup fails, the server stays as it is. If the class has no backups, or the server turned them off before updates, nothing is backed up, so make a backup yourself.
+
+The ID covers exactly the questions asked so far, for this world with these mods. If the game asks more, the server stops again with a new ID. Remove `confirmQuestion` once the server ran. This needs a runtime from the Server release that adds `confirmQuestion`. With an older one, the server waits for an answer in its console.
+
 ## What the phases mean
 
 - **Pending** means the initial configuration is blocked or a bootstrap restore has not finished. Check Accepted and DataInitialized.
@@ -83,7 +105,7 @@ The setting applies at once and does not affect the running game. It covers Java
 - **Stopping** lasts from scaling down until the Pod is gone. A server draining for sleep first reports Progressing with reason GoingToSleep.
 - **Sleeping** has no game Pod and permits wake-on-join, unless [only a request wakes it](#wake-only-by-request). **Stopped** has no game Pod and requires a start.
 - **Restoring** takes precedence over the other phases during a restore.
-- **Failed** means repeated startup crashes. Check Ready and lastTermination for the cause.
+- **Failed** means repeated startup crashes, or that the game [asks something only you can answer](#when-the-game-asks-about-the-world). Check Ready and lastTermination for the cause.
 
 A server can be Routable before it is ready, because Gateway can already show its startup message.
 

@@ -21,7 +21,8 @@ import (
 )
 
 // beforeUpdateNeeded protects game, loader, addon and pack changes, which can
-// change the world format or remove modded blocks from the world.
+// change the world format or remove modded blocks from the world, and a
+// confirmed question, after which the game does remove them.
 // A server without a StatefulSet starts for the first time, which is no
 // update.
 func beforeUpdateNeeded(srv *v1alpha1.MinecraftServer, obs *observed, desired *resolve.Applied) bool {
@@ -32,6 +33,9 @@ func beforeUpdateNeeded(srv *v1alpha1.MinecraftServer, obs *observed, desired *r
 	required := b != nil && b.RequireBeforeUpdate
 	if !required && (obs.class.Spec.Backups == nil || b != nil && b.BeforeUpdate != nil && !*b.BeforeUpdate) {
 		return false
+	}
+	if c := desired.Server.ConfirmQuestion; c != "" && obs.applied != nil && c != obs.applied.Server.ConfirmQuestion {
+		return true
 	}
 	// A successful restore already supplied this exact selection and took its
 	// own safety backup. Do not back up the restored world as an upgrade.
