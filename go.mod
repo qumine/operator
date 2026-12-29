@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/go-logr/logr v1.4.4
-	github.com/klauspost/compress v1.20.1
+	github.com/klauspost/compress v1.21.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/sync v0.25.0

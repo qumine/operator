@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -159,6 +160,21 @@ func (s *source) Read(p []byte) (int, error) {
 	return n, err
 }
 
+const tarEnd = 1024
+
+// tail keeps the last bytes that are read of r.
+type tail struct {
+	r    io.Reader
+	last []byte
+}
+
+func (t *tail) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	t.last = append(t.last, p[max(0, n-tarEnd):n]...)
+	t.last = append(t.last[:0], t.last[max(0, len(t.last)-tarEnd):]...)
+	return n, err
+}
+
 // maxExtracted ends the check of an archive that never seems to end. It is
 // more than any restore extracts.
 const maxExtracted = 16 << 40
@@ -171,7 +187,8 @@ func readArchive(r io.Reader) error {
 		return err
 	}
 	defer zr.Close()
-	limited := &io.LimitedReader{R: zr, N: maxExtracted}
+	end := &tail{r: zr}
+	limited := &io.LimitedReader{R: end, N: maxExtracted}
 	tr := tar.NewReader(limited)
 	for {
 		_, err := tr.Next()
@@ -188,11 +205,13 @@ func readArchive(r io.Reader) error {
 	if _, err := io.Copy(io.Discard, limited); err != nil {
 		return err
 	}
-	switch limited.N {
-	case 0:
+	if limited.N == 0 {
 		return errors.New("it is too large")
-	case maxExtracted: // even a tar without files has an end
-		return errors.New("it is empty")
+	}
+	// The reader also accepts a tar that stops after a file. A whole one ends
+	// with two blocks of zeros, even without files.
+	if len(end.last) < tarEnd || len(bytes.Trim(end.last, "\x00")) > 0 {
+		return errors.New("it has no end")
 	}
 	return nil
 }

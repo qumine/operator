@@ -74,6 +74,7 @@ func TestBackupPublicationSurvivesAFailedStatusWrite(t *testing.T) {
 	b.Annotations = map[string]string{annClass: "publishing", annAgentStarted: "2026-12-05T10:00:00Z", AnnotationUploadID: uploadID}
 	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
 		CapturedBy: v1alpha1.BackupCapturedByAgent, ObjectStore: &v1alpha1.BackupObjectStatus{Key: "games/" + string(b.Spec.ServerUID) + "/" + string(b.UID)}}
+	b.Status.ObjectStore.Captured = capturedBy(optest.Captured("", data)) // so that the first status write is the last
 	sum, tag := sha256.Sum256(data), md5.Sum(data)
 	verify, verifyPod := optest.FinishedJob(optest.OperatorNamespace, "qumine-verify-"+string(b.UID)[:13], string(b.UID),
 		VerifyResult{SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), ETag: hex.EncodeToString(tag[:])})
@@ -552,7 +553,9 @@ func TestOnlyTheCapturedArchiveCompletes(t *testing.T) {
 		{"the same", func(*agentv1.BackupOperation) {}, ""},
 		{"the last part got lost", func(op *agentv1.BackupOperation) { op.Parts, op.SizeBytes = 2, op.SizeBytes+5 }, "the store has 1 parts"},
 		{"another archive", func(op *agentv1.BackupOperation) { op.SHA256 = strings.Repeat("0", 64) }, "not the one that was uploaded"},
-		{"no checksum", func(op *agentv1.BackupOperation) { op.SHA256 = "" }, "no checksum"},
+		{"no checksum", func(op *agentv1.BackupOperation) { op.SHA256 = "" }, "no valid checksum"},
+		{"a checksum that the API refuses", func(op *agentv1.BackupOperation) { op.SHA256 = strings.ToUpper(op.SHA256) }, "no valid checksum"},
+		{"no parts", func(op *agentv1.BackupOperation) { op.Parts = 0 }, "no valid checksum"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			b, objs := backupObjects()
@@ -586,5 +589,84 @@ func TestOnlyTheCapturedArchiveCompletes(t *testing.T) {
 				t.Errorf("the final archive: %v", err)
 			}
 		})
+	}
+}
+
+// The evidence of what was uploaded is in the status, so a user or a GitOps
+// tool that clears the annotations doesn't turn the comparison off. Without
+// evidence nothing completes.
+func TestAStagedArchiveNeedsEvidence(t *testing.T) {
+	data := optest.AgentArchive
+	sum, tag := sha256.Sum256(data), md5.Sum(data)
+	good := capturedBy(optest.Captured("", data))
+	other := *good
+	other.SHA256 = strings.Repeat("0", 64)
+	for _, tt := range []struct {
+		name     string
+		captured *v1alpha1.CapturedArchive
+		phase    v1alpha1.OperationPhase
+		message  string
+	}{
+		{"the same", good, v1alpha1.OperationCompleted, ""},
+		{"another", &other, v1alpha1.OperationFailed, "not the one that was uploaded"},
+		{"none, from an older operator", nil, v1alpha1.OperationFailed, "an older operator completed the upload"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, objs := backupObjects()
+			mem := optest.NewMemoryStore()
+			staging := ".staging/" + string(b.UID) + "/archive"
+			uploadID, _ := mem.StartUpload(t.Context(), staging)
+			if err := mem.PutPart(uploadID, 1, data); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mem.CompleteUpload(t.Context(), staging, uploadID, 1<<20, objectstore.Uploaded{Parts: 1, SizeBytes: int64(len(data))}); err != nil {
+				t.Fatal(err)
+			}
+			runObjectStore(b, v1alpha1.BackupCapturedByAgent)
+			b.Annotations = nil
+			b.Status.ObjectStore.Captured = tt.captured
+			verify, verifyPod := optest.FinishedJob(optest.OperatorNamespace, verifyJobName(b), string(b.UID),
+				VerifyResult{SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), ETag: hex.EncodeToString(tag[:])})
+			verify.Spec.Template.Spec.Containers[0].Name, verifyPod.Status.ContainerStatuses[0].Name = "verify", "verify"
+			c := fakeClient(append(objs, b, verify, verifyPod)...)
+			runPass(t, backupReconciler(c, mem, optest.NewAgents(mem)), b)
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
+			cond := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded)
+			if b.Status.Phase != tt.phase || cond == nil || !strings.Contains(cond.Message, tt.message) {
+				t.Errorf("phase %s: %+v", b.Status.Phase, b.Status.Conditions)
+			}
+		})
+	}
+}
+
+// With an older CRD the API server drops the evidence. The upload then waits
+// for the new CRD instead of completing without it.
+func TestAnOlderCRDHoldsTheUpload(t *testing.T) {
+	b, objs := backupObjects()
+	mem := optest.NewMemoryStore()
+	staging := ".staging/" + string(b.UID) + "/archive"
+	uploadID, _ := mem.StartUpload(t.Context(), staging)
+	if err := mem.PutPart(uploadID, 1, optest.AgentArchive); err != nil {
+		t.Fatal(err)
+	}
+	runObjectStore(b, v1alpha1.BackupCapturedByAgent)
+	b.Annotations[annAgentStarted], b.Annotations[AnnotationUploadID] = "2026-12-05T10:00:00Z", uploadID
+	fa := optest.NewAgents(mem)
+	fa.Backups[string(b.UID)] = optest.Captured(string(b.UID), optest.AgentArchive)
+	c := fakeClientWith(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+		if b, ok := obj.(*v1alpha1.MinecraftBackup); ok && b.Status.ObjectStore != nil {
+			b.Status.ObjectStore.Captured = nil
+		}
+		return c.SubResource(sub).Update(ctx, obj, opts...)
+	}}, append(objs, b)...)
+	_, err := backupReconciler(c, mem, fa).reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)})
+	if err == nil || !strings.Contains(err.Error(), "update the CRDs") {
+		t.Errorf("err = %v", err)
+	}
+	if ids, err := mem.Uploads(t.Context(), staging); err != nil || len(ids) != 1 {
+		t.Errorf("uploads = %v, %v, want the one that waits", ids, err)
+	}
+	if b := optest.GetBackupFrom(t, c, optest.Key(b.Name)); b.Status.Phase != v1alpha1.OperationRunning {
+		t.Errorf("phase %s", b.Status.Phase)
 	}
 }

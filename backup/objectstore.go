@@ -3,11 +3,15 @@ package backup
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -90,8 +94,13 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 			fmt.Sprintf("verifying the archive failed: it has %d bytes, the completed upload %d", res.SizeBytes, size))
 	}
 	// Only what the server or its Job sent may become a backup, since that
-	// can push out an older one.
-	if c := capturedArchive(b); c != nil && (c.SHA256 != res.SHA256 || c.SizeBytes != res.SizeBytes) {
+	// can push out an older one. An operator from before this check may have
+	// completed the upload, and then nothing says what was sent.
+	switch c := b.Status.ObjectStore.Captured; {
+	case c == nil:
+		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
+			"verifying the archive failed: nothing says what was uploaded, because an older operator completed the upload. Take a new backup")
+	case c.SHA256 != res.SHA256 || c.SizeBytes != res.SizeBytes:
 		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "verifying the archive failed: it is not the one that was uploaded")
 	}
 
@@ -146,9 +155,9 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	if err != nil || captured == nil {
 		return 0, false, err
 	}
-	if captured.SHA256 == "" {
+	if !validCapture(captured) {
 		abortUploads(ctx, store, staging)
-		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the capture reported no checksum of the archive")
+		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the capture reported no valid checksum, size or number of parts")
 	}
 	// The verifier compares it after the upload is complete, when neither the
 	// agent nor the Job may be there to ask.
@@ -162,7 +171,7 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	if uploadID == "" {
 		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, errUploadGone.Error())
 	}
-	size, err := store.CompleteUpload(ctx, staging, uploadID, maxBytes, objectstore.Uploaded{Parts: captured.Parts, SizeBytes: captured.SizeBytes})
+	size, err := store.CompleteUpload(ctx, staging, uploadID, maxBytes, objectstore.Uploaded{Parts: int(captured.Parts), SizeBytes: captured.SizeBytes})
 	if err != nil {
 		// A completion whose answer was lost may have committed: the staged
 		// object it left is checked like the parts, then verified.
@@ -177,34 +186,33 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	return size, true, nil
 }
 
-// captured is the archive that an agent or a Job says it uploaded. That is an
-// additional check: the operator still hashes what the store has.
-type captured struct {
-	SHA256    string `json:"sha256"`
-	SizeBytes int64  `json:"sizeBytes"`
-	Parts     int    `json:"parts"`
+func capturedBy(op agentv1.BackupOperation) *v1alpha1.CapturedArchive {
+	return &v1alpha1.CapturedArchive{SHA256: op.SHA256, SizeBytes: op.SizeBytes, Parts: int32(min(op.Parts, math.MaxInt32))}
 }
 
-func capturedBy(op agentv1.BackupOperation) *captured {
-	return &captured{SHA256: op.SHA256, SizeBytes: op.SizeBytes, Parts: op.Parts}
+// validCapture reports whether the API accepts c, which comes from the
+// server: a refused status would be written again for ever.
+func validCapture(c *v1alpha1.CapturedArchive) bool {
+	sum, err := hex.DecodeString(c.SHA256)
+	return err == nil && len(sum) == sha256.Size && c.SHA256 == strings.ToLower(c.SHA256) &&
+		c.SizeBytes > 0 && c.Parts > 0 && c.Parts <= 10000
 }
 
-func (r *Reconciler) recordCaptured(ctx context.Context, b *v1alpha1.MinecraftBackup, c *captured) error {
-	data, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	return kube.PatchAnnotations(ctx, r.Client, b, func(a map[string]string) { a[annCaptured] = string(data) })
-}
-
-// capturedArchive is what recordCaptured recorded, nil for a backup that an
-// older operator staged.
-func capturedArchive(b *v1alpha1.MinecraftBackup) *captured {
-	var c captured
-	if json.Unmarshal([]byte(b.Annotations[annCaptured]), &c) != nil {
+// recordCaptured keeps what was uploaded in the status, which users and GitOps
+// tools don't clear, unlike annotations. An API server whose CRD doesn't know
+// the field drops it. Then the upload waits for the new CRD.
+func (r *Reconciler) recordCaptured(ctx context.Context, b *v1alpha1.MinecraftBackup, c *v1alpha1.CapturedArchive) error {
+	if have := b.Status.ObjectStore.Captured; have != nil && *have == *c {
 		return nil
 	}
-	return &c
+	b.Status.ObjectStore.Captured = c
+	if err := r.Status().Update(ctx, b); err != nil {
+		return err
+	}
+	if b.Status.ObjectStore.Captured == nil {
+		return errors.New("the MinecraftBackup CRD is older than the operator and drops status.objectStore.captured, so no backup can complete: update the CRDs")
+	}
+	return nil
 }
 
 // stagedUpload is a backup's multipart upload to its staging key.
@@ -260,7 +268,7 @@ func (r *Reconciler) failCapture(ctx context.Context, b *v1alpha1.MinecraftBacku
 
 // capture returns the archive once every part of it is uploaded, nil before.
 func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	class *v1alpha1.MinecraftServerClass, vol workload.Volume, u stagedUpload) (*captured, error) {
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, u stagedUpload) (*v1alpha1.CapturedArchive, error) {
 	pod, err := workload.ServerPod(ctx, r.APIReader, srv)
 	if err != nil {
 		return nil, err
@@ -273,7 +281,7 @@ func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, s
 
 // captureThroughAgent has the agent of the running server upload its data.
 func (r *Reconciler) captureThroughAgent(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	pod *corev1.Pod, u stagedUpload) (*captured, error) {
+	pod *corev1.Pod, u stagedUpload) (*v1alpha1.CapturedArchive, error) {
 	ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
 	if err != nil || !workload.Ready(pod) {
 		return nil, r.failCapture(ctx, b, u, "the server stopped during the backup")
@@ -325,7 +333,7 @@ func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBack
 // captureStopped has a Job upload the stopped server's volume. The server
 // controller keeps the server stopped while the Job runs.
 func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (*captured, error) {
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (*v1alpha1.CapturedArchive, error) {
 	name := CaptureJobName(b)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: b.Namespace, Name: name}, &batchv1.Job{})
 	if err != nil {

@@ -250,10 +250,35 @@ type BackupObjectStatus struct {
 	// +kubebuilder:validation:XValidation:rule=`!self.split('/').exists(s, s == '.' || s == '..')`,message="key must not contain . or .. segments"
 	Key string `json:"key"`
 
+	// captured is the archive that the server's agent or the backup Job says it
+	// uploaded, recorded before the upload was completed. The backup completes
+	// only if the verified archive is the same.
+	// +optional
+	Captured *CapturedArchive `json:"captured,omitempty"`
+
 	// checksum of the archive as verified by the operator before it marked
 	// the backup Completed. Restores verify it again before replacing data.
 	// +optional
 	Checksum Checksum `json:"checksum,omitempty"`
+}
+
+// CapturedArchive describes an uploaded archive.
+type CapturedArchive struct {
+	// sha256 of the archive.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	SHA256 string `json:"sha256"`
+
+	// sizeBytes is the archive's size.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	SizeBytes int64 `json:"sizeBytes"`
+
+	// parts is how many parts it was uploaded in.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10000
+	Parts int32 `json:"parts"`
 }
 
 // MinecraftBackupList is a list of MinecraftBackup.

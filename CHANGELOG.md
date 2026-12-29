@@ -4,7 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-- A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. Verification takes a little longer, as it unpacks the archive without storing it.
+**Update the CRDs before the controller.** With older CRDs no backup to object storage completes, and the operator's log says so. Backups already running go on once the CRDs are updated. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. `status.objectStore.captured` shows what was uploaded.
+- A backup whose upload an older operator completed just before the upgrade fails, because nothing says what was uploaded. The next one works.
 
 ## 0.13.0 · 2026-12-29
 
