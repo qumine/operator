@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,9 @@ const annQuestion = "qumine.io/world-question"
 
 const maxQuestionMsg = 3072
 
+// questionNobodyConfirms stands for the ID in the runtime's message.
+const questionNobodyConfirms = "-"
+
 var questionID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // A worldQuestion is what the runtime was asked before it opened the world
@@ -39,7 +43,14 @@ type worldQuestion struct {
 // mods, the volume with the world, and what was confirmed. The image and other
 // settings, whose change is nobody's answer, are left out.
 func questionContent(applied *resolve.Applied, claim string) string {
-	return resolve.ContentSHA256(applied.Server) + "/" + claim + "/" + applied.Server.ConfirmQuestion
+	out := resolve.ContentSHA256(applied.Server) + "/" + claim
+	if q := applied.Server.ConfirmQuestion; q != nil {
+		out += "/" + q.ID
+		if q.Until != nil {
+			out += "/" + q.Until.UTC().Format(time.RFC3339)
+		}
+	}
+	return out
 }
 
 func questionRequests(srv *v1alpha1.MinecraftServer) string {
@@ -62,10 +73,10 @@ func asked(pod *corev1.Pod, tmpl appliedTemplate) (*v1alpha1.QuestionStatus, *co
 	}
 	rest, ok := strings.CutPrefix(t.Message, agentv1.ReasonWorldQuestion+": ")
 	id, text, _ := strings.Cut(rest, "\n")
-	if !ok || !questionID.MatchString(id) {
+	if !ok || id != questionNobodyConfirms && !questionID.MatchString(id) {
 		return nil, nil
 	}
-	q := &v1alpha1.QuestionStatus{ID: id, Message: kube.Truncate(strings.TrimSpace(text), maxQuestionMsg)}
+	q := &v1alpha1.QuestionStatus{ID: strings.TrimPrefix(id, questionNobodyConfirms), Message: kube.Truncate(strings.TrimSpace(text), maxQuestionMsg)}
 	if !t.FinishedAt.IsZero() {
 		q.AskedTime = &metav1.Time{Time: t.FinishedAt.UTC()}
 	}
@@ -87,6 +98,7 @@ func (p *pass) holdQuestion(tmpl appliedTemplate) error {
 		if now == nil {
 			return nil
 		}
+		now.ClaimName = v1alpha1.ObjectName(p.obs.claimName)
 		q = &worldQuestion{QuestionStatus: *now, Content: content, Requests: requests}
 		p.st.next.LastTermination = terminationStatus(end)
 	case p.obs.pod == nil && (q.Content != content || q.Requests != requests && p.plan.backupGate == ""):

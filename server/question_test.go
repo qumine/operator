@@ -3,6 +3,7 @@ package server
 import (
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -11,6 +12,7 @@ import (
 
 	gatewayv1alpha1 "github.com/qumine/operator/api/gateway/v1alpha1"
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
+	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
 	"github.com/qumine/operator/optest"
 )
@@ -27,9 +29,9 @@ type questionCase struct {
 	name string
 }
 
-func newQuestionCase(t *testing.T, backups bool) questionCase {
+func newQuestionCase(t *testing.T) questionCase {
 	c := scenario(t)
-	c.Fixtures("asks", backups)
+	c.Fixtures("asks", false)
 	srv := c.RunningServer("asks", "asks", func(s *v1alpha1.MinecraftServer) {
 		s.Spec.RunStrategy = v1alpha1.RunOnDemand
 	})
@@ -58,6 +60,14 @@ func (c questionCase) ask(id string) {
 	c.Settle()
 }
 
+// confirm accepts the question with the ID for the world the server has.
+func (c questionCase) confirm(id string, until *metav1.Time) func(*v1alpha1.MinecraftServer) {
+	claim := c.Server(c.name).Status.Question.ClaimName
+	return func(s *v1alpha1.MinecraftServer) {
+		s.Spec.ConfirmQuestion = &v1alpha1.QuestionConfirmation{ID: id, ClaimName: claim, Until: until}
+	}
+}
+
 func (c questionCase) edit(f func(*v1alpha1.MinecraftServer)) {
 	c.t.Helper()
 	optest.Edit(c.Cluster, c.srv, f)
@@ -74,7 +84,7 @@ func (c questionCase) expect(when, id string) {
 		}
 		return
 	}
-	if *sts.Spec.Replicas != 0 || st.Question == nil || st.Question.ID != id || !strings.HasPrefix(st.Question.Message, "Forge Mod Loader detected") || st.Phase != v1alpha1.ServerFailed {
+	if *sts.Spec.Replicas != 0 || st.Question == nil || st.Question.ID != strings.TrimPrefix(id, "-") || st.Question.ClaimName != st.Storage.ClaimName || !strings.HasPrefix(st.Question.Message, "Forge Mod Loader detected") || st.Phase != v1alpha1.ServerFailed {
 		c.t.Fatalf("%s: the server doesn't wait for %s: %d replicas, %s, %+v", when, id, *sts.Spec.Replicas, st.Phase, st.Question)
 	}
 	if err := optest.ExpectCondition(c.Server(c.name), v1alpha1.ServerConditionReady, metav1.ConditionFalse, "WorldQuestion"); err != nil {
@@ -95,7 +105,7 @@ func (c questionCase) podGone() {
 
 func TestQuestionWaitsForADecision(t *testing.T) {
 	t.Parallel()
-	c := newQuestionCase(t, false)
+	c := newQuestionCase(t)
 	c.ask(questionA)
 	c.expect("asked", questionA)
 	c.podGone()
@@ -127,20 +137,20 @@ func TestQuestionWaitsForADecision(t *testing.T) {
 	c.Settle()
 	c.expect("after the status was lost", questionA)
 
-	c.edit(func(s *v1alpha1.MinecraftServer) { s.Spec.ConfirmQuestion = questionA })
+	c.edit(c.confirm(questionA, nil))
 	c.expect("confirmed", "")
-	if got := c.appliedQuestion(); got != questionA {
-		t.Errorf("the server starts with confirmQuestion %q", got)
+	if got := c.appliedQuestion(); got == nil || got.ID != questionA || got.Until != nil {
+		t.Errorf("the server starts with confirmQuestion %+v", got)
 	}
 	// The game goes on asking.
 	c.ask(questionB)
 	c.expect("asked more", questionB)
 	c.podGone()
-	c.edit(func(s *v1alpha1.MinecraftServer) { s.Spec.ConfirmQuestion = questionB })
+	c.edit(c.confirm(questionB, nil))
 	c.expect("confirmed more", "")
 }
 
-func (c questionCase) appliedQuestion() string {
+func (c questionCase) appliedQuestion() *runtimev1.QuestionConfirmation {
 	c.t.Helper()
 	applied, _, err := AppliedConfig(c.t.Context(), c.Cluster, c.srv, c.StatefulSet(c.name))
 	if err != nil || applied == nil {
@@ -160,7 +170,7 @@ func TestQuestionEndsWithAnyDecision(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c := newQuestionCase(t, false)
+			c := newQuestionCase(t)
 			c.ask(questionA)
 			// Decided at once, the end of the Pod that asked still counts for
 			// nothing.
@@ -179,7 +189,7 @@ func TestQuestionEndsWithAnyDecision(t *testing.T) {
 	}
 	t.Run("stopped and started", func(t *testing.T) {
 		t.Parallel()
-		c := newQuestionCase(t, false)
+		c := newQuestionCase(t)
 		c.ask(questionA)
 		c.edit(func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
 		c.podGone()
@@ -191,63 +201,49 @@ func TestQuestionEndsWithAnyDecision(t *testing.T) {
 	})
 }
 
-// The game removes something from the world once it is confirmed, so there is a
-// backup first. Without one, nothing changes.
-func TestConfirmedQuestionTakesABackup(t *testing.T) {
+// An answer is for one volume, and lapses. The runtime uses it up; the operator
+// passes on none for another world.
+func TestConfirmationIsForOneVolume(t *testing.T) {
 	t.Parallel()
-	c := newQuestionCase(t, true)
+	c := newQuestionCase(t)
 	c.ask(questionA)
 	c.podGone()
-	// Whoever confirms also asks for the start. That alone must not start it.
-	confirm := func(token string) func(*v1alpha1.MinecraftServer) {
-		return func(s *v1alpha1.MinecraftServer) { s.Spec.ConfirmQuestion, s.Spec.RestartRequest = questionA, token }
+	c.edit(func(s *v1alpha1.MinecraftServer) {
+		s.Spec.ConfirmQuestion = &v1alpha1.QuestionConfirmation{ID: questionA, ClaimName: "another-world"}
+	})
+	c.expect("for another volume", questionA)
+	if got := c.appliedQuestion(); got != nil {
+		t.Errorf("passed on %+v", got)
 	}
-	c.edit(confirm("go-1"))
-	st, sts := c.Server(c.name), c.StatefulSet(c.name)
-	if st.Status.Question == nil {
-		t.Error("the question is gone while its backup runs")
-	}
-	if err := optest.ExpectCondition(st, v1alpha1.ServerConditionUpdatePending, metav1.ConditionTrue, v1alpha1.ServerReasonBackupBeforeUpdate); err != nil {
-		t.Fatal(err)
-	}
-	if *sts.Spec.Replicas != 0 || c.appliedQuestion() != "" || st.Status.Phase == v1alpha1.ServerFailed {
-		t.Fatalf("the server went on before the backup: %d replicas, %s", *sts.Spec.Replicas, st.Status.Phase)
-	}
-	finish := func(phase v1alpha1.OperationPhase) {
-		t.Helper()
-		var list v1alpha1.MinecraftBackupList
-		if err := c.List(t.Context(), &list); err != nil {
-			t.Fatal(err)
+
+	// One that lapsed on its way leaves the same question. A new one counts.
+	soon, later := metav1.Now().Rfc3339Copy(), metav1.NewTime(metav1.Now().Add(time.Hour)).Rfc3339Copy()
+	for _, until := range []metav1.Time{soon, later} {
+		c.edit(c.confirm(questionA, &until))
+		c.expect("confirmed", "")
+		if got := c.appliedQuestion(); got == nil || got.ID != questionA || !got.Until.Equal(until.Time) {
+			t.Fatalf("passed on %+v, want until %s", got, until)
 		}
-		for i := range list.Items {
-			if b := &list.Items[i]; b.Spec.Trigger == v1alpha1.BackupBeforeUpdate && b.Status.Phase == "" {
-				b.Status.Phase = phase
-				if err := c.Status().Update(t.Context(), b); err != nil {
-					t.Fatal(err)
-				}
-				c.Settle()
-				return
-			}
+		if until == soon {
+			c.ask(questionA)
+			c.expect("it lapsed", questionA)
+			c.podGone()
 		}
-		t.Fatal("no backup before the update")
 	}
-	finish(v1alpha1.OperationFailed)
-	c.expect("the backup failed", questionA)
-	if got := c.appliedQuestion(); got != "" {
-		t.Errorf("confirmed %q without a backup", got)
-	}
-	// Deleting the failed backup tries again.
-	var failed v1alpha1.MinecraftBackupList
-	if err := c.List(t.Context(), &failed); err != nil {
-		t.Fatal(err)
-	}
-	for i := range failed.Items {
-		c.MustDelete(&failed.Items[i])
-	}
-	c.edit(confirm("go-2"))
-	finish(v1alpha1.OperationCompleted)
-	c.expect("backed up", "")
-	if st := c.Server(c.name).Status; st.Upgrade == nil || st.Upgrade.Backup.Name == "" {
-		t.Errorf("no way back is recorded: %+v", st.Upgrade)
-	}
+	// Spent by a start that failed, it answers nothing any more.
+	c.ask(questionB)
+	c.podGone()
+	c.expect("asked anew", questionB)
+}
+
+// A question without an ID holds the server too, and nobody can accept it.
+func TestQuestionThatNobodyCanConfirm(t *testing.T) {
+	t.Parallel()
+	c := newQuestionCase(t)
+	c.ask("-")
+	c.expect("incomplete", "-")
+	c.podGone()
+	c.expect("without the Pod", "-")
+	c.edit(func(s *v1alpha1.MinecraftServer) { s.Spec.StartRequest = "again" })
+	c.expect("tried again", "")
 }

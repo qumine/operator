@@ -103,6 +103,26 @@ type MinecraftServer struct {
 	Status MinecraftServerStatus `json:"status,omitempty"`
 }
 
+// QuestionConfirmation accepts a question of the game, as status.question has
+// it.
+type QuestionConfirmation struct {
+	// id is status.question.id.
+	// +required
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
+	ID string `json:"id"`
+
+	// claimName is status.question.claimName. The confirmation counts for the
+	// world on that volume alone: a restore brings another one.
+	// +required
+	ClaimName ObjectName `json:"claimName"`
+
+	// until is when the confirmation lapses if no start used it by then. By
+	// default it doesn't.
+	// +optional
+	Until *metav1.Time `json:"until,omitempty"`
+}
+
 // MinecraftServerSpec is the desired state of a MinecraftServer.
 // Its size limits are budgeted in api/test/ssa_test.go.
 // +kubebuilder:validation:XValidation:rule=`!has(self.addons) || self.addons.all(a, a.kind != 'Plugin' || self.software.type in ['Paper', 'Purpur', 'Leaf', 'Folia'])`,message="plugins require Paper, Purpur, Leaf or Folia"
@@ -427,17 +447,14 @@ type MinecraftServerSpec struct {
 	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9][A-Za-z0-9._:+-]*)?$`
 	SleepRequest string `json:"sleepRequest,omitempty"`
 
-	// confirmQuestion accepts what the game asked before it opened the world:
-	// set it to status.question.id. The server then starts, after a
-	// BeforeUpdate backup, and the game removes what the question lists. It
-	// covers exactly what was asked, on that world with those mods. If the
-	// game asks more, the server stops again with a new question. Clear it
-	// once the server ran: a backup of the same world, restored later, could
-	// otherwise be opened without asking.
+	// confirmQuestion accepts what the game asked before it opened the world.
+	// The server then starts, and the game removes what the question lists.
+	// Make a backup first: the operator takes none for this. It covers exactly
+	// what was asked, for the files as they were, and one start uses it up. If
+	// the game asks more, or that start fails, the server stops again with a
+	// new question.
 	// +optional
-	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:Pattern=`^([0-9a-f]{32})?$`
-	ConfirmQuestion string `json:"confirmQuestion,omitempty"`
+	ConfirmQuestion *QuestionConfirmation `json:"confirmQuestion,omitempty"`
 }
 
 // EULA records the acceptance of the Minecraft EULA.

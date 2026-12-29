@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Ports of the server container.
@@ -280,10 +281,8 @@ type ServerConfig struct {
 	ProxyProtocol ProxyProtocol `json:"proxyProtocol"`
 	// Bootstrap is applied only when the data directory holds no world yet.
 	Bootstrap *Bootstrap `json:"bootstrap,omitempty"`
-	// ConfirmQuestion is the ID of what Forge asked before it opened the
-	// world, for someone who accepts it. It covers the questions they saw, on
-	// that world with those mods, and nothing else.
-	ConfirmQuestion string `json:"confirmQuestion,omitempty"`
+	// ConfirmQuestion accepts what Forge asked before it opened the world.
+	ConfirmQuestion *QuestionConfirmation `json:"confirmQuestion,omitempty"`
 	// Ports are the extra ports the server's software listens on
 	// (spec.ports). Left out when empty, so the config of a server without
 	// them does not change.
@@ -417,6 +416,21 @@ type JVM struct {
 	HeapPercentage   int32            `json:"heapPercentage"`
 	AdaptiveHeap     bool             `json:"adaptiveHeap,omitempty"`
 	SystemProperties []SystemProperty `json:"systemProperties,omitempty"`
+}
+
+// QuestionConfirmation lets one start answer yes to what Forge asked. It covers
+// the questions that were reported, for the files as they were, and nothing
+// else. That start uses it up.
+type QuestionConfirmation struct {
+	// ID follows "WorldQuestion: " in the message that reported the questions.
+	ID string `json:"id"`
+	// Until is when it lapses if no start used it by then. None if unset.
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// Covers reports whether q accepts the questions with the ID at now.
+func (q *QuestionConfirmation) Covers(id string, now time.Time) bool {
+	return q != nil && id != "" && q.ID == id && (q.Until == nil || now.Before(*q.Until))
 }
 
 // SystemProperty is a JVM system property (-Dname=value).

@@ -76,7 +76,7 @@ The setting applies at once and does not affect the running game. It covers Java
 
 ## When the game asks about the world
 
-Forge for Minecraft 1.7.10 to 1.12.2 asks before it opens a world that would lose something, such as the blocks of a mod that is gone. The runtime answers "cancel", which leaves the world as it is. The operator then keeps the server stopped, with phase `Failed`, reason `WorldQuestion` and the question in `status.question`. This also holds after an operator restart. Joins, sleep requests and other settings don't start the server.
+Forge before Minecraft 1.14 asks before it opens a world that would lose something, such as the blocks of a mod that is gone. The runtime answers "cancel", which leaves the world as it is. The operator then keeps the server stopped, with phase `Failed`, reason `WorldQuestion` and the question in `status.question`. This also holds after an operator restart. Joins, sleep requests and other settings don't start the server.
 
 ```sh
 kubectl -n default get minecraftserver survival -o jsonpath='{.status.question.id}{"\n"}{.status.question.message}{"\n"}'
@@ -86,15 +86,17 @@ You have these ways out:
 
 - **Bring back what is missing:** change the modpack, the addons or the software. If you changed files on the volume instead, set a new `startRequest` or `restartRequest`.
 - **Go back:** [restore a backup](restore.md), or start a new world.
-- **Accept the loss:** set `confirmQuestion` to the question's ID.
+- **Accept the loss:** make a backup, then set `confirmQuestion` to the question's ID and the volume it is about.
 
 ```sh
-kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"confirmQuestion":"<status.question.id>"}}'
+kubectl -n default patch minecraftserver survival --type=merge -p '{"spec":{"confirmQuestion":{"id":"<status.question.id>","claimName":"<status.question.claimName>"}}}'
 ```
 
-The operator first takes a `BeforeUpdate` backup, under the same rules as [before an update](updates.md). If that backup fails, the server stays as it is. If the class has no backups, or the server turned them off before updates, nothing is backed up, so make a backup yourself.
+**The operator takes no backup for this,** not even with `requireBeforeUpdate`. Make one while the server waits, and check that it is `Completed`.
 
-The ID covers exactly the questions asked so far, for this world with these mods. If the game asks more, the server stops again with a new ID. Remove `confirmQuestion` once the server ran. This needs a runtime from the Server release that adds `confirmQuestion`. With an older one, the server waits for an answer in its console.
+An answer covers exactly what was asked, for the files as they were, and one start uses it up. If the game asks more, if that start fails or if someone changes files before it, the server stops again with a new question. A restore brings another volume, for which the answer doesn't count. With `until`, it lapses at a time if no start used it by then.
+
+If the question has no ID, nobody can accept it: it was too long to read, or may not have come from the game. A new `startRequest` asks again. All of this needs a runtime from the Server release that adds `confirmQuestion`. With an older one, the server waits for an answer in its console.
 
 ## What the phases mean
 

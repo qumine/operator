@@ -215,9 +215,10 @@ const (
 	// ReasonServerExited: the server process exited with a non-zero code.
 	ReasonServerExited = "ServerExited"
 	// ReasonWorldQuestion: Forge asked before it opened the world, and the
-	// server was stopped without a change. It doesn't start again until
-	// something changes or server.confirmQuestion names the message's first
-	// line. The question follows from the second line on.
+	// server was stopped without a change. The message starts with an ID, on a
+	// line of its own, and then has everything that was asked. The game doesn't
+	// run again until something changes or server.confirmQuestion has the ID,
+	// which is "-" for a question that nobody can confirm.
 	ReasonWorldQuestion = "WorldQuestion"
 	// ReasonAgentAPIFailed: the agent's HTTP API stopped on its own, so
 	// the agent ended preparation or stopped the server it could no longer

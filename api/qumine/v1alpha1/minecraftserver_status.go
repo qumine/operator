@@ -309,7 +309,7 @@ type MinecraftServerStatus struct {
 	// and the server doesn't start again (phase Failed, Ready=False with
 	// reason WorldQuestion) until someone decides: spec.confirmQuestion
 	// accepts it, and other software, mods or world, or a new startRequest or
-	// restartRequest, try again.
+	// restartRequest, try again. A stopped server has none.
 	// +optional
 	Question *QuestionStatus `json:"question,omitempty"`
 
@@ -542,14 +542,21 @@ type TerminationStatus struct {
 
 // QuestionStatus is a question of the game that only a person can answer.
 type QuestionStatus struct {
-	// id is what spec.confirmQuestion accepts. It covers this question, any
-	// that were confirmed before it, the world and the mods.
-	// +required
-	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
-	ID string `json:"id"`
+	// id is what spec.confirmQuestion.id accepts. It covers all of message.
+	// Without one, nobody can accept the question: it is incomplete, or may not
+	// have come from the game.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^([0-9a-f]{32})?$`
+	ID string `json:"id,omitempty"`
 
-	// message is the question as the game wrote it, cut to 3072 characters.
-	// It is for display only: mods can write it.
+	// claimName is the volume with the world that the question is about.
+	// +optional
+	ClaimName ObjectName `json:"claimName,omitempty"`
+
+	// message is everything that was asked, as the game wrote it, cut to 3072
+	// characters. A list that was cut says how many lines are left out. It is
+	// for display only: mods can write it.
 	// +optional
 	// +kubebuilder:validation:MaxLength=3072
 	Message string `json:"message,omitempty"`

@@ -260,11 +260,10 @@ func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1
 		BedrockPacks: content.BedrockPacks,
 		TimeZone:     timeZone(in, r),
 		Bootstrap:    bootstrapOf(bootstrap),
-		Ports:        portsOf(spec.Ports),
 
-		ConfirmQuestion: spec.ConfirmQuestion,
-
-		Configs:      configsOf(spec.Configs),
+		ConfirmQuestion: confirmation(spec.ConfirmQuestion, in.WorldClaim),
+		Ports:           portsOf(spec.Ports),
+		Configs:         configsOf(spec.Configs),
 	}
 	if !sw.Type.Native() {
 		cfg.JVM = jvm(in)
@@ -276,6 +275,19 @@ func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1
 		cfg.WorldPolicy = runtimev1.WorldPolicyRequireExisting
 	}
 	return cfg
+}
+
+// confirmation is the answer q to a question of the game, for the runtime. One
+// for the world on another volume than claim is nobody's answer.
+func confirmation(q *v1alpha1.QuestionConfirmation, claim string) *runtimev1.QuestionConfirmation {
+	if q == nil || claim == "" || string(q.ClaimName) != claim {
+		return nil
+	}
+	out := &runtimev1.QuestionConfirmation{ID: q.ID}
+	if q.Until != nil {
+		out.Until = new(q.Until.UTC())
+	}
+	return out
 }
 
 // unsupported reports a combination of the spec, the class and the software
