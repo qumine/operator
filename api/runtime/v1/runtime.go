@@ -24,6 +24,7 @@
 package v1
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -133,6 +134,30 @@ func (s SoftwareType) ModLoader() bool {
 	return s == SoftwareFabric || s == SoftwareQuilt || s == SoftwareForge || s == SoftwareNeoForge
 }
 
+var (
+	forgePin     = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2,3}$`)
+	lwjgl3ifyPin = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$`)
+)
+
+// Lwjgl3ify splits LoaderVersion. The mod lwjgl3ify runs Forge for Minecraft
+// 1.7.10 on a current Java through a launcher of its own. A loader version such
+// as 10.13.4.1614+lwjgl3ify.3.1.0 names both. Any other one comes back whole,
+// with an empty version. This is the only place that reads the format, and one
+// that resembles it is an error, never a normal Forge.
+func (s Software) Lwjgl3ify() (forge, version string, err error) {
+	if !strings.Contains(strings.ToLower(s.LoaderVersion), "lwjgl3ify") {
+		return s.LoaderVersion, "", nil
+	}
+	forge, version, ok := strings.Cut(s.LoaderVersion, "+lwjgl3ify.")
+	if !ok || s.Type != SoftwareForge || s.Version != "1.7.10" || !forgePin.MatchString(forge) || !lwjgl3ifyPin.MatchString(version) {
+		return "", "", fmt.Errorf("invalid loader version %q: lwjgl3ify needs Forge for Minecraft 1.7.10 and exact versions, as in 10.13.4.1614+lwjgl3ify.3.1.0", s.LoaderVersion)
+	}
+	return forge, version, nil
+}
+
+// WithLwjgl3ify is the loader version that Lwjgl3ify splits.
+func WithLwjgl3ify(forge, version string) string { return forge + "+lwjgl3ify." + version }
+
 // JavaMajor selects a shared image for a game that has no bundled default.
 // Resolution still checks the distributor's actual Java requirement. Keep
 // the standalone chart's image selection in sync with this function.
@@ -152,6 +177,8 @@ func (s Software) JavaMajor() int {
 	switch {
 	case minor < 3:
 		return 0
+	case s.lwjgl3ify():
+		return 21
 	case minor <= 16 && s.Type == SoftwareForge:
 		return 8
 	case minor <= 16 && s.Type.PaperLike():
@@ -161,6 +188,11 @@ func (s Software) JavaMajor() int {
 	default:
 		return 21
 	}
+}
+
+func (s Software) lwjgl3ify() bool {
+	_, version, err := s.Lwjgl3ify()
+	return err == nil && version != ""
 }
 
 // CanOpen reports whether an existing world's software family is compatible
@@ -187,16 +219,25 @@ type Software struct {
 	BuildSHA256 string `json:"buildSHA256,omitempty"`
 }
 
-// The pre-bundler Paper releases in the catalog cannot parse a PROXY
-// header. The agent and the route must agree on the very first byte.
-var legacyPaper = regexp.MustCompile(`^1\.([0-9]|1[0-7])(\.|$)`)
+// Paper and Purpur take a PROXY header since these builds for Minecraft
+// 1.18.2. The first ones that parsed it, Paper 344 and Purpur 1627, drop a
+// header without a player's address, as health checks send it. The agent and
+// the route must agree on the very first byte.
+var firstProxyBuilds = map[SoftwareType]int{SoftwarePaper: 360, SoftwarePurpur: 1630}
+
+var legacyPaper = regexp.MustCompile(`^1\.(([0-9]|1[0-7])(\.|$)|18(\.1)?$)`)
 
 // Pumpkin parses a PROXY header since its releases for Minecraft 26.4.
 var legacyPumpkin = regexp.MustCompile(`^(1|26\.[0-3])(\.|$)`)
 
+// SupportsProxyV2 reports whether the server can read a PROXY v2 header.
+// Without a build it is about the newest one, which a server gets by default.
 func (s Software) SupportsProxyV2() bool {
 	if s.Type == SoftwarePumpkin {
 		return !legacyPumpkin.MatchString(s.Version)
+	}
+	if build, err := strconv.Atoi(s.Build); err == nil && s.Version == "1.18.2" && build < firstProxyBuilds[s.Type] {
+		return false
 	}
 	return s.Type.PaperLike() && !legacyPaper.MatchString(s.Version)
 }

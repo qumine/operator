@@ -234,6 +234,7 @@ func Compute(in Input) Result {
 	}
 	r.StorageSize = storageSize(in, &r)
 	cfg := serverConfig(in, content, &r)
+	cfg.ProxyProtocol = proxyProtocol(in.Class, content.Software, runtime.Build)
 	if r.Blocked = unsupported(in, runtime, cfg); r.Blocked != nil {
 		return r
 	}
@@ -250,19 +251,20 @@ func serverConfig(in Input, content runtimev1.ServerConfig, r *Result) runtimev1
 		bootstrap = &v1alpha1.DataSource{NewWorld: in.NewWorld}
 	}
 	cfg := runtimev1.ServerConfig{
-		EULAAccepted:    spec.EULA != nil && spec.EULA.Accepted,
-		Software:        sw,
-		Game:            game(in),
-		Properties:      propertiesOf(spec.Properties),
-		Addons:          content.Addons,
-		Modpack:         content.Modpack,
-		BedrockPacks:    content.BedrockPacks,
-		TimeZone:        timeZone(in, r),
-		ProxyProtocol:   proxyProtocol(in.Class, sw),
-		Bootstrap:       bootstrapOf(bootstrap),
+		EULAAccepted: spec.EULA != nil && spec.EULA.Accepted,
+		Software:     sw,
+		Game:         game(in),
+		Properties:   propertiesOf(spec.Properties),
+		Addons:       content.Addons,
+		Modpack:      content.Modpack,
+		BedrockPacks: content.BedrockPacks,
+		TimeZone:     timeZone(in, r),
+		Bootstrap:    bootstrapOf(bootstrap),
+		Ports:        portsOf(spec.Ports),
+
 		ConfirmQuestion: spec.ConfirmQuestion,
-		Ports:           portsOf(spec.Ports),
-		Configs:         configsOf(spec.Configs),
+
+		Configs:      configsOf(spec.Configs),
 	}
 	if !sw.Type.Native() {
 		cfg.JVM = jvm(in)
@@ -487,7 +489,12 @@ func timeZone(in Input, r *Result) string {
 	return tz
 }
 
-func proxyProtocol(class *v1alpha1.MinecraftServerClass, sw runtimev1.Software) runtimev1.ProxyProtocol {
+// proxyProtocol is what the gateway sends to sw. build is the one that runs,
+// which the catalog may have chosen.
+func proxyProtocol(class *v1alpha1.MinecraftServerClass, sw runtimev1.Software, build string) runtimev1.ProxyProtocol {
+	if build != "" {
+		sw.Build = build
+	}
 	if gw := Gateway(class); gw != nil && gw.ProxyProtocol == v1alpha1.ProxyProtocolV2 && sw.SupportsProxyV2() {
 		return runtimev1.ProxyProtocolV2
 	}

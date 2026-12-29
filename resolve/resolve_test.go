@@ -163,8 +163,36 @@ func TestComputeSoftware(t *testing.T) {
 		}
 	})
 	t.Run("only Paper-like software gets the gateway's PROXY protocol", func(t *testing.T) {
-		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}); got != runtimev1.ProxyProtocolNone {
+		// Paper took the header during 1.18.2.
+		for version, want := range map[string]runtimev1.ProxyProtocol{"1.17.1": runtimev1.ProxyProtocolNone, "1.18": runtimev1.ProxyProtocolNone, "1.18.1": runtimev1.ProxyProtocolNone, "1.18.2": runtimev1.ProxyProtocolV2} {
+			if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: version}, ""); got != want {
+				t.Errorf("Paper %s: %s", version, got)
+			}
+		}
+		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}, ""); got != runtimev1.ProxyProtocolNone {
 			t.Fatalf("legacy Paper cannot read a PROXY header: %s", got)
+		}
+		// The catalog's build counts when the server names none.
+		for _, c := range []struct {
+			software v1alpha1.SoftwareType
+			build    string
+			want     runtimev1.ProxyProtocol
+		}{
+			{v1alpha1.SoftwarePaper, "359", runtimev1.ProxyProtocolNone},
+			{v1alpha1.SoftwarePaper, "360", runtimev1.ProxyProtocolV2},
+			{v1alpha1.SoftwarePurpur, "1629", runtimev1.ProxyProtocolNone},
+			{v1alpha1.SoftwarePurpur, "1630", runtimev1.ProxyProtocolV2},
+		} {
+			in := input()
+			in.Server.Spec.Software = v1alpha1.Software{Type: c.software, Version: "1.18.2"}
+			in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: c.software, Version: "1.18.2", Image: paperImage, DataVersion: 2975, Build: c.build})
+			r := Compute(in)
+			if r.Desired == nil {
+				t.Fatalf("%s build %s: %+v", c.software, c.build, r.Blocked)
+			}
+			if got := r.Desired.Server; got.ProxyProtocol != c.want || got.Software.Build != "" {
+				t.Errorf("%s build %s from the catalog: %s, software %+v", c.software, c.build, got.ProxyProtocol, got.Software)
+			}
 		}
 		for sw, want := range map[v1alpha1.SoftwareType]runtimev1.ProxyProtocol{
 			v1alpha1.SoftwarePaper: runtimev1.ProxyProtocolV2, v1alpha1.SoftwareFabric: runtimev1.ProxyProtocolNone,
@@ -568,7 +596,7 @@ func TestPumpkinNetworking(t *testing.T) {
 	in := input()
 	in.Server.Spec.Bedrock = &v1alpha1.Bedrock{}
 	for version, want := range map[string]runtimev1.ProxyProtocol{"26.3": runtimev1.ProxyProtocolNone, "26.4": runtimev1.ProxyProtocolV2, "26.10": runtimev1.ProxyProtocolV2} {
-		if got := proxyProtocol(in.Class, runtimev1.Software{Type: runtimev1.SoftwarePumpkin, Version: version}); got != want {
+		if got := proxyProtocol(in.Class, runtimev1.Software{Type: runtimev1.SoftwarePumpkin, Version: version}, ""); got != want {
 			t.Errorf("Pumpkin %s gets %s, want %s", version, got, want)
 		}
 	}
@@ -601,6 +629,33 @@ func TestNativeRuntime(t *testing.T) {
 	for _, native := range []v1alpha1.SoftwareType{v1alpha1.SoftwareBedrock, v1alpha1.SoftwarePumpkin} {
 		if !CompatibleSoftware(native, native) || CompatibleSoftware(v1alpha1.SoftwareVanilla, native) || CompatibleSoftware(native, v1alpha1.SoftwareVanilla) || CompatibleSoftware(native, v1alpha1.SoftwareFabric) {
 			t.Fatalf("unsafe world compatibility for %s", native)
+		}
+	}
+}
+
+// Forge for 1.7.10 runs on Java 8, and on Java 21 with lwjgl3ify, which only
+// the loader version tells. A pin that merely resembles one gets the ordinary
+// image, where the agent refuses it.
+func TestLwjgl3ifyImage(t *testing.T) {
+	image := func(digit string) string { return "ghcr.io/qumine/server@sha256:" + strings.Repeat(digit, 64) }
+	in := input()
+	in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: v1alpha1.SoftwareForge, Version: "1.7.10", LoaderVersion: "10.13.4.1614", DataVersion: 73, Image: image("8")})
+	in.Catalog.Spec.JavaRuntimes = []v1alpha1.JavaRuntime{{JavaMajor: 8, Image: image("8")}, {JavaMajor: 21, Image: image("2")}, {JavaMajor: 25, Image: image("5")}}
+	for loader, want := range map[string]string{
+		"": "8", "10.13.4.1614": "8", "10.13.4.1558": "8", "10.13.4.1614+lwjgl3ify.3.1.0": "2", "10.13.4.1614+lwjgl3ify.9.9.9": "2",
+		"10.13.4.1614+lwjgl3ify.3.1": "8", "10.13.4.1614-lwjgl3ify.3.1.0": "8",
+	} {
+		in.Server.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareForge, Version: "1.7.10", LoaderVersion: loader}
+		if got := UpstreamImage(in.Catalog, in.Server.Spec.Software); got != image(want) {
+			t.Errorf("%q: %s, want %s", loader, got, image(want))
+		}
+		r := Compute(in)
+		if r.Desired == nil || r.Desired.Runtime.Image != image(want) {
+			t.Fatalf("%q: %+v", loader, r)
+		}
+		// A new pin is always checked first.
+		if checked := loader != "" && loader != "10.13.4.1614"; (r.RuntimeRequest != "") != checked {
+			t.Errorf("%q: request %q", loader, r.RuntimeRequest)
 		}
 	}
 }
