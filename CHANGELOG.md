@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- Forge for Minecraft 1.7.10 can run on Java 21 with the mod lwjgl3ify, as the GT New Horizons pack for Java 17 and newer needs. Set `spec.software.loaderVersion` to both versions, as in `10.13.4.1614+lwjgl3ify.3.1.0`. [Details](docs/software.md#forge-1710-on-java-21). It needs a Server release and catalog that support it. Other servers keep their image.
+
 ## 0.12.1 · 2026-12-29
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.

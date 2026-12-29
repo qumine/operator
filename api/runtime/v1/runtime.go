@@ -24,6 +24,7 @@
 package v1
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -133,6 +134,30 @@ func (s SoftwareType) ModLoader() bool {
 	return s == SoftwareFabric || s == SoftwareQuilt || s == SoftwareForge || s == SoftwareNeoForge
 }
 
+var (
+	forgePin     = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2,3}$`)
+	lwjgl3ifyPin = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$`)
+)
+
+// Lwjgl3ify splits LoaderVersion. The mod lwjgl3ify runs Forge for Minecraft
+// 1.7.10 on a current Java through a launcher of its own. A loader version such
+// as 10.13.4.1614+lwjgl3ify.3.1.0 names both. Any other one comes back whole,
+// with an empty version. This is the only place that reads the format, and one
+// that resembles it is an error, never a normal Forge.
+func (s Software) Lwjgl3ify() (forge, version string, err error) {
+	if !strings.Contains(strings.ToLower(s.LoaderVersion), "lwjgl3ify") {
+		return s.LoaderVersion, "", nil
+	}
+	forge, version, ok := strings.Cut(s.LoaderVersion, "+lwjgl3ify.")
+	if !ok || s.Type != SoftwareForge || s.Version != "1.7.10" || !forgePin.MatchString(forge) || !lwjgl3ifyPin.MatchString(version) {
+		return "", "", fmt.Errorf("invalid loader version %q: lwjgl3ify needs Forge for Minecraft 1.7.10 and exact versions, as in 10.13.4.1614+lwjgl3ify.3.1.0", s.LoaderVersion)
+	}
+	return forge, version, nil
+}
+
+// WithLwjgl3ify is the loader version that Lwjgl3ify splits.
+func WithLwjgl3ify(forge, version string) string { return forge + "+lwjgl3ify." + version }
+
 // JavaMajor selects a shared image for a game that has no bundled default.
 // Resolution still checks the distributor's actual Java requirement. Keep
 // the standalone chart's image selection in sync with this function.
@@ -152,6 +177,8 @@ func (s Software) JavaMajor() int {
 	switch {
 	case minor < 3:
 		return 0
+	case s.lwjgl3ify():
+		return 21
 	case minor <= 16 && s.Type == SoftwareForge:
 		return 8
 	case minor <= 16 && s.Type.PaperLike():
@@ -161,6 +188,11 @@ func (s Software) JavaMajor() int {
 	default:
 		return 21
 	}
+}
+
+func (s Software) lwjgl3ify() bool {
+	_, version, err := s.Lwjgl3ify()
+	return err == nil && version != ""
 }
 
 // CanOpen reports whether an existing world's software family is compatible

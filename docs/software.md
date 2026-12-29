@@ -19,6 +19,12 @@ Minecraft 1.3.1 to 1.7.10 need Operator v0.12.0 and a catalog from Server v0.9.0
 - Before 1.7.6 the game knows [operators and allowlisted players by name](access.md#before-minecraft-176).
 - Worlds from before 1.9 carry no data version, so the operator refuses an older release line than the one that last ran them, such as 1.6.4 after 1.7.10.
 
+### Forge 1.7.10 on Java 21
+
+Server packs with the mod lwjgl3ify, such as GT New Horizons for Java 17 and newer, need its launcher and a newer Java. Name both versions in `spec.software.loaderVersion`, as in `10.13.4.1614+lwjgl3ify.3.1.0`. The operator then uses the catalog's Java 21 runtime, and the agent checks that the [combination is supported](https://server.qumine.io/docs/content/#packs-with-lwjgl3ify) and fits the ZIP before the server changes. Any other loader version keeps Java 8.
+
+This needs a Server release and catalog that support it. Keep both while a server or a backup you may want to restore uses such a version. An Operator from before this release selects Java 8 for it, and its check fails.
+
 ## Java heap sizing
 
 Leave `spec.jvm.heapPercentage` unset to let the Server agent choose the maximum Java heap at startup from the container memory limit. The target is 65% at the default `spec.resources.memory: 2Gi` and 85% at 8 GiB, along the curve in the [Server sizing guide](https://server.qumine.io/docs/runtime/#jvm-sizing). The rest is for the agent, native JVM memory and other container costs.
