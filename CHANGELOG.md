@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Update the CRDs before the controller. Existing worlds need no migration.
+
+- `status.uploadedBytes` of a MinecraftBackup says how much of a running server's archive is uploaded so far. It grows by whole parts, of 64 MiB for most servers, and goes once the backup ends. The final size isn't known before that, so it gives no percentage. Backups of stopped volumes don't have it.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.

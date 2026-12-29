@@ -360,6 +360,15 @@ spec:
                   unready is true if an update had started on the world without accepting
                   players. Use such a backup for diagnosis, not as a known-good version.
                 type: boolean
+              uploadedBytes:
+                description: |-
+                  uploadedBytes is how much of the archive of a running server its agent
+                  has uploaded so far. It grows by whole parts, so a small archive has none
+                  until it is complete, and says nothing of the archive's final size. Only
+                  set while the backup runs.
+                format: int64
+                minimum: 0
+                type: integer
               volumeSnapshot:
                 description: |-
                   volumeSnapshot is the VolumeSnapshot, for method VolumeSnapshot,

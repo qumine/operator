@@ -101,7 +101,7 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 	b.Status.Phase = v1alpha1.OperationCompleted
 	b.Status.CompletionTime = new(metav1.Now())
 	b.Status.ObservedGeneration = b.Generation
-	b.Status.SizeBytes = res.SizeBytes
+	b.Status.UploadedBytes, b.Status.SizeBytes = 0, res.SizeBytes
 	b.Status.ObjectStore.Checksum = v1alpha1.Checksum(checksum)
 	if b.Status.ExpirationTime, err = r.expiration(ctx, b); err != nil {
 		return ctrl.Result{}, err
@@ -245,6 +245,9 @@ func (r *Reconciler) captureThroughAgent(ctx context.Context, b *v1alpha1.Minecr
 		return false, err
 	case op.Phase == agentv1.PhaseFailed:
 		return false, r.failCapture(ctx, b, u, "the agent failed: "+op.Message)
+	case op.Phase == agentv1.PhaseRunning && op.SizeBytes != b.Status.UploadedBytes:
+		b.Status.UploadedBytes = op.SizeBytes
+		return false, r.Status().Update(ctx, b)
 	}
 	return op.Phase == agentv1.PhaseSucceeded, nil
 }
