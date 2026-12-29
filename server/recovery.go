@@ -133,7 +133,7 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 	}
 	rt := resolve.RuntimeStatus(desired.Runtime)
 	if desired.Runtime.Resolve {
-		if plan.checked == nil || saved != nil && *plan.checked != *saved {
+		if plan.checked == nil || (saved != nil && *plan.checked != *saved && !plan.checked.SameInstallation(*saved)) {
 			return fail("The verified installation differs from the backup.")
 		}
 		rt = *plan.checked
@@ -222,14 +222,19 @@ func recoveryCandidate(in resolve.Input, newWorld *v1alpha1.NewWorld, saved *v1a
 	}
 	desired := candidate.Desired
 	switch {
-	case desired.Runtime.Image != saved.Image:
-		return candidate, "The catalog no longer offers the exact runtime image saved with this world."
 	case desired.Runtime.Resolve:
-		// Select the saved build even if the provider now defaults to another.
+		// The installation checksum is only known after the verification Job,
+		// so pin the saved loader and build here and defer the installation
+		// match to the verified-result gate below.
 		desired.Server.Software.LoaderVersion = saved.LoaderVersion
 		desired.Server.Software.Build = saved.Build
-	case resolve.RuntimeStatus(desired.Runtime) != *saved:
-		return candidate, "The game build or loader in the catalog differs from the backup."
+	case resolve.RuntimeStatus(desired.Runtime).SameInstallation(*saved):
+		// Exact match, or the same game, loader, build, data version and
+		// installation on an approved successor image (for example a Server
+		// release that only rebuilt the image): restore the saved world on
+		// the current catalog image.
+	default:
+		return candidate, "The game version, build, loader or installation in the catalog differs from the backup."
 	}
 	return candidate, ""
 }

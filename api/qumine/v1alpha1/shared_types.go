@@ -203,6 +203,19 @@ type RuntimeStatus struct {
 	InstallSHA256 string `json:"installSHA256,omitempty"`
 }
 
+// SameInstallation reports whether other is the same runtime as rs apart from
+// the image digest. The game, loader, build, world data version and resolved
+// installation checksum must all match; only the digest-pinned image may
+// differ. It lets a backup be restored with its saved versions on an approved
+// successor image — for example a new QuMine Server release that rebuilt the
+// identical installation under a new digest — while any real difference in the
+// game, loader, build or installation stays refused. Extends to each release
+// with no change, since a successor is defined by matching fields, not a list.
+func (rs RuntimeStatus) SameInstallation(other RuntimeStatus) bool {
+	rs.Image, other.Image = "", ""
+	return rs == other
+}
+
 // OperationPhase is the coarse state of a one-shot operation such as a backup
 // or a restore. Conditions carry the details.
 // +kubebuilder:validation:Enum=Pending;Running;Completed;Failed
