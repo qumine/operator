@@ -2,6 +2,8 @@ package optest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"slices"
@@ -33,6 +35,13 @@ type Agents struct {
 
 // AgentArchive is what the fake agent uploads.
 var AgentArchive = []byte("world-data!")
+
+// Captured is the report of an agent or a capture Job that uploaded data as
+// one part.
+func Captured(id string, data []byte) agentv1.BackupOperation {
+	sum := sha256.Sum256(data)
+	return agentv1.BackupOperation{ID: id, Phase: agentv1.PhaseSucceeded, SizeBytes: int64(len(data)), Parts: 1, SHA256: hex.EncodeToString(sum[:])}
+}
 
 func NewAgents(store *MemoryStore) *Agents {
 	return &Agents{store: store, Backups: map[string]agentv1.BackupOperation{}, calls: map[string][]string{}}
@@ -73,7 +82,7 @@ func (f *Agents) StartBackup(_ context.Context, _ agent.Endpoint, req agentv1.Ba
 	if size := req.Upload.PartSize; size < agentv1.MinPartSize || size > agentv1.MaxPartSize {
 		return agentv1.BackupOperation{}, &agent.StatusError{Code: http.StatusBadRequest, Message: "upload.partSize is out of range"}
 	}
-	op := agentv1.BackupOperation{ID: req.ID, Phase: agentv1.PhaseSucceeded, SizeBytes: 11, Parts: 1}
+	op := Captured(req.ID, AgentArchive)
 	u, _ := url.Parse(req.Upload.PartURLs[0])
 	if err := f.store.PutPart(u.Query().Get("uploadId"), 1, AgentArchive); err != nil {
 		return op, err

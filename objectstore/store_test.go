@@ -150,11 +150,17 @@ func TestMinIO(t *testing.T) {
 		}
 		want.Write(data)
 	}
-	if _, err := s.CompleteUpload(ctx, staging, id, 1024); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := s.CompleteUpload(ctx, staging, id, 1024, Uploaded{}); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("an upload over the limit must be refused: %v", err)
 	}
-	size, err := s.CompleteUpload(ctx, staging, id, 10<<20)
-	if err != nil || size != int64(len(part1)+len(part2)) {
+	total := int64(len(part1) + len(part2))
+	for _, want := range []Uploaded{{Parts: 3, SizeBytes: total + 5}, {Parts: 2, SizeBytes: total - 1}, {}} {
+		if _, err := s.CompleteUpload(ctx, staging, id, 10<<20, want); err == nil || !strings.Contains(err.Error(), "the store has 2 parts") {
+			t.Fatalf("an upload that is not %+v must be refused: %v", want, err)
+		}
+	}
+	size, err := s.CompleteUpload(ctx, staging, id, 10<<20, Uploaded{Parts: 2, SizeBytes: total})
+	if err != nil || size != total {
 		t.Fatalf("completing: %d %v", size, err)
 	}
 	if ids, err := s.Uploads(ctx, staging); err != nil || len(ids) != 0 {

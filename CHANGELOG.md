@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. Verification takes a little longer, as it unpacks the archive without storing it.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.

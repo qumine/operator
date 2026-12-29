@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/klauspost/compress/zstd"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
@@ -74,10 +77,53 @@ func (a *archives) Open(context.Context, string) (io.ReadCloser, error) {
 	return io.NopCloser(a.body), nil
 }
 
+func tarZst(t *testing.T, files map[string]string) string {
+	t.Helper()
+	var b bytes.Buffer
+	zw, err := zstd.NewWriter(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(zw)
+	for name, body := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(body)), Mode: 0o644}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tw, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), zw.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// The checksums of an archive that arrived as it was sent say nothing about
+// whether it can be restored.
+func TestVerifyRefusesADamagedArchive(t *testing.T) {
+	data := tarZst(t, map[string]string{"world/level.dat": strings.Repeat("level", 1000)})
+	var plain bytes.Buffer
+	zw, _ := zstd.NewWriter(&plain)
+	_, _ = zw.Write(make([]byte, 700)) // ends within a tar block
+	_ = zw.Close()
+	for name, body := range map[string]string{
+		"empty": "", "cut": data[:len(data)-3], "a flipped bit": data[:20] + string(data[20]^1) + data[21:],
+		"no tar.zst": "world-data!", "something after it": data + "more", "a cut tar in a whole zstd": plain.String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &archives{stats: []objectstore.Object{{Size: int64(len(body)), ETag: "e1"}}, body: strings.NewReader(body)}
+			if got := Verify(t.Context(), a, "staging/archive"); !strings.HasPrefix(got.Error, "the archive is damaged: ") || got.SHA256 != "" {
+				t.Errorf("Verify = %+v", got)
+			}
+		})
+	}
+}
+
 // A backup is verified only by a full read of an archive that did not
 // change while it was read; its checksum then guards every restore.
 func TestVerify(t *testing.T) {
-	data := "world-data!"
+	data := tarZst(t, map[string]string{"world/level.dat": "level", "world/region/r.0.0.mca": strings.Repeat("terrain", 1000)})
 	sum := sha256.Sum256([]byte(data))
 	staged := objectstore.Object{Size: int64(len(data)), ETag: "e1"}
 	tests := []struct {
@@ -95,7 +141,7 @@ func TestVerify(t *testing.T) {
 			VerifyResult{Error: "reading staging/archive: connection reset"}},
 		{"an archive replaced while it was read", &archives{stats: []objectstore.Object{staged, {Size: staged.Size, ETag: "e2"}},
 			body: strings.NewReader(data)}, VerifyResult{Error: "the archive changed while it was verified"}},
-		{"fewer bytes than the archive had", &archives{stats: []objectstore.Object{{Size: 12, ETag: "e1"}}, body: strings.NewReader(data)},
+		{"fewer bytes than the archive had", &archives{stats: []objectstore.Object{{Size: staged.Size + 1, ETag: "e1"}}, body: strings.NewReader(data)},
 			VerifyResult{Error: "the archive changed while it was verified"}},
 	}
 	for _, tt := range tests {

@@ -46,6 +46,7 @@ const (
 	AnnotationUploadID   = "qumine.io/upload-id"
 	annClass             = "qumine.io/class"
 	annAgentStarted      = "qumine.io/agent-started"
+	annCaptured          = "qumine.io/captured"
 	AnnotationOrphanedAt = "qumine.io/orphaned-at"
 
 	// partSize is the default part size; uploads over maxParts parts use
@@ -217,6 +218,7 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		// A backup copied from another (kubectl get -o yaml) carries its run
 		// state, which would end the run early.
 		delete(a, annAgentStarted)
+		delete(a, annCaptured)
 		delete(a, AnnotationOrphanedAt)
 		a[annClass] = class.Name
 		if uploadID != "" {

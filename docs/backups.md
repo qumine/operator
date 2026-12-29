@@ -107,7 +107,7 @@ A longer backup leaves more unsaved play at risk if the game crashes. If six hou
 
 ## Verification
 
-A verification Job in the operator namespace hashes the uploaded object before the operator copies it to its final key. Restores check the checksum again. If verification stalls, inspect the backup conditions and Job events.
+A verification Job in the operator namespace reads the uploaded archive to its end and hashes it before the operator copies it to its final key. The number of parts, the size and the checksum must be those that the server or its backup Job sent. A backup that is damaged or incomplete fails and never counts towards [`keep`](schedules.md#retention-and-safeguards), so it can't push out an older one. This doesn't prove that the game opens the world. Restores check the checksum again. If verification stalls, inspect the backup conditions and Job events.
 
 ## Bucket lifecycle rules (set up by the platform team)
 

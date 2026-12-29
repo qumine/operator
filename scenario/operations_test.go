@@ -71,7 +71,7 @@ func completeObjectStoreBackup(t *testing.T, k types.NamespacedName, data []byte
 		if err := store.PutPart(b.Annotations[backup.AnnotationUploadID], 1, data); err != nil {
 			t.Fatal(err)
 		}
-		runJob(t, b.Namespace, backup.CaptureJobName(b), agentv1.JobResult{Phase: agentv1.PhaseSucceeded})
+		runJob(t, b.Namespace, backup.CaptureJobName(b), agentv1.JobResult{Phase: agentv1.PhaseSucceeded, Backup: new(optest.Captured(string(b.UID), data))})
 	}
 	sum := sha256.Sum256(data)
 	tag := md5.Sum(data)

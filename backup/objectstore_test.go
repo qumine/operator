@@ -81,7 +81,7 @@ func TestBackupPublicationSurvivesAFailedStatusWrite(t *testing.T) {
 	objs = append(objs, b, verify, verifyPod)
 	c := fakeClientWith(optest.FailingStatusWrite(), objs...)
 	fa := optest.NewAgents(mem)
-	fa.Backups[string(b.UID)] = agentv1.BackupOperation{ID: string(b.UID), Phase: agentv1.PhaseSucceeded}
+	fa.Backups[string(b.UID)] = optest.Captured(string(b.UID), optest.AgentArchive)
 	r := backupReconciler(c, mem, fa)
 	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); !apierrors.IsConflict(err) {
 		t.Fatalf("first pass = %v, want the injected conflict", err)
@@ -106,8 +106,8 @@ func TestBackupPublicationSurvivesAFailedStatusWrite(t *testing.T) {
 // before the response does.
 type lostCompletion struct{ *optest.MemoryStore }
 
-func (s lostCompletion) CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64) (int64, error) {
-	if _, err := s.MemoryStore.CompleteUpload(ctx, key, uploadID, maxBytes); err != nil {
+func (s lostCompletion) CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64, want objectstore.Uploaded) (int64, error) {
+	if _, err := s.MemoryStore.CompleteUpload(ctx, key, uploadID, maxBytes, want); err != nil {
 		return 0, err
 	}
 	return 0, fmt.Errorf("completing %s: %w", key, io.ErrUnexpectedEOF)
@@ -132,7 +132,7 @@ func TestLostUploadCompletionPublishes(t *testing.T) {
 	verify.Spec.Template.Spec.Containers[0].Name, verifyPod.Status.ContainerStatuses[0].Name = "verify", "verify"
 	c := fakeClient(append(objs, b, verify, verifyPod)...)
 	fa := optest.NewAgents(mem)
-	fa.Backups[string(b.UID)] = agentv1.BackupOperation{ID: string(b.UID), Phase: agentv1.PhaseSucceeded}
+	fa.Backups[string(b.UID)] = optest.Captured(string(b.UID), optest.AgentArchive)
 	r := backupReconciler(c, mem, fa)
 	r.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Bucket, error) {
 		return lostCompletion{mem}, nil
@@ -536,5 +536,55 @@ func TestUploadOrigin(t *testing.T) {
 		if origin, err := uploadOrigin(invalid); err == nil {
 			t.Errorf("uploadOrigin(%q) = %q, want an error", invalid, origin)
 		}
+	}
+}
+
+// What a capture says it uploaded must be what the store has: a backup that
+// completes can push out an older one.
+func TestOnlyTheCapturedArchiveCompletes(t *testing.T) {
+	data := optest.AgentArchive
+	sum, tag := sha256.Sum256(data), md5.Sum(data)
+	for _, tt := range []struct {
+		name    string
+		change  func(*agentv1.BackupOperation)
+		message string // of the failure
+	}{
+		{"the same", func(*agentv1.BackupOperation) {}, ""},
+		{"the last part got lost", func(op *agentv1.BackupOperation) { op.Parts, op.SizeBytes = 2, op.SizeBytes+5 }, "the store has 1 parts"},
+		{"another archive", func(op *agentv1.BackupOperation) { op.SHA256 = strings.Repeat("0", 64) }, "not the one that was uploaded"},
+		{"no checksum", func(op *agentv1.BackupOperation) { op.SHA256 = "" }, "no checksum"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, objs := backupObjects()
+			mem := optest.NewMemoryStore()
+			staging := ".staging/" + string(b.UID) + "/archive"
+			uploadID, _ := mem.StartUpload(t.Context(), staging)
+			if err := mem.PutPart(uploadID, 1, data); err != nil {
+				t.Fatal(err)
+			}
+			runObjectStore(b, v1alpha1.BackupCapturedByAgent)
+			b.Annotations[annAgentStarted], b.Annotations[AnnotationUploadID] = "2026-12-05T10:00:00Z", uploadID
+			verify, verifyPod := optest.FinishedJob(optest.OperatorNamespace, verifyJobName(b), string(b.UID),
+				VerifyResult{SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), ETag: hex.EncodeToString(tag[:])})
+			verify.Spec.Template.Spec.Containers[0].Name, verifyPod.Status.ContainerStatuses[0].Name = "verify", "verify"
+			c := fakeClient(append(objs, b, verify, verifyPod)...)
+			fa := optest.NewAgents(mem)
+			op := optest.Captured(string(b.UID), data)
+			tt.change(&op)
+			fa.Backups[string(b.UID)] = op
+			runPass(t, backupReconciler(c, mem, fa), b)
+			b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
+			want := v1alpha1.OperationCompleted
+			if tt.message != "" {
+				want = v1alpha1.OperationFailed
+			}
+			cond := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded)
+			if b.Status.Phase != want || cond == nil || !strings.Contains(cond.Message, tt.message) {
+				t.Errorf("phase %s: %+v", b.Status.Phase, b.Status.Conditions)
+			}
+			if _, err := mem.Stat(t.Context(), b.Status.ObjectStore.Key); (err == nil) != (tt.message == "") {
+				t.Errorf("the final archive: %v", err)
+			}
+		})
 	}
 }

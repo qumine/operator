@@ -35,7 +35,7 @@ import (
 type Bucket interface {
 	StartUpload(ctx context.Context, key string) (uploadID string, err error)
 	PresignParts(ctx context.Context, key, uploadID string, n int, ttl time.Duration) ([]string, error)
-	CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64) (size int64, err error)
+	CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64, want objectstore.Uploaded) (size int64, err error)
 	AbortUpload(ctx context.Context, key, uploadID string) error
 	Uploads(ctx context.Context, key string) ([]string, error)
 	Stat(ctx context.Context, key string) (objectstore.Object, error)
@@ -89,6 +89,11 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed,
 			fmt.Sprintf("verifying the archive failed: it has %d bytes, the completed upload %d", res.SizeBytes, size))
 	}
+	// Only what the server or its Job sent may become a backup, since that
+	// can push out an older one.
+	if c := capturedArchive(b); c != nil && (c.SHA256 != res.SHA256 || c.SizeBytes != res.SizeBytes) {
+		return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "verifying the archive failed: it is not the one that was uploaded")
+	}
 
 	// No URL ever covers the final key. The staged archive and the verifier
 	// stay until Completed is recorded, so a failed status write retries the
@@ -138,7 +143,16 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	if errors.Is(err, errUploadGone) {
 		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, err.Error())
 	}
-	if err != nil || !captured {
+	if err != nil || captured == nil {
+		return 0, false, err
+	}
+	if captured.SHA256 == "" {
+		abortUploads(ctx, store, staging)
+		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "the capture reported no checksum of the archive")
+	}
+	// The verifier compares it after the upload is complete, when neither the
+	// agent nor the Job may be there to ask.
+	if err := r.recordCaptured(ctx, b, captured); err != nil {
 		return 0, false, err
 	}
 	uploadID, err := currentUpload(ctx, store, staging, b)
@@ -148,7 +162,7 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 	if uploadID == "" {
 		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, errUploadGone.Error())
 	}
-	size, err := store.CompleteUpload(ctx, staging, uploadID, maxBytes)
+	size, err := store.CompleteUpload(ctx, staging, uploadID, maxBytes, objectstore.Uploaded{Parts: captured.Parts, SizeBytes: captured.SizeBytes})
 	if err != nil {
 		// A completion whose answer was lost may have committed: the staged
 		// object it left is checked like the parts, then verified.
@@ -161,6 +175,36 @@ func (r *Reconciler) stage(ctx context.Context, b *v1alpha1.MinecraftBackup, sto
 		return 0, false, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, "completing the upload: "+err.Error())
 	}
 	return size, true, nil
+}
+
+// captured is the archive that an agent or a Job says it uploaded. That is an
+// additional check: the operator still hashes what the store has.
+type captured struct {
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"sizeBytes"`
+	Parts     int    `json:"parts"`
+}
+
+func capturedBy(op agentv1.BackupOperation) *captured {
+	return &captured{SHA256: op.SHA256, SizeBytes: op.SizeBytes, Parts: op.Parts}
+}
+
+func (r *Reconciler) recordCaptured(ctx context.Context, b *v1alpha1.MinecraftBackup, c *captured) error {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return kube.PatchAnnotations(ctx, r.Client, b, func(a map[string]string) { a[annCaptured] = string(data) })
+}
+
+// capturedArchive is what recordCaptured recorded, nil for a backup that an
+// older operator staged.
+func capturedArchive(b *v1alpha1.MinecraftBackup) *captured {
+	var c captured
+	if json.Unmarshal([]byte(b.Annotations[annCaptured]), &c) != nil {
+		return nil
+	}
+	return &c
 }
 
 // stagedUpload is a backup's multipart upload to its staging key.
@@ -214,12 +258,12 @@ func (r *Reconciler) failCapture(ctx context.Context, b *v1alpha1.MinecraftBacku
 	return r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, msg)
 }
 
-// capture reports whether every part of the server's data is uploaded.
+// capture returns the archive once every part of it is uploaded, nil before.
 func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	class *v1alpha1.MinecraftServerClass, vol workload.Volume, u stagedUpload) (bool, error) {
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, u stagedUpload) (*captured, error) {
 	pod, err := workload.ServerPod(ctx, r.APIReader, srv)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if b.Status.CapturedBy == v1alpha1.BackupCapturedByAgent {
 		return r.captureThroughAgent(ctx, b, srv, pod, u)
@@ -229,24 +273,27 @@ func (r *Reconciler) capture(ctx context.Context, b *v1alpha1.MinecraftBackup, s
 
 // captureThroughAgent has the agent of the running server upload its data.
 func (r *Reconciler) captureThroughAgent(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	pod *corev1.Pod, u stagedUpload) (bool, error) {
+	pod *corev1.Pod, u stagedUpload) (*captured, error) {
 	ep, err := agent.EndpointFor(pod, r.Agents.Token(srv))
 	if err != nil || !workload.Ready(pod) {
-		return false, r.failCapture(ctx, b, u, "the server stopped during the backup")
+		return nil, r.failCapture(ctx, b, u, "the server stopped during the backup")
 	}
 	if b.Annotations[annAgentStarted] == "" {
-		return false, r.startOnAgent(ctx, b, srv, ep, u)
+		return nil, r.startOnAgent(ctx, b, srv, ep, u)
 	}
 	op, err := r.AgentClient.GetBackup(ctx, ep, string(b.UID))
 	switch {
 	case errors.Is(err, agent.ErrNotFound):
-		return false, r.failCapture(ctx, b, u, "the agent restarted during the backup")
+		return nil, r.failCapture(ctx, b, u, "the agent restarted during the backup")
 	case err != nil:
-		return false, err
+		return nil, err
 	case op.Phase == agentv1.PhaseFailed:
-		return false, r.failCapture(ctx, b, u, "the agent failed: "+op.Message)
+		return nil, r.failCapture(ctx, b, u, "the agent failed: "+op.Message)
 	}
-	return op.Phase == agentv1.PhaseSucceeded, nil
+	if op.Phase != agentv1.PhaseSucceeded {
+		return nil, nil
+	}
+	return capturedBy(op), nil
 }
 
 func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
@@ -278,32 +325,32 @@ func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBack
 // captureStopped has a Job upload the stopped server's volume. The server
 // controller keeps the server stopped while the Job runs.
 func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
-	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (bool, error) {
+	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (*captured, error) {
 	name := CaptureJobName(b)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: b.Namespace, Name: name}, &batchv1.Job{})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if started && pod != nil {
-		return false, r.failCapture(ctx, b, u, "the server started while the backup Job read its volume")
+		return nil, r.failCapture(ctx, b, u, "the server started while the backup Job read its volume")
 	}
 	if !started {
 		if msg := u.problem(); msg != "" {
-			return false, r.failCapture(ctx, b, u, msg)
+			return nil, r.failCapture(ctx, b, u, msg)
 		}
 		if pod != nil {
-			return false, nil // the server stops before the Job starts
+			return nil, nil // the server stops before the Job starts
 		}
 		if alone, err := r.volumeAlone(ctx, srv); err != nil || !alone {
-			return false, err
+			return nil, err
 		}
 		if err := r.createCaptureRequest(ctx, b, srv, name, u); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	settings, err := job.PodSettingsFor(ctx, r.Client, srv, class, vol)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	captureJob := job.Agent(job.Input{
 		Name: name, Namespace: b.Namespace, Owner: b, OwnerKind: backupGVK,
@@ -317,17 +364,20 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 	})
 	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, captureJob, time.Now())
 	if err != nil || state == job.Running {
-		return false, err
+		return nil, err
 	}
 	var res agentv1.JobResult
 	parseErr := json.Unmarshal([]byte(msg), &res)
 	if state == job.Failed {
-		return false, r.failCapture(ctx, b, u, "the backup Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
+		return nil, r.failCapture(ctx, b, u, "the backup Job failed: "+cmp.Or(res.Message, msg, job.NoResult))
 	}
 	if parseErr != nil || res.Phase != agentv1.PhaseSucceeded {
-		return false, r.failCapture(ctx, b, u, "the backup Job "+job.Unsucceeded(res))
+		return nil, r.failCapture(ctx, b, u, "the backup Job "+job.Unsucceeded(res))
 	}
-	return true, nil
+	if res.Backup == nil {
+		return nil, r.failCapture(ctx, b, u, "the backup Job reported no archive")
+	}
+	return capturedBy(*res.Backup), nil
 }
 
 // createCaptureRequest signs the part URLs once, for the capture Job's
