@@ -78,16 +78,21 @@ func (r *Reconciler) matchesRecovery(ctx context.Context, rs *v1alpha1.Minecraft
 		return false, nil
 	}
 	hash := resolve.RequestedContentSHA256(&cur.Spec)
+	var savedRuntime *v1alpha1.RuntimeStatus
 	if backup != nil {
 		var saved v1alpha1.MinecraftBackup
 		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(backup), &saved); err != nil {
 			return false, client.IgnoreNotFound(err)
 		}
 		if saved.UID != backup.UID || string(saved.Spec.ServerUID) != string(srv.UID) || !saved.DeletionTimestamp.IsZero() ||
-			saved.Status.Phase != v1alpha1.OperationCompleted || saved.Status.Runtime == nil ||
-			saved.Status.ContentSHA256 != hash || resolve.SelectionSHA256(hash, *saved.Status.Runtime) != rs.Spec.ExpectedSelection {
+			saved.Status.Phase != v1alpha1.OperationCompleted || saved.Status.Runtime == nil || saved.Status.Runtime.Image == "" ||
+			saved.Status.ContentSHA256 != hash {
+			// A backup with no recorded image is rejected here too: SameInstallation
+			// ignores the image, so without this the swap gate would accept metadata
+			// that the recovery setup gate rejects.
 			return false, nil
 		}
+		savedRuntime = saved.Status.Runtime
 	} else if !req.NewWorld {
 		return false, nil
 	}
@@ -110,5 +115,17 @@ func (r *Reconciler) matchesRecovery(ctx context.Context, rs *v1alpha1.Minecraft
 		return false, client.IgnoreNotFound(err)
 	}
 	rt, held, ok := resolve.SelectRuntime(resolve.Input{Server: &cur, Class: class, Catalog: &catalog})
-	return ok && held == nil && resolve.SelectionSHA256(hash, rt) == rs.Spec.ExpectedSelection, nil
+	if !ok || held != nil || resolve.SelectionSHA256(hash, rt) != rs.Spec.ExpectedSelection {
+		// The current approved selection must still match the one recorded on
+		// the restore, so a long download cannot authorize a drifted image.
+		return false, nil
+	}
+	// The current catalog image may be an approved successor of the one the
+	// backup saved — same game, loader, build, data version and installation,
+	// new digest. The check above binds the swap to the current approved
+	// selection; this binds it to the backup's installation, image aside.
+	if savedRuntime != nil && !savedRuntime.SameInstallation(rt) {
+		return false, nil
+	}
+	return true, nil
 }

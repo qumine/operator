@@ -213,3 +213,41 @@ func TestRecoveryIsNeverReplayed(t *testing.T) {
 		})
 	}
 }
+
+// A backup taken on an older runtime image must still restore with its saved
+// versions after a release bumps the catalog's digest for the identical game,
+// loader, build, data version and installation (an approved successor). A real
+// difference stays refused.
+func TestRecoveryAcceptsCompatibleSuccessorImage(t *testing.T) {
+	t.Parallel()
+	successor := "ghcr.io/qumine/server@sha256:" + strings.Repeat("b", 64)
+	for name, mutate := range map[string]func(*v1alpha1.RuntimeStatus){
+		"successor image only": func(r *v1alpha1.RuntimeStatus) { r.Image = successor },
+		"different data version": func(r *v1alpha1.RuntimeStatus) {
+			r.Image = successor
+			r.DataVersion++
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, srv, b := recoverable(t)
+			if srv.Status.Runtime == nil || srv.Status.Runtime.Image == successor {
+				t.Fatalf("fixture runtime unexpected: %+v", srv.Status.Runtime)
+			}
+			saved := *srv.Status.Runtime
+			mutate(&saved)
+			b.Status.Runtime = &saved
+			if err := c.Status().Update(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			requestRecovery(c, srv, b)
+			c.Settle()
+			st := c.Server(srv.Name).Status.Recovery
+			refused := st == nil || st.Phase == v1alpha1.OperationFailed
+			wantRefused := name != "successor image only"
+			if refused != wantRefused {
+				t.Fatalf("%s: refused=%t want %t (recovery %+v)", name, refused, wantRefused, st)
+			}
+		})
+	}
+}

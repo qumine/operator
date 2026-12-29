@@ -4,6 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.12.1 · 2026-12-29
+
+Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.
+
+- A backup can be restored with its saved game versions after a Server release changes the catalog's runtime image digest, as long as the game, loader, build, world data version and installation are unchanged: the new image counts as an approved successor. Before, that restore, and the rollback of a failed update, were refused once the digest changed. Ordinary restores of world and files, saved worlds, imports, resets and copies were never affected.
 - The CRDs' field descriptions, which `kubectl explain` and the [reference](docs/reference.md#resource-fields) show, are complete and corrected. They now say, for example, which servers `proxyProtocol` applies to and that installations must not share a backup prefix. The schemas are otherwise unchanged.
 
 ## 0.12.0 · 2026-12-27

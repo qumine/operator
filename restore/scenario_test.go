@@ -457,3 +457,85 @@ func TestTerrainResetRequiresAgentConfirmation(t *testing.T) {
 		})
 	}
 }
+
+// After a Server release changes the catalog's runtime image digest, a backup
+// taken on the previous digest must still restore with its saved versions on
+// the new approved-successor image (same game, loader, build, data version and
+// installation). A real difference stays refused without touching the volume.
+func TestRecoverOnApprovedSuccessorImage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		saved   func(*v1alpha1.RuntimeStatus)
+		wantRun bool // reaches Completed and switches the volume+image
+	}{
+		{"successor image, same installation", func(*v1alpha1.RuntimeStatus) {}, true},
+		{"incompatible data version", func(r *v1alpha1.RuntimeStatus) { r.DataVersion = 9999 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := scenario(t)
+			c.Fixtures("history", true)
+			srv := c.RunningServer("world", "history", func(*v1alpha1.MinecraftServer) {})
+			original := workload.TemplateClaim(c.StatefulSet(srv.Name))
+			old := srv.Spec
+			old.Software.Version = "1.21.1"
+			// The catalog now pins a NEW digest for 1.21.1; the backup was
+			// taken on the previous digest (OlderPaper). Same installation.
+			optest.Edit(c, &v1alpha1.MinecraftRuntimeCatalog{Name: "history"}, func(cat *v1alpha1.MinecraftRuntimeCatalog) {
+				for i := range cat.Spec.Images {
+					if cat.Spec.Images[i].Version == "1.21.1" {
+						cat.Spec.Images[i].Image = optest.PaperImage
+					}
+				}
+			})
+			saved := v1alpha1.RuntimeStatus{Type: old.Software.Type, Version: "1.21.1", Image: optest.OlderPaper, DataVersion: 3955}
+			tc.saved(&saved)
+			b := &v1alpha1.MinecraftBackup{
+				Namespace: srv.Namespace, Name: "known-good", Labels: map[string]string{v1alpha1.LabelServerUID: string(srv.UID)},
+				Spec: v1alpha1.MinecraftBackupSpec{ServerName: v1alpha1.ServerName(srv.Name), ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupManual},
+			}
+			c.MustCreate(b)
+			b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted, LocationName: "default",
+				ContentSHA256: resolve.RequestedContentSHA256(&old), Runtime: &saved,
+				ObjectStore: &v1alpha1.BackupObjectStatus{Key: "archive", Checksum: v1alpha1.Checksum("sha256:" + strings.Repeat("d", 64))},
+			}
+			if err := c.Status().Update(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) {
+				s.Spec.Software = old.Software
+				s.Spec.Recovery = &v1alpha1.RecoveryRequest{Name: "recover-old", Backup: &v1alpha1.LocalBackupReference{Name: "known-good", UID: v1alpha1.UID(b.UID)}}
+			})
+			c.Settle()
+			if !tc.wantRun {
+				// A mismatched installation is refused up front, leaving the world.
+				if st := c.Server("world").Status.Recovery; st == nil || st.Phase != v1alpha1.OperationFailed || workload.TemplateClaim(c.StatefulSet("world")) != original {
+					t.Fatalf("a mismatched installation must be refused without touching the world: %+v", st)
+				}
+				return
+			}
+			c.PassCheck(srv)
+			rs := &v1alpha1.MinecraftRestore{}
+			if !c.Exists(optest.Key("recover-old"), rs) {
+				t.Fatalf("no restore for a valid successor: %+v", c.Server("world").Status.Recovery)
+			}
+			c.StopPodWhenScaledDown("world")
+			c.Settle()
+			sb := c.Backup(optest.Key(queue.SafetyBackupName(rs)))
+			sb.Status.Phase = v1alpha1.OperationCompleted
+			sb.Status.CompletionTime = new(metav1.Now())
+			if err := c.Status().Update(t.Context(), sb); err != nil {
+				t.Fatal(err)
+			}
+			c.Settle()
+			c.RunJob("games", JobName(rs), true, agentv1.JobResult{Phase: agentv1.PhaseSucceeded, Restore: &agentv1.RestoreResult{World: agentv1.WorldInfo{SoftwareType: string(old.Software.Type), DataVersion: 3955}}})
+			c.Settle()
+			sts := c.StatefulSet("world")
+			status := c.Server("world").Status.Recovery
+			if status.Phase != v1alpha1.OperationCompleted || workload.TemplateClaim(sts) == original || sts.Spec.Template.Spec.Containers[0].Image != optest.PaperImage {
+				t.Fatalf("successor restore did not switch the world onto the current image: %+v, %s", status, sts.Spec.Template.Spec.Containers[0].Image)
+			}
+		})
+	}
+}
