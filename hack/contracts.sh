@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 # The releases the copies come from. Update them when you sync.
 gateway_version=v0.6.0
-server_version=v0.9.3
+server_version=v0.9.4
 
 gateway=${GATEWAY_DIR:-../gateway}
 server=${SERVER_DIR:-../server}
