@@ -35,4 +35,4 @@ Compare the server conditions and active claims with the state before the upgrad
 
 ## Roll back the controller
 
-Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. A controller rollback does not revert Minecraft data. To go back to an older game version, follow [versioned recovery](recovery.md).
+Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
