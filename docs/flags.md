@@ -19,6 +19,16 @@ These are the binary's defaults, which the manifest deployment uses with leader 
 
 Download URLs are HTTP(S) base URLs without credentials, queries or fragments. See [mirror precedence](helm.md#runtime-mirrors).
 
+## Load and concurrency
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--server-workers` | 16 | How many MinecraftServers are reconciled at once. A pass mostly waits for the API server, so this is also about how many requests are open at once. One server is never reconciled twice at the same time. |
+| `--kube-api-qps` | 0 | Requests per second to the Kubernetes API on average, for all controllers and the proxy together. 0 sets no limit and leaves it to the API server's [priority and fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/). Leader election is never limited. |
+| `--kube-api-burst` | 0 | Requests that may exceed `--kube-api-qps` for a moment. 0 means twice `--kube-api-qps`. |
+
+The defaults suit several hundred servers. Raise the workers only while [the queue is waiting](monitoring.md#check-that-the-controller-keeps-up). A limit on requests delays starts and stops too, so set one only to protect an API server that others share. In Helm, set these through `extraArgs`.
+
 ## Networking and identity
 
 The [backup admission policy](https://github.com/qumine/operator/tree/main/config/policy) reserves backup triggers other than Manual for the operator. Its binding refers to the `qumine-operator` ServiceAccount, and without that account every backup create is refused. The [Kustomize configuration](../config/kustomizeconfig.yaml) carries an overlay's `namespace`, `namePrefix` and `nameSuffix` into the binding.

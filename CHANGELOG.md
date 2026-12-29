@@ -4,6 +4,12 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.
+
+- Starting, waking, stopping and deleting a server no longer waits for other servers that change at the same time. Operator reconciled one server after the other, and a sleeping one came last. It now reconciles 16 at once, and what someone asked for goes before follow-up work. [`--server-workers`](docs/flags.md#load-and-concurrency) sets the number; 1 brings back the old behavior. Operations of one server keep their order, and backups and restores run as many at a time as before. Operator can now have up to 16 more requests to the Kubernetes API open at once, but sends about as many per change as before and fewer while nothing changes.
+- [`--kube-api-qps` and `--kube-api-burst`](docs/flags.md#load-and-concurrency) can limit the requests Operator sends to the Kubernetes API. There is no limit by default, as before.
+- The agent's token Secret is applied again at most every 10 seconds, or every 5 minutes while the server is ready, instead of in every pass. A deleted or edited one is repaired by the first pass after that.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.

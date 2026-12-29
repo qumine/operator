@@ -28,6 +28,11 @@ type serverMemory struct {
 	usageLoaded    bool
 	usagePersisted time.Time
 
+	// statusVersion is the server's resourceVersion after the operator's last
+	// status write, made at statusWritten.
+	statusVersion string
+	statusWritten time.Time
+
 	// applied is the operator's last apply of each of the server's objects.
 	applied map[string]appliedObject
 }
@@ -39,6 +44,8 @@ type appliedObject struct {
 	resourceVersion string
 	uid             types.UID
 	generation      int64
+	// at is when it was applied, recorded only for what no cache confirms.
+	at time.Time
 }
 
 type memory struct {

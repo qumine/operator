@@ -22,6 +22,8 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/flowcontrol"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -94,6 +96,7 @@ func serve(o options, log *slog.Logger) error {
 			AgentClient:       agents,
 			Events:            mgr.GetEventRecorder("qumine-operator"),
 			Network:           network,
+			Workers:           o.serverWorkers,
 		},
 		&backup.Reconciler{
 			Client:            mgr.GetClient(),
@@ -170,6 +173,8 @@ func newManager(o options) (ctrl.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("getting kubeconfig: %w", err)
 	}
+	leaderCfg := rest.CopyConfig(cfg)
+	limitRequests(cfg, o.kubeAPIQPS, o.kubeAPIBurst)
 	// Cache only the core objects the operator created, not every Pod and
 	// ConfigMap of the cluster. Secrets are never cached: the operator only
 	// reads the few in its own namespace.
@@ -180,6 +185,7 @@ func newManager(o options) (ctrl.Manager, error) {
 		HealthProbeBindAddress: o.probeAddr,
 		LeaderElection:         o.leaderElect,
 		LeaderElectionID:       "operator.qumine.io",
+		LeaderElectionConfig:   leaderCfg,
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}:                   managed,
 			&corev1.ConfigMap{}:             managed,
@@ -195,6 +201,19 @@ func newManager(o options) (ctrl.Manager, error) {
 		return nil, fmt.Errorf("creating manager: %w", err)
 	}
 	return mgr, nil
+}
+
+// limitRequests makes every client of cfg share one limit of qps requests per
+// second. Without one the config has none, and QPS alone would give each
+// resource type a limit of its own. Leader election must not wait for it: a
+// renewal that comes too late ends the operator.
+func limitRequests(cfg *rest.Config, qps float64, burst int) {
+	if qps > 0 {
+		if burst == 0 {
+			burst = max(int(2*qps), 1)
+		}
+		cfg.RateLimiter = flowcontrol.NewTokenBucketRateLimiter(float32(qps), burst)
+	}
 }
 
 // openAs adapts open to the interface a consumer has of a bucket: a function

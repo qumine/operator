@@ -247,8 +247,7 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensure(ctx, srv, access); err != nil {
 		return fmt.Errorf("applying access ConfigMap: %w", err)
 	}
-	// The manager never caches Secrets, so apply the token every pass.
-	if err := r.apply(ctx, AgentTokenSecret(srv, r.Agents.Token(srv))); err != nil {
+	if err := r.ensureToken(ctx, srv, obs.pod); err != nil {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
@@ -261,6 +260,36 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	}
 	obs.accessGeneration = generation
 	return r.reconcilePortsService(ctx, srv, obs)
+}
+
+// The manager never caches Secrets, so nothing shows a pass that the agent's
+// token was deleted or edited. It is applied again by the first pass after
+// one of these, instead of by each of the passes that follow a change within
+// seconds. A ready Pod mounted it, so only the operator's own access to the
+// agent waits for the repair.
+const (
+	tokenRepair      = 10 * time.Second
+	tokenRepairReady = 5 * time.Minute
+)
+
+func (r *Reconciler) ensureToken(ctx context.Context, srv *v1alpha1.MinecraftServer, pod *corev1.Pod) error {
+	secret := AgentTokenSecret(srv, r.Agents.Token(srv))
+	key := "Secret/" + secret.Name
+	sum, err := digest(secret)
+	if err != nil {
+		return err
+	}
+	repair := tokenRepair
+	if workload.Ready(pod) {
+		repair = tokenRepairReady
+	}
+	if prev := r.lastApplied(srv, key, sum); !prev.at.IsZero() && time.Since(prev.at) < repair {
+		return nil
+	}
+	sent, err := r.send(ctx, secret)
+	sent.at = time.Now()
+	r.recordApply(srv, key, sum, sent, err)
+	return err
 }
 
 // reconcilePortsService applies the Service that publishes spec.ports

@@ -14,9 +14,12 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -39,6 +42,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.Add(r.poller); err != nil {
 		return err
 	}
+	if r.Workers <= 0 {
+		r.Workers = DefaultWorkers
+	}
 	byServerName := handler.EnqueueRequestsFromMapFunc(serverOfOperation)
 	byServerLabel := handler.EnqueueRequestsFromMapFunc(serverOfLabels)
 	controller := ctrl.NewControllerManagedBy(mgr)
@@ -47,6 +53,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return controller.
 		For(&v1alpha1.MinecraftServer{}).
+		// Beside For, which enqueues every change: this only raises the
+		// priority of what someone waits for.
+		Watches(&v1alpha1.MinecraftServer{}, urgent(serverRequested)).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&batchv1.Job{}).
 		Owns(&corev1.ConfigMap{}).
@@ -61,7 +70,56 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.MinecraftRuntimeCatalog{}, handler.EnqueueRequestsFromMapFunc(r.serversOfCatalog)).
 		WatchesRawSource(source.Channel(r.poller.changed, &handler.EnqueueRequestForObject{})).
 		Named("minecraftserver").
+		// A pass mostly waits for the API server. The queue never hands one
+		// server to two workers, and what servers share is locked (memory,
+		// poller) or guarded by the API server (owner references).
+		WithOptions(ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}).
 		Complete(r)
+}
+
+// DefaultWorkers is how many servers are reconciled at once by default.
+const DefaultWorkers = 16
+
+const (
+	// urgentPriority puts a request someone waits for before the passes that
+	// follow up on Pods, status or a class, which have priority 0. Without it
+	// a sleeping server queues last: the queue keeps the place of a server
+	// that has a later pass scheduled, which only running ones do.
+	urgentPriority = 10
+	// urgentStep is the longest wait between the steps of one request, such
+	// as a drain, that keeps its priority. Longer waits are periodic.
+	urgentStep = 5 * time.Second
+)
+
+// urgent enqueues the server of the same name first when requested reports
+// that the update asks something of it.
+func urgent(requested func(old, next client.Object) bool) handler.EventHandler {
+	return handler.Funcs{UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+		if !requested(e.ObjectOld, e.ObjectNew) {
+			return
+		}
+		name := e.ObjectNew.GetName()
+		if _, route := e.ObjectNew.(*gatewayv1alpha1.MinecraftRoute); route {
+			name = e.ObjectNew.GetLabels()[v1alpha1.LabelServerName]
+		}
+		req := reconcile.Request{Namespace: e.ObjectNew.GetNamespace(), Name: name}
+		if pq, ok := q.(priorityqueue.PriorityQueue[reconcile.Request]); ok {
+			pq.AddWithOpts(priorityqueue.AddOpts{Priority: new(urgentPriority)}, req)
+		} else {
+			q.Add(req)
+		}
+	}}
+}
+
+// serverRequested reports a changed spec (a start, stop, sleep or restart
+// among others) or a deletion.
+func serverRequested(old, next client.Object) bool {
+	return old.GetGeneration() != next.GetGeneration() || old.GetDeletionTimestamp().IsZero() && !next.GetDeletionTimestamp().IsZero()
+}
+
+// joinCounted reports a join that may wake the route's server.
+func joinCounted(old, next client.Object) bool {
+	return next.(*gatewayv1alpha1.MinecraftRoute).Status.WakeRequests > old.(*gatewayv1alpha1.MinecraftRoute).Status.WakeRequests
 }
 
 // watchGateway watches routes and Gateways where their APIs are installed,
@@ -79,7 +137,8 @@ func (r *Reconciler) watchGateway(mgr ctrl.Manager, controller *builder.Builder)
 	} else if err != nil {
 		return fmt.Errorf("discovering MinecraftRoute: %w", err)
 	}
-	controller.Owns(&gatewayv1alpha1.MinecraftRoute{})
+	controller.Owns(&gatewayv1alpha1.MinecraftRoute{}).
+		Watches(&gatewayv1alpha1.MinecraftRoute{}, urgent(joinCounted))
 	gateway := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
 	if _, err := mgr.GetRESTMapper().RESTMapping(gateway.GroupKind(), gateway.Version); meta.IsNoMatchError(err) {
 		return nil

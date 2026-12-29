@@ -24,6 +24,7 @@ import (
 	"github.com/qumine/operator/backup"
 	"github.com/qumine/operator/proxy"
 	"github.com/qumine/operator/sandbox"
+	"github.com/qumine/operator/server"
 )
 
 // The operator's RBAC, which make manifests generates into
@@ -157,6 +158,11 @@ type options struct {
 	// The network flags, parsed by serve.
 	operatorLabels, dnsNamespace, dnsLabels, egressDeny, egressAllow string
 	dnsPort                                                          int
+	// serverWorkers is how many MinecraftServers are reconciled at once.
+	// kubeAPIQPS and kubeAPIBurst limit the requests of all controllers
+	// together; no QPS means no limit.
+	serverWorkers, kubeAPIBurst int
+	kubeAPIQPS                  float64
 
 	logs logFlags
 	// podNamespace and podName name the operator's own Pod.
@@ -215,6 +221,11 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		return nil
 	})
 	fs.BoolVar(&o.gatewayIntegration, "gateway-integration", true, "Use MinecraftRoute when installed. Disable for a standalone operator without gateway permissions.")
+	fs.IntVar(&o.serverWorkers, "server-workers", server.DefaultWorkers,
+		"How many MinecraftServers are reconciled at once. One server is never reconciled twice at the same time.")
+	fs.Float64Var(&o.kubeAPIQPS, "kube-api-qps", 0,
+		"Requests per second the operator sends to the Kubernetes API on average, leader election aside. 0 leaves the limit to the API server's priority and fairness.")
+	fs.IntVar(&o.kubeAPIBurst, "kube-api-burst", 0, "Requests that may exceed --kube-api-qps for a moment. 0 means twice --kube-api-qps.")
 	fs.BoolVar(&o.leaderElect, "leader-elect", true, "Enable leader election so only one replica reconciles at a time.")
 	fs.StringVar(&o.operatorNamespace, "operator-namespace", cmp.Or(o.podNamespace, "qumine-system"),
 		"Namespace of the operator, which holds backup credentials and pull secrets.")
@@ -250,6 +261,11 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		fmt.Fprintf(fs.Output(), "unexpected arguments %q; the only command is verify, given first\n", fs.Args())
 		fs.Usage()
 		return o, errors.New("unexpected arguments")
+	}
+	if o.serverWorkers < 1 || o.kubeAPIQPS < 0 || o.kubeAPIBurst < 0 {
+		err := errors.New("--server-workers must be at least 1, and --kube-api-qps and --kube-api-burst must not be negative")
+		fmt.Fprintln(fs.Output(), err)
+		return o, err
 	}
 	return o, nil
 }

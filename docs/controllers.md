@@ -10,6 +10,12 @@
 | `MinecraftBackupLocation` | `Ready` (bucket reachable, snapshot class exists), finalizer while backups reference it, daily sweep for orphaned archives. The operator keeps a location's bucket open for 5 minutes, so rotated credentials and CA certificates apply within 5 minutes and a spec change at once |
 | `MinecraftServerClass` | `Ready` (catalog and backup location exist) |
 
+### Order and concurrency
+
+Several servers are reconciled at once, 16 [by default](flags.md#load-and-concurrency), and up to 4 backups. Restores, locations and classes are reconciled one at a time. One object never has two passes at once. The backups and restores of a server also [run one at a time](maintainers/transactions.md#queue-and-lease), whatever else happens.
+
+A changed spec, a deletion and a join that wakes a server go before follow-up work, such as Pod events or a changed class. This decides only which server is next. Within a server, a start still waits for a restore or for the backup before an update.
+
 ### Controller identity
 
 Reserve the `qumine-operator` ServiceAccount for the controller. The controller Deployment opts in to its Kubernetes API token. Other Pods using the account inherit `automountServiceAccountToken: false` unless they override it.

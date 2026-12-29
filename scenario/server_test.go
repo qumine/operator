@@ -50,9 +50,15 @@ func getServer(t *testing.T, name string) *v1alpha1.MinecraftServer {
 
 func acceptRoute(t *testing.T, name string) {
 	t.Helper()
+	if err := tryAcceptRoute(name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tryAcceptRoute(name string) error {
 	var route gatewayv1alpha1.MinecraftRoute
 	if err := k8s.Get(ctx, optest.Key(name), &route); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	now := metav1.Now()
 	route.Status.Parents = []gatewayv1alpha1.RouteParentStatus{{
@@ -63,9 +69,7 @@ func acceptRoute(t *testing.T, name string) {
 			{Type: "Programmed", Status: metav1.ConditionTrue, Reason: "Programmed", LastTransitionTime: now, ObservedGeneration: route.Generation},
 			{Type: "ResolvedRefs", Status: metav1.ConditionTrue, Reason: "ResolvedRefs", LastTransitionTime: now, ObservedGeneration: route.Generation},
 		}}}
-	if err := k8s.Status().Update(ctx, &route); err != nil {
-		t.Fatal(err)
-	}
+	return k8s.Status().Update(ctx, &route)
 }
 
 func templateHash(t *testing.T, name string) string {
