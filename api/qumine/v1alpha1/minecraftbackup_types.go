@@ -117,6 +117,19 @@ type MinecraftBackupSpec struct {
 	// +kubebuilder:validation:Format=date-time
 	// +kubebuilder:validation:Pattern=`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`
 	RetainUntil *metav1.Time `json:"retainUntil,omitempty"`
+
+	// holdUntil asks the operator to keep a completed backup until this time,
+	// even past status.expirationTime, for example while something still
+	// restores from it. A hold lasts at most seven days longer than
+	// expirationTime. It takes effect once status.heldUntil is set while
+	// status.observedGeneration equals metadata.generation. It does not
+	// prevent deleting the backup or its namespace. RFC 3339 in UTC or with an
+	// offset, with an upper-case T and Z, as typed clients require.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Format=date-time
+	// +kubebuilder:validation:Pattern=`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`
+	HoldUntil *metav1.Time `json:"holdUntil,omitempty"`
 }
 
 // Condition types and reasons of a MinecraftBackup.
@@ -176,6 +189,12 @@ type MinecraftBackupStatus struct {
 	// pruned by backups.keep.
 	// +optional
 	ExpirationTime *metav1.Time `json:"expirationTime,omitempty"`
+
+	// heldUntil is how long the operator holds the backup for spec.holdUntil:
+	// it neither expires nor is pruned before. It can be earlier than
+	// spec.holdUntil, which is bounded. Unset without a hold that lasts.
+	// +optional
+	HeldUntil *metav1.Time `json:"heldUntil,omitempty"`
 
 	// capturedBy records who captured the data: the agent of the running server
 	// (Agent), or the operator from the stopped volume (Operator). Only Operator

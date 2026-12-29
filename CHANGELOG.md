@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+Update the CRDs before the controller. Existing worlds need no migration.
+
+- A completed backup can be held with `spec.holdUntil`, up to seven days past its expiry, for example while something still restores from it. The hold counts once `status.heldUntil` is set for the current generation. [Details](docs/schedules.md#hold-a-backup). An older Operator ignores the field and deletes the backup at its expiry, so let holds end before you go back.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.
