@@ -4,6 +4,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- Paper and Purpur 1.18 and 1.18.1 become ready behind a gateway with `proxyProtocol: V2`. They never supported the protocol, so the gateway now reaches them without it, as it does older versions.
 - Forge for Minecraft 1.7.10 can run on Java 21 with the mod lwjgl3ify, as the GT New Horizons pack for Java 17 and newer needs. Set `spec.software.loaderVersion` to both versions, as in `10.13.4.1614+lwjgl3ify.3.1.0`. [Details](docs/software.md#forge-1710-on-java-21). It needs a Server release and catalog that support it. Other servers keep their image.
 
 ## 0.12.1 · 2026-12-29

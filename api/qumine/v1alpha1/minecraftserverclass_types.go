@@ -253,7 +253,7 @@ type ExposureGateway struct {
 
 	// proxyProtocol V2 lets servers see players' real addresses, for bans and
 	// rate limits. It applies to Paper, Purpur, Leaf and Folia from Minecraft
-	// 1.18 and to Pumpkin from 26.4, and the operator configures them to expect
+	// 1.18.2 and to Pumpkin from 26.4, and the operator configures them to expect
 	// it. Other software and versions always get None. Defaults to None.
 	// +optional
 	// +kubebuilder:default=None
