@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -108,6 +109,12 @@ func requireRecoveryScenario(t *testing.T) {
 	}
 }
 
+// Each recovery scenario below drives games/world and moves the whole catalog
+// to v0.9.2, so they are NOT isolated from one another: run each on its own
+// fresh cluster (one -run at a time), never both in the same invocation, or the
+// second starts on the already-upgraded catalog. requireRecoveryScenario keeps
+// them out of the default suite.
+
 // TestRecoverAcrossImageUpgrade is the whole way back for a directly-pinned
 // Fabric world: backed up on the v0.9.1 catalog, the catalog moved to v0.9.2,
 // then recovered with its saved versions (spec.recovery — the backend's path)
@@ -120,35 +127,40 @@ func requireRecoveryScenario(t *testing.T) {
 // world comes back (the postBackup marker is replaced by preBackup).
 func TestRecoverAcrossImageUpgrade(t *testing.T) {
 	requireRecoveryScenario(t)
-	connect(t).with(t).wayBack(loaderServer(),
-		"The catalog no longer offers the exact runtime image saved with this world.")
+	connect(t).with(t).wayBack(loaderServer())
 }
 
 // TestRecoverResolvedAcrossImageUpgrade is the way back for an upstream-resolved
-// Fabric world (a pinned loader the catalog does not carry). Recovery runs the
-// verification Job and compares the verified installation against the backup,
-// so it exercises the verified-installation gate. With v0.12.0 that gate refuses
-// the successor image with its own message; with v0.12.1 it accepts it.
+// Fabric world (a pinned loader the catalog does not carry). Because the runtime
+// is resolved, v0.12.1 runs the verification Job and compares the verified
+// installation against the backup, so this case exercises the
+// verified-installation gate that the directly-pinned case never reaches.
+// Operator v0.12.0 still refuses earlier, at the image comparison in
+// recoveryCandidate, with the same image-mismatch message as the direct case.
 func TestRecoverResolvedAcrossImageUpgrade(t *testing.T) {
 	requireRecoveryScenario(t)
-	connect(t).with(t).wayBack(resolvedServer(),
-		"The verified installation differs from the backup.")
+	connect(t).with(t).wayBack(resolvedServer())
 }
 
 // wayBack runs the whole return for srv and asserts the outcome. With
 // EXPECT_RECOVERY=refused (the Operator v0.12.0 control) the recovery must fail
-// with refusalMessage and leave the live world (postBackup) untouched; otherwise
-// it must complete onto the v0.9.2 successor image and bring the saved world
-// (preBackup) back.
-func (c *cluster) wayBack(srv *v1alpha1.MinecraftServer, refusalMessage string) {
+// and leave the live world (postBackup) untouched; otherwise it must complete
+// onto the v0.9.2 successor image and bring the saved world (preBackup) back.
+func (c *cluster) wayBack(srv *v1alpha1.MinecraftServer) {
 	t := c.t
 	install(c)
 	wantRefused := os.Getenv("EXPECT_RECOVERY") == "refused"
+	// v0.12.0 compares the catalog image to the backup's before anything else,
+	// so both the direct and the resolved case are refused with this message.
+	const refusalMessage = "The catalog no longer offers the exact runtime image saved with this world."
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("last server log:\n%s", c.logs("--tail=80"))
 		}
-		_ = c.Delete(t.Context(), &v1alpha1.MinecraftServer{Namespace: gamesNS, Name: wb})
+		// t.Context() is already cancelled once cleanup runs; use a fresh one.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_ = c.Delete(ctx, &v1alpha1.MinecraftServer{Namespace: gamesNS, Name: wb})
 	})
 	good := &v1alpha1.MinecraftBackup{Namespace: gamesNS, Name: "wb-good", Spec: v1alpha1.MinecraftBackupSpec{ServerName: wb}}
 
