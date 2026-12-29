@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,19 +15,33 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 )
 
-// podStability proves that switching the Operator image (v0.12.0 -> v0.12.1)
-// does not re-roll a running server's workload. Run it in two phases against
+// operatorImage is the image the operator Deployment runs, so the pod-stability
+// check can confirm the operator was actually swapped between its phases.
+func (c *cluster) operatorImage() string {
+	c.t.Helper()
+	var dep appsv1.Deployment
+	c.get("qumine-operator", &dep, systemNS)
+	return dep.Spec.Template.Spec.Containers[0].Image
+}
+
+// TestPodStability proves that switching the Operator image (v0.12.0 -> v0.12.1)
+// does not re-roll a running server's workload. It runs in two phases against
 // the same cluster, driving the operator image swap in between:
 //
 //	PHASE=create  go test -tags e2e -run TestPodStability   # under v0.12.0
 //	# ...swap the operator Deployment image to v0.12.1, wait for rollout...
 //	PHASE=verify  go test -tags e2e -run TestPodStability   # under v0.12.1
 //
-// create records the Pod UID, the StatefulSet UID and generation, the
-// container image and the restart count to a file; verify re-reads them after
-// the swap and fails if the Pod was replaced, restarted, re-imaged, or the
-// StatefulSet was re-rolled.
+// It is opt-in through PHASE so it never runs in the default suite. create
+// records the game Pod/StatefulSet fingerprint and the operator image; verify
+// re-reads them and fails if the Pod was replaced, restarted, re-imaged or the
+// StatefulSet re-rolled — or if the operator image did not change, which would
+// mean the swap under test never happened.
 func TestPodStability(t *testing.T) {
+	phase := os.Getenv("PHASE")
+	if phase == "" {
+		t.Skip("set PHASE=create then PHASE=verify (with an operator image swap between) to run the pod-stability check")
+	}
 	if os.Getenv("ACCEPT_MINECRAFT_EULA") != "true" {
 		t.Skip("set ACCEPT_MINECRAFT_EULA=true")
 	}
@@ -51,30 +66,36 @@ func TestPodStability(t *testing.T) {
 			pod.UID, sts.UID, sts.Generation, pod.Spec.Containers[0].Image, restarts)
 	}
 
-	switch os.Getenv("PHASE") {
+	switch phase {
 	case "verify":
-		want, err := os.ReadFile(statePath)
+		raw, err := os.ReadFile(statePath)
 		if err != nil {
 			t.Fatalf("read %s (run PHASE=create first): %v", statePath, err)
+		}
+		before, beforeOperator, ok := strings.Cut(string(raw), "\n")
+		if !ok {
+			t.Fatalf("state %q has no recorded operator image", raw)
 		}
 		// Give the new operator time to reconcile; it must NOT change anything.
 		time.Sleep(30 * time.Second)
 		c.waitPhase(name, v1alpha1.ServerRunning, 5*time.Minute)
-		got := fingerprint()
-		if got != string(want) {
-			t.Fatalf("workload changed across the operator switch:\n before: %s\n after:  %s", want, got)
+		if got := fingerprint(); got != before {
+			t.Fatalf("workload changed across the operator switch:\n before: %s\n after:  %s", before, got)
 		}
-		t.Logf("workload unchanged across the operator switch: %s", got)
+		if after := c.operatorImage(); after == beforeOperator {
+			t.Fatalf("the operator image did not change (%s), so the swap under test did not happen", after)
+		}
+		t.Logf("workload unchanged across the operator switch %s -> %s", beforeOperator, c.operatorImage())
 	default: // create
 		s := newServer(name, host, true)
 		s.Spec.RunStrategy = v1alpha1.RunAlways
 		s.Spec.IdleTimeout = nil
 		c.create(s)
 		c.waitPhase(name, v1alpha1.ServerRunning, startLimit)
-		fp := fingerprint()
-		if err := os.WriteFile(statePath, []byte(fp), 0o644); err != nil {
+		state := fingerprint() + "\n" + c.operatorImage()
+		if err := os.WriteFile(statePath, []byte(state), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("recorded under current operator: %s", fp)
+		t.Logf("recorded under current operator: %s", state)
 	}
 }

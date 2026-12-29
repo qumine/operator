@@ -9,7 +9,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -20,6 +19,12 @@ import (
 const (
 	wb     = world
 	wbHost = worldHost
+	// preBackup is the marker saved in the backup. postBackup is written to the
+	// live world after the backup, so a successful recovery that brings preBackup
+	// back proves the saved world actually replaced the live one, and a refused
+	// recovery that leaves postBackup proves the live world was untouched.
+	preBackup  = "pre-upgrade"
+	postBackup = "post-backup"
 )
 
 var fabric = v1alpha1.Software{Type: v1alpha1.SoftwareFabric, Version: "1.21.1"}
@@ -66,125 +71,144 @@ func (c *cluster) bumpCatalogToV092() {
 	}
 }
 
-// loaderServer is a fixed-loader server (the modded case this fix is for).
-// Fabric is a resolved runtime, so this also exercises the verified-installation
-// gate. Kept always-on and off Bedrock to keep the scenario focused.
+// loaderServer is the directly-pinned modded case: the catalog carries this
+// Fabric loader, so recovery resolves straight from the catalog. Kept always-on
+// and off Bedrock to keep the scenario focused.
 func loaderServer() *v1alpha1.MinecraftServer {
 	s := newServer(wb, wbHost, true)
-	s.Spec.Software = v1alpha1.Software{Type: v1alpha1.SoftwareFabric, Version: "1.21.1"}
+	s.Spec.Software = fabric
 	s.Spec.Bedrock = nil
 	s.Spec.RunStrategy = v1alpha1.RunAlways
 	s.Spec.IdleTimeout = nil
 	return s
 }
 
-// TestRecoverAcrossImageUpgrade is the whole way back: a Fabric world backed up
-// on the v0.9.1 images, the catalog moved to v0.9.2, then recovered with its
-// saved versions (spec.recovery — the backend's path) onto the successor image,
-// world intact.
-//
-// It is the before/after control for the fix. With Operator v0.12.0
-// (EXPECT_RECOVERY=refused) the recovery must be refused at the
-// verified-installation gate, because the catalog image differs from the
-// backup's. With v0.12.1 the same recovery must complete, because the image is
-// an approved successor (same game, loader, build, data version, installation).
-// A genuine mismatch is refused — that narrowness is proven at the controller
-// level in restore/scenario_test.go, where a dataVersion revert (forbidden on a
-// live catalog by the monotonicity webhook) is not needed.
-func TestRecoverAcrossImageUpgrade(t *testing.T) {
+// resolvedServer pins a Fabric loader the catalog does not carry, so the
+// runtime must be resolved upstream and its installation verified by a Job.
+// This is the path that exercises the operator's verified-installation gate,
+// which the directly-pinned loaderServer does not reach.
+func resolvedServer() *v1alpha1.MinecraftServer {
+	s := loaderServer()
+	s.Spec.Software.LoaderVersion = "0.16.14"
+	return s
+}
+
+// requireRecoveryScenario gates the way-back scenarios behind an explicit
+// opt-in. They create games/world and apply a whole replacement catalog, so
+// they must never run in the default Dev Release suite: it supplies no
+// CATALOG_V092 and leaves a games/world behind from TestWorld, which would
+// collide with the server these create.
+func requireRecoveryScenario(t *testing.T) {
+	t.Helper()
 	if os.Getenv("ACCEPT_MINECRAFT_EULA") != "true" {
 		t.Skip("review https://aka.ms/MinecraftEULA and set ACCEPT_MINECRAFT_EULA=true if you accept it")
 	}
-	c := connect(t)
-	install(c)
-	step := func(name string, f func(c *cluster)) {
-		t.Helper()
-		if !t.Run(name, func(t *testing.T) { f(c.with(t)) }) {
-			t.FailNow()
-		}
+	if os.Getenv("CATALOG_V092") == "" {
+		t.Skip("set CATALOG_V092 to the v0.9.2 catalog.yaml to run the recovery scenario")
 	}
+}
+
+// TestRecoverAcrossImageUpgrade is the whole way back for a directly-pinned
+// Fabric world: backed up on the v0.9.1 catalog, the catalog moved to v0.9.2,
+// then recovered with its saved versions (spec.recovery — the backend's path)
+// onto the successor image.
+//
+// It is the before/after control for the fix. With Operator v0.12.0
+// (EXPECT_RECOVERY=refused) recoveryCandidate refuses because the catalog image
+// differs from the backup's, with that exact message. With v0.12.1 the same
+// recovery completes, because the image is an approved successor, and the saved
+// world comes back (the postBackup marker is replaced by preBackup).
+func TestRecoverAcrossImageUpgrade(t *testing.T) {
+	requireRecoveryScenario(t)
+	connect(t).with(t).wayBack(loaderServer(),
+		"The catalog no longer offers the exact runtime image saved with this world.")
+}
+
+// TestRecoverResolvedAcrossImageUpgrade is the way back for an upstream-resolved
+// Fabric world (a pinned loader the catalog does not carry). Recovery runs the
+// verification Job and compares the verified installation against the backup,
+// so it exercises the verified-installation gate. With v0.12.0 that gate refuses
+// the successor image with its own message; with v0.12.1 it accepts it.
+func TestRecoverResolvedAcrossImageUpgrade(t *testing.T) {
+	requireRecoveryScenario(t)
+	connect(t).with(t).wayBack(resolvedServer(),
+		"The verified installation differs from the backup.")
+}
+
+// wayBack runs the whole return for srv and asserts the outcome. With
+// EXPECT_RECOVERY=refused (the Operator v0.12.0 control) the recovery must fail
+// with refusalMessage and leave the live world (postBackup) untouched; otherwise
+// it must complete onto the v0.9.2 successor image and bring the saved world
+// (preBackup) back.
+func (c *cluster) wayBack(srv *v1alpha1.MinecraftServer, refusalMessage string) {
+	t := c.t
+	install(c)
+	wantRefused := os.Getenv("EXPECT_RECOVERY") == "refused"
 	t.Cleanup(func() {
 		if t.Failed() {
-			t.Logf("last server log:\n%s", c.logs(wb, "--tail=80"))
+			t.Logf("last server log:\n%s", c.logs("--tail=80"))
 		}
-	})
-
-	// A failed run leaves the cluster for inspection; start from a clean slate.
-	t.Cleanup(func() {
-		for _, o := range []client.Object{
-			&v1alpha1.MinecraftServer{Namespace: gamesNS, Name: wb},
-		} {
-			_ = c.Delete(t.Context(), o)
-		}
+		_ = c.Delete(t.Context(), &v1alpha1.MinecraftServer{Namespace: gamesNS, Name: wb})
 	})
 	good := &v1alpha1.MinecraftBackup{Namespace: gamesNS, Name: "wb-good", Spec: v1alpha1.MinecraftBackupSpec{ServerName: wb}}
-	var oldImage string
 
-	step("a Fabric world starts on the v0.9.1 catalog", func(c *cluster) {
-		c.create(loaderServer())
-		c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
-		oldImage = c.podImage(wb)
-		if oldImage != c.catalogImage(fabric) {
-			c.t.Fatalf("server image %s is not the catalog's %s", oldImage, c.catalogImage(fabric))
+	c.create(srv)
+	c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
+	oldImage := c.podImage(wb)
+	if oldImage != c.catalogImage(fabric) {
+		t.Fatalf("server image %s is not the catalog's %s", oldImage, c.catalogImage(fabric))
+	}
+	c.mark(preBackup)
+
+	c.create(good)
+	c.waitFor(10*time.Minute, "backup", func() (bool, string) {
+		c.get(good.Name, good, gamesNS)
+		if good.Status.Phase == v1alpha1.OperationFailed {
+			t.Fatalf("backup failed: %+v", good.Status.Conditions)
 		}
-		c.mark(wb, "pre-upgrade")
+		return good.Status.Phase == v1alpha1.OperationCompleted, fmt.Sprintf("%+v", good.Status)
 	})
+	if good.Status.Runtime == nil || good.Status.Runtime.Image != oldImage {
+		t.Fatalf("backup did not record the v0.9.1 runtime: %+v", good.Status.Runtime)
+	}
+	// Change the live world after the backup, so the recovery outcome is provable.
+	c.mark(postBackup)
 
-	step("a backup completes on the old image", func(c *cluster) {
-		c.create(good)
-		c.waitFor(10*time.Minute, "backup", func() (bool, string) {
-			c.get(good.Name, good, gamesNS)
-			if good.Status.Phase == v1alpha1.OperationFailed {
-				c.t.Fatalf("backup failed: %+v", good.Status.Conditions)
-			}
-			return good.Status.Phase == v1alpha1.OperationCompleted, fmt.Sprintf("%+v", good.Status)
-		})
-		if good.Status.Runtime == nil || good.Status.Runtime.Image != oldImage {
-			c.t.Fatalf("backup did not record the v0.9.1 runtime: %+v", good.Status.Runtime)
-		}
-	})
+	c.bumpCatalogToV092()
+	c.recover(wb, "recover", good)
 
-	step("the catalog moves to v0.9.2", func(c *cluster) {
-		c.bumpCatalogToV092()
-	})
-
-	// EXPECT_RECOVERY=refused for the Operator v0.12.0 control (must refuse the
-	// successor); anything else for v0.12.1 (must succeed).
-	wantRefused := os.Getenv("EXPECT_RECOVERY") == "refused"
-
-	step("recover with saved versions across the image change", func(c *cluster) {
-		// Trigger the Operator's saved-versions recovery — what the backend does
-		// — not an ordinary restore. The real agent runs the content check and
-		// the safety backup, then the restore.
-		c.recover(wb, "recover", good)
-		if wantRefused {
-			c.waitFor(10*time.Minute, "recovery refused by Operator v0.12.0", func() (bool, string) {
-				st := c.server(wb).Status.Recovery
-				return st != nil && st.Phase == v1alpha1.OperationFailed, fmt.Sprintf("%+v", st)
-			})
-			c.t.Logf("refusal message: %q", c.server(wb).Status.Recovery.Message)
-			// The world must be untouched: it still runs under RequireExisting.
-			c.clearRecovery(wb)
-			c.setRunStrategy(v1alpha1.RunAlways)
-			c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
-			c.expectMark(wb, "pre-upgrade")
-			return
-		}
-		c.waitFor(20*time.Minute, "recovery completed on the successor image", func() (bool, string) {
+	if wantRefused {
+		c.waitFor(10*time.Minute, "recovery refused by Operator v0.12.0", func() (bool, string) {
 			st := c.server(wb).Status.Recovery
-			if st != nil && st.Phase == v1alpha1.OperationFailed {
-				c.t.Fatalf("recovery refused a valid successor: %+v", st)
-			}
-			return st != nil && st.Phase == v1alpha1.OperationCompleted, fmt.Sprintf("%+v", st)
+			return st != nil && st.Phase == v1alpha1.OperationFailed, fmt.Sprintf("%+v", st)
 		})
-		c.t.Logf("completion message: %q", c.server(wb).Status.Recovery.Message)
-		c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
-		c.expectMark(wb, "pre-upgrade")
-		img := c.podImage(wb)
-		if img == oldImage || img != c.catalogImage(fabric) {
-			c.t.Fatalf("recovered world not on the v0.9.2 successor image: old %s, now %s, catalog %s", oldImage, img, c.catalogImage(fabric))
+		if msg := c.server(wb).Status.Recovery.Message; msg != refusalMessage {
+			t.Fatalf("refusal message %q, want %q", msg, refusalMessage)
 		}
+		// The live world must be untouched: it still runs and still shows the
+		// marker written after the backup, never the saved one.
+		c.clearRecovery(wb)
+		c.setRunStrategy(v1alpha1.RunAlways)
+		c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
+		c.expectMark(postBackup)
+		return
+	}
+
+	c.waitFor(20*time.Minute, "recovery completed on the successor image", func() (bool, string) {
+		st := c.server(wb).Status.Recovery
+		if st != nil && st.Phase == v1alpha1.OperationFailed {
+			t.Fatalf("recovery refused a valid successor: %+v", st)
+		}
+		return st != nil && st.Phase == v1alpha1.OperationCompleted, fmt.Sprintf("%+v", st)
 	})
+	c.waitPhase(wb, v1alpha1.ServerRunning, startLimit)
+	// The saved world came back: the marker from before the backup, not the one
+	// written to the live world afterwards.
+	c.expectMark(preBackup)
+	img := c.podImage(wb)
+	if img == oldImage || img != c.catalogImage(fabric) {
+		t.Fatalf("recovered world not on the v0.9.2 successor image: old %s, now %s, catalog %s", oldImage, img, c.catalogImage(fabric))
+	}
 }
 
 // recover asks the Operator to recover the server from a backup with its saved
