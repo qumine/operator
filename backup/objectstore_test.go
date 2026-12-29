@@ -187,6 +187,29 @@ func TestRunningCaptureShowsItsUpload(t *testing.T) {
 	}
 }
 
+// A backup deleted while it runs ends as Failed before its storage is cleaned
+// up, which is retried alone. Its upload is over by then.
+func TestCancelledCaptureShowsNoUpload(t *testing.T) {
+	b, objs := backupObjects()
+	b.Finalizers = []string{Finalizer}
+	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
+		CapturedBy: v1alpha1.BackupCapturedByAgent, UploadedBytes: 64 << 20, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+	c := fakeClient(append(objs, b)...)
+	r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
+	r.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Bucket, error) {
+		return nil, errors.New("the store is away")
+	}
+	if err := c.Delete(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err == nil {
+		t.Fatal("the cleanup went through without its store")
+	}
+	if got := optest.GetBackupFrom(t, c, optest.Key(b.Name)).Status; got.Phase != v1alpha1.OperationFailed || got.UploadedBytes != 0 {
+		t.Errorf("ended %s with %d bytes uploaded, want Failed with none", got.Phase, got.UploadedBytes)
+	}
+}
+
 // Users and GitOps tools can clear a running backup's annotations: the
 // operator then records its run state in a new map, by a patch of the
 // annotations alone, instead of failing every pass and holding the queue.

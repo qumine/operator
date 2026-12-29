@@ -169,7 +169,7 @@ func (r *Reconciler) finalize(ctx context.Context, b *v1alpha1.MinecraftBackup) 
 		} else if live {
 			return ctrl.Result{RequeueAfter: backupPollInterval}, nil
 		}
-		b.Status.Phase = v1alpha1.OperationFailed
+		b.Status.Phase, b.Status.UploadedBytes = v1alpha1.OperationFailed, 0
 		b.Status.CompletionTime = new(metav1.Now())
 		b.Status.ObservedGeneration = b.Generation
 		kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionFalse,
