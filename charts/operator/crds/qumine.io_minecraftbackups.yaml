@@ -92,10 +92,12 @@ spec:
                   holdUntil asks the operator to keep a completed backup until this time,
                   even past status.expirationTime, for example while something still
                   restores from it. A hold lasts at most seven days longer than
-                  expirationTime. It takes effect once status.heldUntil is set while
-                  status.observedGeneration equals metadata.generation. It does not
-                  prevent deleting the backup or its namespace. RFC 3339 in UTC or with an
-                  offset, with an upper-case T and Z, as typed clients require.
+                  expirationTime was when the operator confirmed it; a retention of the
+                  class shortened later doesn't shorten it. It takes effect once
+                  status.heldUntil is set while status.observedGeneration equals
+                  metadata.generation. It does not prevent deleting the backup or its
+                  namespace. RFC 3339 in UTC or with an offset, with an upper-case T and Z,
+                  as typed clients require.
                 format: date-time
                 pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$
                 type: string

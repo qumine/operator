@@ -44,4 +44,4 @@ kubectl -n default get minecraftbackup survival-before-update \
   -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.status.heldUntil}{"\n"}'
 ```
 
-**The hold counts once `status.heldUntil` is set and both generations are equal.** Until then, the backup can still expire. A hold lasts at most seven days longer than `status.expirationTime`, which stays as it is. It doesn't stop anyone from deleting the backup or its namespace. Remove the field to end it early.
+**The hold counts once `status.heldUntil` is set and both generations are equal.** Until then, the backup can still expire. A hold lasts at most seven days longer than `status.expirationTime`, which stays as it is. Once confirmed, only changing `spec.holdUntil` shortens it: a shorter retention in the class doesn't. It doesn't stop anyone from deleting the backup or its namespace. Remove the field to end it early.

@@ -90,12 +90,18 @@ func TestHeldBackup(t *testing.T) {
 		held          *metav1.Time // nil: not held
 		gone          bool
 		late          bool // the hold isn't in the cache yet
+		confirmed     time.Duration
 	}{
 		{name: "past its expiry", expires: -time.Hour, hold: day, held: at(day)},
 		{name: "before its expiry", expires: day, hold: 2 * day, held: at(2 * day)},
 		{name: "longer than a hold lasts", expires: -time.Hour, hold: 30 * day, held: at(7*day - time.Hour)},
 		{name: "past what a hold can last", expires: -8 * day, hold: day, gone: true},
 		{name: "over", expires: -time.Hour, hold: -time.Minute, gone: true},
+		// The class's retention was shortened after the hold was confirmed.
+		{name: "confirmed before the expiry moved", expires: -20 * day, hold: 5 * day, confirmed: 5 * day, held: at(5 * day)},
+		{name: "confirmed, then asked for less", expires: -20 * day, hold: day, confirmed: 5 * day, held: at(day)},
+		{name: "confirmed, then given up", expires: -20 * day, hold: -time.Minute, confirmed: 5 * day, gone: true},
+		{name: "confirmed, then asked for more", expires: -time.Hour, hold: 30 * day, confirmed: day, held: at(7*day - time.Hour)},
 		{name: "asked for as the backup expires", expires: -time.Hour, hold: day, late: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,6 +110,9 @@ func TestHeldBackup(t *testing.T) {
 			b.Status = v1alpha1.MinecraftBackupStatus{ObservedGeneration: 1, Phase: v1alpha1.OperationCompleted, LocationName: "publishing",
 				Method: v1alpha1.BackupObjectStore, CapturedBy: v1alpha1.BackupCapturedByAgent, ExpirationTime: at(tt.expires),
 				ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+			if tt.confirmed > 0 {
+				b.Status.HeldUntil = at(tt.confirmed)
+			}
 			if tt.late {
 				b.Status.ObservedGeneration, b.Spec.HoldUntil = 3, nil
 			}

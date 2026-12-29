@@ -121,10 +121,12 @@ type MinecraftBackupSpec struct {
 	// holdUntil asks the operator to keep a completed backup until this time,
 	// even past status.expirationTime, for example while something still
 	// restores from it. A hold lasts at most seven days longer than
-	// expirationTime. It takes effect once status.heldUntil is set while
-	// status.observedGeneration equals metadata.generation. It does not
-	// prevent deleting the backup or its namespace. RFC 3339 in UTC or with an
-	// offset, with an upper-case T and Z, as typed clients require.
+	// expirationTime was when the operator confirmed it; a retention of the
+	// class shortened later doesn't shorten it. It takes effect once
+	// status.heldUntil is set while status.observedGeneration equals
+	// metadata.generation. It does not prevent deleting the backup or its
+	// namespace. RFC 3339 in UTC or with an offset, with an upper-case T and Z,
+	// as typed clients require.
 	// +optional
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Format=date-time

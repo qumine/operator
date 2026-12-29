@@ -85,14 +85,21 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 const maxHold = 7 * 24 * time.Hour
 
 // HeldUntil is how long b, which expires at exp, is held at now for
-// spec.holdUntil, or nil if it isn't.
+// spec.holdUntil, or nil if it isn't. Only spec.holdUntil shortens a hold that
+// status.heldUntil confirms.
 func HeldUntil(b *v1alpha1.MinecraftBackup, exp *metav1.Time, now time.Time) *metav1.Time {
 	if b.Spec.HoldUntil == nil || b.Status.Phase != v1alpha1.OperationCompleted {
 		return nil
 	}
 	until := b.Spec.HoldUntil.Time
 	if exp != nil {
-		if most := exp.Add(maxHold); most.Before(until) {
+		most := exp.Add(maxHold)
+		// A hold once confirmed isn't shortened by an expiry that moved since, as
+		// after a change of the class.
+		if c := b.Status.HeldUntil; c != nil && c.After(most) {
+			most = c.Time
+		}
+		if most.Before(until) {
 			until = most
 		}
 	}
