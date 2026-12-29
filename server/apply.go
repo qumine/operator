@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -19,6 +20,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/util/csaupgrade"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -52,22 +56,23 @@ func (r *Reconciler) send(ctx context.Context, obj client.Object) (appliedObject
 }
 
 // matches reports that live still is what the apply answered. The gateway
-// writes its activity to a route's status, which changes the resourceVersion
-// but not the generation. Labels and ownership are outside the spec, so check
-// them separately before skipping a write.
+// writes its activity to a route's status, and Kubernetes the Pod's progress to
+// a StatefulSet's, which changes the resourceVersion but not the generation.
+// Labels and ownership are outside the spec, so check them separately before
+// skipping a write.
 func (a appliedObject) matches(live, desired client.Object) bool {
 	if live.GetResourceVersion() == a.resourceVersion {
 		return true
 	}
-	if _, route := desired.(*gatewayv1alpha1.MinecraftRoute); !route || live.GetUID() != a.uid || live.GetGeneration() != a.generation {
+	switch desired.(type) {
+	case *gatewayv1alpha1.MinecraftRoute, *appsv1.StatefulSet:
+	default:
 		return false
 	}
-	for k, want := range desired.GetLabels() {
-		if got, ok := live.GetLabels()[k]; !ok || got != want {
-			return false
-		}
+	if live.GetUID() != a.uid || live.GetGeneration() != a.generation {
+		return false
 	}
-	return equality.Semantic.DeepEqual(live.GetOwnerReferences(), desired.GetOwnerReferences())
+	return containsAll(live.GetLabels(), desired.GetLabels()) && equality.Semantic.DeepEqual(live.GetOwnerReferences(), desired.GetOwnerReferences())
 }
 
 // ensure skips an unchanged apply only while the cache confirms its revision.
@@ -95,12 +100,13 @@ func (r *Reconciler) ensureVersion(ctx context.Context, srv *v1alpha1.MinecraftS
 }
 
 // digest identifies what an apply of obj sends, without the resourceVersion
-// that only makes it conditional.
+// and UID that only make it conditional.
 func digest(obj any) ([sha256.Size]byte, error) {
-	if o, ok := obj.(metav1.Object); ok && o.GetResourceVersion() != "" {
-		rv := o.GetResourceVersion()
+	if o, ok := obj.(metav1.Object); ok {
+		rv, uid := o.GetResourceVersion(), o.GetUID()
 		o.SetResourceVersion("")
-		defer o.SetResourceVersion(rv)
+		o.SetUID("")
+		defer func() { o.SetResourceVersion(rv); o.SetUID(uid) }()
 	}
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode(obj); err != nil {
@@ -152,8 +158,9 @@ const stateFieldOwner = "qumine-operator-state"
 
 // applyRunState with a resourceVersion fails on a stale read instead of
 // reverting newer state. Like ensure, it sends nothing when it applied the
-// same state last and resourceVersion is the one that apply answered.
-func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftServer, replicas int32, annotations map[string]string, resourceVersion string) error {
+// same state last and resourceVersion is the one that apply answered, or live,
+// at that version, still has the state.
+func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftServer, live *appsv1.StatefulSet, replicas int32, annotations map[string]string, resourceVersion string) error {
 	// The server UID already scopes the cache. Only replicas and run
 	// annotations can vary within it.
 	const key = "StatefulSet run state"
@@ -164,8 +171,14 @@ func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftS
 	if err != nil {
 		return err
 	}
-	if resourceVersion != "" && r.lastApplied(srv, key, sum).resourceVersion == resourceVersion {
-		return nil
+	if prev := r.lastApplied(srv, key, sum); resourceVersion != "" && prev.resourceVersion != "" {
+		if prev.resourceVersion == resourceVersion {
+			return nil
+		}
+		if live != nil && live.ResourceVersion == resourceVersion && live.UID == prev.uid && live.Generation == prev.generation &&
+			ptr.Deref(live.Spec.Replicas, 0) == replicas && containsAll(live.Annotations, annotations) {
+			return nil
+		}
 	}
 	ann := make(map[string]any, len(annotations))
 	for k, v := range annotations {
@@ -178,8 +191,17 @@ func (r *Reconciler) applyRunState(ctx context.Context, srv *v1alpha1.MinecraftS
 	}}
 	u.SetResourceVersion(resourceVersion)
 	err = r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(stateFieldOwner), client.ForceOwnership)
-	r.recordApply(srv, key, sum, appliedObject{resourceVersion: u.GetResourceVersion()}, err)
+	r.recordApply(srv, key, sum, appliedObject{resourceVersion: u.GetResourceVersion(), uid: u.GetUID(), generation: u.GetGeneration()}, err)
 	return err
+}
+
+func containsAll(m, want map[string]string) bool {
+	for k, v := range want {
+		if got, ok := m[k]; !ok || got != v {
+			return false
+		}
+	}
+	return true
 }
 
 func stsAnnotations(gen int64, class *v1alpha1.AppliedClassStatus) (map[string]string, error) {
@@ -222,18 +244,11 @@ func (r *Reconciler) reconcileVolume(ctx context.Context, srv *v1alpha1.Minecraf
 	return nil
 }
 
-func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.MinecraftServer, obs *observed) error {
+func (r *Reconciler) reconcileSupporting(ctx context.Context, p *pass) error {
+	srv, obs := p.srv, p.obs
 	access, generation, err := r.accessConfigMap(ctx, srv)
 	if err != nil {
 		return err
-	}
-	if obs.svc == nil {
-		// A Service the server does not own (a user's, or another server's
-		// ports Service) is never taken over. The cache holds only Services
-		// with the operator's label, so ask the API server.
-		if obs.svc, obs.svcNameTaken, err = ownService(ctx, r.APIReader, srv, ServiceName(srv)); err != nil {
-			return err
-		}
 	}
 	svc := Service(srv, obs.class, obs.svc, false)
 	if obs.svc != nil && IsHeadless(obs.svc) != IsHeadless(svc) {
@@ -247,49 +262,61 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, srv *v1alpha1.Mine
 	if err := r.ensure(ctx, srv, access); err != nil {
 		return fmt.Errorf("applying access ConfigMap: %w", err)
 	}
-	if err := r.ensureToken(ctx, srv, obs.pod); err != nil {
+	if err := r.ensureToken(ctx, p); err != nil {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
-	if !obs.svcNameTaken {
-		if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return Service(srv, obs.class, obs.svc, true) }); err != nil {
-			return fmt.Errorf("applying the Service: %w", err)
-		}
+	if obs.svcNameTaken, err = r.ensureService(ctx, srv, obs.svc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
+		return Service(srv, obs.class, live, keepOnly)
+	}); err != nil {
+		return fmt.Errorf("applying the Service: %w", err)
 	}
 	obs.accessGeneration = generation
 	return r.reconcilePortsService(ctx, srv, obs)
 }
 
 // The manager never caches Secrets, so nothing shows a pass that the agent's
-// token was deleted or edited. It is applied again by the first pass after
-// one of these, instead of by each of the passes that follow a change within
-// seconds. A ready Pod mounted it, so only the operator's own access to the
-// agent waits for the repair.
+// token was deleted or edited, and a Pod that can't mount it brings no event
+// either. A start applies it, and until the server's process runs a pass looks
+// after it every tokenRepair. A process that runs has it mounted, so only the
+// operator's own access to the agent waits for the repair.
 const (
-	tokenRepair      = 10 * time.Second
-	tokenRepairReady = 5 * time.Minute
+	tokenRepair        = 10 * time.Second
+	tokenRepairRunning = 5 * time.Minute
 )
 
-func (r *Reconciler) ensureToken(ctx context.Context, srv *v1alpha1.MinecraftServer, pod *corev1.Pod) error {
-	secret := AgentTokenSecret(srv, r.Agents.Token(srv))
+func (r *Reconciler) ensureToken(ctx context.Context, p *pass) error {
+	secret := AgentTokenSecret(p.srv, r.Agents.Token(p.srv))
+	if r.oneByOne() {
+		return r.apply(ctx, secret)
+	}
 	key := "Secret/" + secret.Name
 	sum, err := digest(secret)
 	if err != nil {
 		return err
 	}
-	repair := tokenRepair
-	if workload.Ready(pod) {
-		repair = tokenRepairReady
+	starts := p.run.replicas > 0 && (p.obs.sts == nil || ptr.Deref(p.obs.sts.Spec.Replicas, 0) == 0)
+	repair, running := tokenRepair, workload.Started(p.obs.pod)
+	if running {
+		repair = tokenRepairRunning
 	}
-	if prev := r.lastApplied(srv, key, sum); !prev.at.IsZero() && time.Since(prev.at) < repair {
-		return nil
+	next := repair
+	if prev := r.lastApplied(p.srv, key, sum); !starts && !prev.at.IsZero() && time.Since(prev.at) < repair {
+		next -= time.Since(prev.at)
+	} else {
+		sent, err := r.send(ctx, secret)
+		sent.at = time.Now()
+		r.recordApply(p.srv, key, sum, sent, err)
+		if err != nil {
+			return err
+		}
 	}
-	sent, err := r.send(ctx, secret)
-	sent.at = time.Now()
-	r.recordApply(srv, key, sum, sent, err)
-	return err
+	if p.run.replicas > 0 && !running {
+		p.run.after(next)
+	}
+	return nil
 }
 
 // reconcilePortsService applies the Service that publishes spec.ports
@@ -308,16 +335,11 @@ func (r *Reconciler) reconcilePortsService(ctx context.Context, srv *v1alpha1.Mi
 		obs.portsSvc = nil
 		return nil
 	}
-	if obs.portsSvc == nil {
-		// Like the server's own Service. Another server can be named
-		// <server>-ports.
-		var err error
-		if obs.portsSvc, obs.portsNameTaken, err = ownService(ctx, r.APIReader, srv, svc.Name); err != nil || obs.portsNameTaken {
-			return err
-		}
-		svc = PortsService(srv, obs.class, obs.portsSvc, false)
-	}
-	if err := r.ensureService(ctx, srv, svc, func() *corev1.Service { return PortsService(srv, obs.class, obs.portsSvc, true) }); err != nil {
+	// Another server can be named <server>-ports.
+	var err error
+	if obs.portsNameTaken, err = r.ensureService(ctx, srv, obs.portsSvc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
+		return PortsService(srv, obs.class, live, keepOnly)
+	}); err != nil {
 		return fmt.Errorf("applying the ports Service: %w", err)
 	}
 	return nil
@@ -327,27 +349,123 @@ func (r *Reconciler) reconcilePortsService(ctx context.Context, srv *v1alpha1.Mi
 // while it asks for new node ports (one is taken, or outside the cluster's
 // range), applies keepOnly instead: the cluster then allocates them, and
 // later passes keep what it allocated.
-func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftServer, svc *corev1.Service, keepOnly func() *corev1.Service) error {
-	err := r.ensure(ctx, srv, svc)
-	if !apierrors.IsInvalid(err) {
+func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftServer, live *corev1.Service,
+	build func(live *corev1.Service, keepOnly bool) *corev1.Service) (taken bool, err error) {
+	send := func(keepOnly bool) error {
+		if live == nil {
+			if live, taken, err = r.createOwned(ctx, srv, build(nil, keepOnly)); err != nil || live == nil {
+				return err
+			}
+		}
+		if err := r.ownByApply(ctx, live); err != nil {
+			return err
+		}
+		svc := build(live, keepOnly)
+		svc.UID = live.UID
+		return r.ensure(ctx, srv, svc)
+	}
+	err = send(false)
+	if !apierrors.IsInvalid(err) || equality.Semantic.DeepEqual(build(live, true).Spec.Ports, build(live, false).Spec.Ports) {
+		return taken, err
+	}
+	err = send(true)
+	return taken, err
+}
+
+// cacheLag is how long a Service the operator just created may be missing from
+// its cache before it counts as deleted.
+const cacheLag = 5 * time.Second
+
+// createOwned creates svc. Another server or a user can have a Service of the
+// name, which an apply would take over, and only one of two servers can create
+// it. taken reports that another has it, and live is the server's own one, if
+// that exists though the cache did not show it.
+func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftServer, svc *corev1.Service) (live *corev1.Service, taken bool, err error) {
+	sum, err := digest(svc)
+	if err != nil {
+		return nil, false, err
+	}
+	key := "Service/" + svc.Name
+	if prev := r.lastApplied(srv, key, sum); !prev.at.IsZero() && time.Since(prev.at) < cacheLag {
+		return nil, false, nil
+	}
+	err = r.Create(ctx, svc, client.FieldOwner(fieldOwner))
+	if apierrors.IsAlreadyExists(err) {
+		live, taken, err = ownService(ctx, r.APIReader, srv, svc.Name)
+		if err == nil && live == nil && !taken {
+			err = apierrors.NewConflict(corev1.Resource("services"), svc.Name, errors.New("it was deleted meanwhile"))
+		}
+		return live, taken, err
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if err := r.ownByApply(ctx, svc); err != nil {
+		return nil, false, err
+	}
+	r.recordApply(srv, key, sum, appliedObject{resourceVersion: svc.ResourceVersion, uid: svc.UID, generation: svc.Generation, at: time.Now()}, nil)
+	return nil, false, nil
+}
+
+// ownByApply hands what a create wrote to live to the operator's applies, so
+// that a later one, also an older operator's, removes what it leaves out.
+func (r *Reconciler) ownByApply(ctx context.Context, live client.Object) error {
+	patch, err := csaupgrade.UpgradeManagedFieldsPatch(live, sets.New(fieldOwner), fieldOwner)
+	if err != nil || patch == nil {
 		return err
 	}
-	fallback := keepOnly()
-	if equality.Semantic.DeepEqual(fallback.Spec.Ports, svc.Spec.Ports) {
-		return err
-	}
-	return r.ensure(ctx, srv, fallback)
+	return r.Patch(ctx, live, client.RawPatch(types.JSONPatchType, patch))
 }
 
 func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) error {
 	for _, policy := range []*networkingv1.NetworkPolicy{
 		NetworkPolicy(srv, class, r.Network), JobNetworkPolicy(srv, r.Network), FilesNetworkPolicy(srv, r.Network),
 	} {
-		if err := r.ensure(ctx, srv, policy); err != nil {
+		if err := r.ensurePolicy(ctx, srv, policy); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ensurePolicy applies policy under its own name (PolicyName), or under the
+// name older operators gave it while the server has that one: server fox's
+// fox-jobs is also the name of server fox-jobs' policy.
+func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, policy *networkingv1.NetworkPolicy) error {
+	own := client.ObjectKeyFromObject(policy)
+	older := types.NamespacedName{Namespace: srv.Namespace, Name: olderPolicyName(srv, policy.Labels[kube.LabelComponent])}
+	live, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, older)
+	if err != nil {
+		return err
+	}
+	if live == nil || !metav1.IsControlledBy(live, srv) {
+		return r.ensure(ctx, srv, policy)
+	}
+	policy.Name, policy.UID = older.Name, live.UID
+	if err := r.ensure(ctx, srv, policy); err != nil {
+		return err
+	}
+	// Left when an older operator ran in between.
+	if extra, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, own); err != nil || extra == nil {
+		return err
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{Namespace: own.Namespace, Name: own.Name}))
+}
+
+// HeldFor reports whether srv is held for the restore, as recorded on the
+// policy of its Jobs.
+func HeldFor(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, restore types.UID) (bool, error) {
+	for _, name := range []string{olderPolicyName(srv, "job"), PolicyName(srv, "job")} {
+		np := &networkingv1.NetworkPolicy{}
+		found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: name}, np)
+		if err != nil {
+			return false, err
+		}
+		if found && metav1.IsControlledBy(np, srv) && np.Annotations[queue.AnnotationRestoreHold] == string(restore) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // applyJobPolicy applies the NetworkPolicy of the server's Jobs on the
@@ -358,7 +476,7 @@ func (r *Reconciler) applyJobPolicy(ctx context.Context, srv *v1alpha1.Minecraft
 	if restore != "" {
 		np.Annotations = map[string]string{queue.AnnotationRestoreHold: restore}
 	}
-	if err := r.ensure(ctx, srv, np); err != nil {
+	if err := r.ensurePolicy(ctx, srv, np); err != nil {
 		return fmt.Errorf("applying the Jobs' NetworkPolicy: %w", err)
 	}
 	return nil
@@ -442,28 +560,29 @@ func (r *Reconciler) trackWorld(ctx context.Context, obs *observed, target *reso
 // and reports why. Other errors are returned, so a transient one never
 // changes the applied configuration (and restarts the server).
 func (r *Reconciler) ensurePullSecret(ctx context.Context, srv *v1alpha1.MinecraftServer, catalog *v1alpha1.MinecraftRuntimeCatalog) (string, error) {
-	ref := catalog.Spec.ImagePullSecretRef
-	var src corev1.Secret
-	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: r.OperatorNamespace, Name: string(ref.Name)}, &src)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		logf.FromContext(ctx).Info("the catalog's image pull secret does not exist", "catalog", catalog.Name, "secret", ref.Name)
-		return "", nil
-	}
-	name := sandbox.PullSecretName(catalog)
-	dst := &corev1.Secret{
-		APIVersion: "v1", Kind: "Secret",
-		Name: name, Namespace: srv.Namespace,
-		Labels: map[string]string{kube.LabelManagedBy: kube.ManagedBy, kube.LabelComponent: "pull-secret"},
-		Type:   corev1.SecretTypeDockerConfigJson,
-		Data:   map[string][]byte{corev1.DockerConfigJsonKey: src.Data[corev1.DockerConfigJsonKey]},
-	}
-	if err := r.apply(ctx, dst); err != nil {
-		return "", fmt.Errorf("copying the catalog's image pull secret: %w", err)
-	}
-	return name, nil
+	ref, name := catalog.Spec.ImagePullSecretRef, sandbox.PullSecretName(catalog)
+	return r.copies.make(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: name}, func() (string, error) {
+		var src corev1.Secret
+		found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: r.OperatorNamespace, Name: string(ref.Name)}, &src)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			logf.FromContext(ctx).Info("the catalog's image pull secret does not exist", "catalog", catalog.Name, "secret", ref.Name)
+			return "", nil
+		}
+		dst := &corev1.Secret{
+			APIVersion: "v1", Kind: "Secret",
+			Name: name, Namespace: srv.Namespace,
+			Labels: map[string]string{kube.LabelManagedBy: kube.ManagedBy, kube.LabelComponent: "pull-secret"},
+			Type:   corev1.SecretTypeDockerConfigJson,
+			Data:   map[string][]byte{corev1.DockerConfigJsonKey: src.Data[corev1.DockerConfigJsonKey]},
+		}
+		if err := r.apply(ctx, dst); err != nil {
+			return "", fmt.Errorf("copying the catalog's image pull secret: %w", err)
+		}
+		return name, nil
+	})
 }
 
 // ensureCABundle copies the operator's CA bundle into the server's
@@ -472,25 +591,27 @@ func (r *Reconciler) ensureCABundle(ctx context.Context, srv *v1alpha1.Minecraft
 	if r.CABundle == "" {
 		return "", nil
 	}
-	var src corev1.ConfigMap
-	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: r.OperatorNamespace, Name: r.CABundle}, &src)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		logf.FromContext(ctx).Info("the CA bundle does not exist", "configMap", r.CABundle)
-		return "", nil
-	}
-	dst := &corev1.ConfigMap{
-		APIVersion: "v1", Kind: "ConfigMap",
-		Name: sandbox.CABundleName, Namespace: srv.Namespace,
-		Labels: map[string]string{kube.LabelManagedBy: kube.ManagedBy, kube.LabelComponent: "ca-bundle"},
-		Data:   map[string]string{"ca.crt": src.Data["ca.crt"]},
-	}
-	if err := r.ensure(ctx, srv, dst); err != nil {
-		return "", fmt.Errorf("copying the CA bundle: %w", err)
-	}
-	return sandbox.CABundleName, nil
+	return r.copies.make(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: sandbox.CABundleName}, func() (string, error) {
+		var src corev1.ConfigMap
+		found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: r.OperatorNamespace, Name: r.CABundle}, &src)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			logf.FromContext(ctx).Info("the CA bundle does not exist", "configMap", r.CABundle)
+			return "", nil
+		}
+		dst := &corev1.ConfigMap{
+			APIVersion: "v1", Kind: "ConfigMap",
+			Name: sandbox.CABundleName, Namespace: srv.Namespace,
+			Labels: map[string]string{kube.LabelManagedBy: kube.ManagedBy, kube.LabelComponent: "ca-bundle"},
+			Data:   map[string]string{"ca.crt": src.Data["ca.crt"]},
+		}
+		if err := r.ensure(ctx, srv, dst); err != nil {
+			return "", fmt.Errorf("copying the CA bundle: %w", err)
+		}
+		return sandbox.CABundleName, nil
+	})
 }
 
 const filesPodIdle = 10 * time.Minute

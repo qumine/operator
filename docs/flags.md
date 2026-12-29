@@ -23,11 +23,23 @@ Download URLs are HTTP(S) base URLs without credentials, queries or fragments. S
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--server-workers` | 16 | How many MinecraftServers are reconciled at once. A pass mostly waits for the API server, so this is also about how many requests are open at once. One server is never reconciled twice at the same time. |
+| `--server-workers` | 4 | How many MinecraftServers are reconciled at once, at most. Operator uses fewer [while the API server is slow](#slow-api-server). One server is never reconciled twice at the same time. 1 is the [way back](#one-server-at-a-time). |
 | `--kube-api-qps` | 0 | Requests per second to the Kubernetes API on average, for all controllers and the proxy together. 0 sets no limit and leaves it to the API server's [priority and fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/). Leader election is never limited. |
 | `--kube-api-burst` | 0 | Requests that may exceed `--kube-api-qps` for a moment. 0 means twice `--kube-api-qps`. |
 
-The defaults suit several hundred servers. Raise the workers only while [the queue is waiting](monitoring.md#check-that-the-controller-keeps-up). A limit on requests delays starts and stops too, so set one only to protect an API server that others share. In Helm, set these through `extraArgs`.
+The defaults suit several hundred servers and a small control plane. Raise the workers only while [the queue is waiting](monitoring.md#check-that-the-controller-keeps-up) and the API server has CPU to spare. A limit on requests delays starts and stops too, so set one only to protect an API server that others share. In Helm, set these through `extraArgs`.
+
+### Slow API server
+
+More requests at once make a busy API server slower for everyone, so Operator adapts. It starts with 2 servers at once and measures how long its writes take. When half of them take 120 ms or more, two take a second, or the API server refuses or does not answer any request, it halves the number, down to one. While writes take less than 60 ms, it adds one each second, up to `--server-workers`. What someone asked for still goes first. The metric `qumine_operator_paced_workers` shows the current number, and the log says when it slows down.
+
+### One server at a time
+
+`--server-workers=1` reconciles as Operator 0.13 did: one server after the other, in the queue's own order without precedence for requests, and the agent's token applied in every pass. There is nothing left to slow down. These stay, as they don't depend on the number of workers:
+
+- Services and NetworkPolicies are never taken over from another server, and new servers' policies carry a part of the UID in their name.
+- Copies of the CA bundle and registry Secrets are made one after the other per namespace.
+- Leader election has its own client, and `--kube-api-qps` applies if you set it.
 
 ## Networking and identity
 

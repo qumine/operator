@@ -55,7 +55,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1alpha1.MinecraftServer{}).
 		// Beside For, which enqueues every change: this only raises the
 		// priority of what someone waits for.
-		Watches(&v1alpha1.MinecraftServer{}, urgent(serverRequested)).
+		Watches(&v1alpha1.MinecraftServer{}, r.urgent(serverRequested)).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&batchv1.Job{}).
 		Owns(&corev1.ConfigMap{}).
@@ -70,15 +70,32 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.MinecraftRuntimeCatalog{}, handler.EnqueueRequestsFromMapFunc(r.serversOfCatalog)).
 		WatchesRawSource(source.Channel(r.poller.changed, &handler.EnqueueRequestForObject{})).
 		Named("minecraftserver").
-		// A pass mostly waits for the API server. The queue never hands one
-		// server to two workers, and what servers share is locked (memory,
-		// poller) or guarded by the API server (owner references).
-		WithOptions(ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}).
+		WithOptions(r.options()).
 		Complete(r)
 }
 
-// DefaultWorkers is how many servers are reconciled at once by default.
-const DefaultWorkers = 16
+// options: a pass mostly waits for the API server. The queue never hands one
+// server to two workers. What servers share is locked (memory, poller, copies)
+// or never taken from its owner (createOwned, ensurePolicy).
+func (r *Reconciler) options() ctrlcontroller.Options {
+	o := ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}
+	if !r.oneByOne() {
+		o.NewQueue = func(name string, limiter workqueue.TypedRateLimiter[reconcile.Request]) workqueue.TypedRateLimitingInterface[reconcile.Request] {
+			return newFairQueue(name, limiter, cmp.Or(r.Pace, NewPace(r.Workers)))
+		}
+	}
+	return o
+}
+
+// oneByOne is the way back to how the operator worked before it had several
+// workers: servers one after the other, in the order the queue has them, and
+// a pass that applies the agent's token each time and never waits for its own
+// last status write.
+func (r *Reconciler) oneByOne() bool { return r.Workers == 1 }
+
+// DefaultWorkers is how many servers are reconciled at once by default. A pass
+// keeps an API server with a single CPU core busy for a good part of its time.
+const DefaultWorkers = 4
 
 const (
 	// urgentPriority puts a request someone waits for before the passes that
@@ -86,16 +103,23 @@ const (
 	// a sleeping server queues last: the queue keeps the place of a server
 	// that has a later pass scheduled, which only running ones do.
 	urgentPriority = 10
-	// urgentStep is the longest wait between the steps of one request, such
-	// as a drain, that keeps its priority. Longer waits are periodic.
-	urgentStep = 5 * time.Second
+	// urgentRepeats is how often in a row the next pass of a request, after a
+	// conflict or a step of a drain, keeps its priority.
+	urgentRepeats = 3
 )
 
 // urgent enqueues the server of the same name first when requested reports
 // that the update asks something of it.
-func urgent(requested func(old, next client.Object) bool) handler.EventHandler {
-	return handler.Funcs{UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-		if !requested(e.ObjectOld, e.ObjectNew) {
+func (r *Reconciler) urgent(requested func(old, next client.Object) bool) handler.EventHandler {
+	return handler.Funcs{CreateFunc: func(_ context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+		// A new server has nothing to gather (fairQueue).
+		if pq, ok := q.(priorityqueue.PriorityQueue[reconcile.Request]); ok && !r.oneByOne() && !e.IsInInitialList {
+			if _, server := e.Object.(*v1alpha1.MinecraftServer); server {
+				pq.AddWithOpts(priorityqueue.AddOpts{Priority: new(0)}, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(e.Object)})
+			}
+		}
+	}, UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+		if r.oneByOne() || !requested(e.ObjectOld, e.ObjectNew) {
 			return
 		}
 		name := e.ObjectNew.GetName()
@@ -138,7 +162,7 @@ func (r *Reconciler) watchGateway(mgr ctrl.Manager, controller *builder.Builder)
 		return fmt.Errorf("discovering MinecraftRoute: %w", err)
 	}
 	controller.Owns(&gatewayv1alpha1.MinecraftRoute{}).
-		Watches(&gatewayv1alpha1.MinecraftRoute{}, urgent(joinCounted))
+		Watches(&gatewayv1alpha1.MinecraftRoute{}, r.urgent(joinCounted))
 	gateway := schema.GroupVersion(gwapiv1.GroupVersion).WithKind("Gateway")
 	if _, err := mgr.GetRESTMapper().RESTMapping(gateway.GroupKind(), gateway.Version); meta.IsNoMatchError(err) {
 		return nil

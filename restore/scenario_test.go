@@ -9,7 +9,6 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
@@ -61,9 +60,8 @@ func TestBlockedServerIsHeldForARestore(t *testing.T) {
 	c.MustCreate(rs)
 	c.Settle()
 	c.Read(rs)
-	np := &networkingv1.NetworkPolicy{}
-	if !c.Exists(optest.Key("seeding-jobs"), np) || np.Annotations[queue.AnnotationRestoreHold] != string(rs.UID) {
-		t.Fatalf("the restore does not run under the hold: Jobs' NetworkPolicy %v", np.Annotations)
+	if held, err := server.HeldFor(t.Context(), c, c.Server("seeding"), rs.UID); err != nil || !held {
+		t.Fatalf("the restore does not run under the hold: %v", err)
 	}
 	if !c.Exists(optest.Key(JobName(rs)), &batchv1.Job{}) {
 		t.Fatal("the restore Job does not run under the hold")

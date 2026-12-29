@@ -12,9 +12,9 @@
 
 ### Order and concurrency
 
-Several servers are reconciled at once, 16 [by default](flags.md#load-and-concurrency), and up to 4 backups. Restores, locations and classes are reconciled one at a time. One object never has two passes at once. The backups and restores of a server also [run one at a time](maintainers/transactions.md#queue-and-lease), whatever else happens.
+Several servers are reconciled at once, up to 4 [by default](flags.md#load-and-concurrency) and fewer while the API server is slow, and up to 4 backups. Restores, locations and classes are reconciled one at a time. One object never has two passes at once. The backups and restores of a server also [run one at a time](maintainers/transactions.md#queue-and-lease), whatever else happens.
 
-A changed spec, a deletion and a join that wakes a server go before follow-up work, such as Pod events or a changed class. This decides only which server is next. Within a server, a start still waits for a restore or for the backup before an update.
+A changed spec, a deletion and a join that wakes a server go before follow-up work, such as Pod events or a changed class. What waited for more than 5 seconds gets every third turn. This decides only which server is next. Within a server, a start still waits for a restore or for the backup before an update.
 
 ### Controller identity
 
@@ -31,7 +31,7 @@ Reserve the `qumine-operator` ServiceAccount for the controller. The controller 
 | StatefulSet | `<server>` | Zero or one game Pod. Non-root with read-only root filesystem, dropped capabilities and no API token. |
 | Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#exposure-and-ports). |
 | Service | `<server>-ports` | [Published extra ports](updates.md#ports-and-plugin-settings) for a Gateway class. Removed when no longer needed. |
-| NetworkPolicies | `<server>`, `<server>-jobs`, `<server>-files` | Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
+| NetworkPolicies | `<server>-server-<UID>`, `<server>-job-<UID>`, `<server>-files-<UID>`, with the first 13 characters of the UID | Servers from before 0.14.0 keep `<server>`, `<server>-jobs` and `<server>-files`. Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
 | MinecraftRoute | `<server>` | Gateway exposure only. Tracks messages, drain, wake and activity. Uses the [appropriate listener parents](bedrock.md#publication-conditions) and optional [voice bridge](voice.md). |
 | Jobs | `qumine-backup-…`, `qumine-restore-…`, `qumine-verify-…` | Capture and restore use the server namespace and placement. Verification runs in the operator namespace with the operator image. |
 | Lease | `<server>-operation` | Reserves one operation by UID. Tracks snapshot save pause and resume. |

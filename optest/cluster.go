@@ -186,7 +186,7 @@ func applyNetworkPolicy(ctx context.Context, cl client.Client, obj runtime.Apply
 	if err != nil {
 		return err
 	}
-	answered(obj, cur.ResourceVersion)
+	answered(obj, cur)
 	return nil
 }
 
@@ -216,7 +216,7 @@ func (c *Cluster) applyRunState(ctx context.Context, cl client.Client, obj runti
 		return err
 	}
 	c.annotations[key] = slices.Collect(maps.Keys(u.GetAnnotations()))
-	answered(obj, sts.ResourceVersion)
+	answered(obj, sts)
 	return nil
 }
 
@@ -253,15 +253,21 @@ func stamped(ctx context.Context, cl client.Client, obj runtime.ApplyConfigurati
 	if err := cl.Update(ctx, after); err != nil {
 		return err
 	}
-	answered(obj, after.GetResourceVersion())
+	answered(obj, after)
 	return nil
 }
 
 // answered writes the resourceVersion an apply was answered with into
 // obj, as the client does.
-func answered(obj runtime.ApplyConfiguration, rv string) {
-	if o, ok := obj.(interface{ SetResourceVersion(string) }); ok {
-		o.SetResourceVersion(rv)
+func answered(obj runtime.ApplyConfiguration, now client.Object) {
+	if o, ok := obj.(interface {
+		SetResourceVersion(string)
+		SetUID(types.UID)
+		SetGeneration(int64)
+	}); ok {
+		o.SetResourceVersion(now.GetResourceVersion())
+		o.SetUID(now.GetUID())
+		o.SetGeneration(now.GetGeneration())
 	}
 }
 

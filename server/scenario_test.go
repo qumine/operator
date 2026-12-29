@@ -327,7 +327,7 @@ func TestBootstrapRestoreRunsUnderTheJobPolicy(t *testing.T) {
 	if !c.Exists(optest.Key("seeded-bootstrap"), &v1alpha1.MinecraftRestore{}) {
 		t.Fatal("the bootstrap restore does not exist")
 	}
-	if !c.Exists(optest.Key("seeded-jobs"), &networkingv1.NetworkPolicy{}) {
+	if !c.Exists(optest.Key(PolicyName(c.Server("seeded"), "job")), &networkingv1.NetworkPolicy{}) {
 		t.Error("the bootstrap restore runs without the Jobs' NetworkPolicy")
 	}
 }

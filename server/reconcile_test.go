@@ -327,7 +327,7 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
 				t.Fatal(err)
 			}
-			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: JobNetworkPolicyName(srv)}
+			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: PolicyName(srv, "job")}
 			if c.Read(jobs); jobs.Annotations[queue.AnnotationRestoreHold] != string(restore.UID) {
 				t.Errorf("the restore's hold was not recorded: %v", jobs.Annotations)
 			}
