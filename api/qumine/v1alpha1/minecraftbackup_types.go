@@ -252,7 +252,8 @@ type BackupObjectStatus struct {
 
 	// captured is the archive that the server's agent or the backup Job says it
 	// uploaded, recorded before the upload was completed. The backup completes
-	// only if the verified archive is the same.
+	// only if the verified archive is the same. It is gone once the backup is
+	// completed.
 	// +optional
 	Captured *CapturedArchive `json:"captured,omitempty"`
 

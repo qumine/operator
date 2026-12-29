@@ -107,15 +107,23 @@ func TestVerifyRefusesADamagedArchive(t *testing.T) {
 	zw, _ := zstd.NewWriter(&plain)
 	_, _ = zw.Write(make([]byte, 700)) // ends within a tar block
 	_ = zw.Close()
-	var unended bytes.Buffer
-	zw, _ = zstd.NewWriter(&unended)
-	tw := tar.NewWriter(zw)
-	_ = tw.WriteHeader(&tar.Header{Name: "level.dat", Size: 5, Mode: 0o644})
-	_, _ = tw.Write([]byte("level"))
-	_ = errors.Join(tw.Flush(), zw.Close())
+	unended := func(file string, blocks int) string {
+		var b bytes.Buffer
+		zw, _ := zstd.NewWriter(&b)
+		tw := tar.NewWriter(zw)
+		_ = tw.WriteHeader(&tar.Header{Name: "level.dat", Size: int64(len(file)), Mode: 0o644})
+		_, _ = tw.Write([]byte(file))
+		_ = tw.Flush()
+		_, _ = zw.Write(make([]byte, blocks*512))
+		_ = zw.Close()
+		return b.String()
+	}
 	for name, body := range map[string]string{
-		"a tar that stops after a file": unended.String(),
-		"empty":                         "", "cut": data[:len(data)-3], "a flipped bit": data[:20] + string(data[20]^1) + data[21:],
+		"a tar that stops after a file":      unended("level", 0),
+		"one that stops after zeros":         unended(strings.Repeat("\x00", 4096), 0),
+		"one that stops after an empty file": unended("", 0),
+		"one with half of its end":           unended(strings.Repeat("\x00", 700), 1),
+		"empty":                              "", "cut": data[:len(data)-3], "a flipped bit": data[:20] + string(data[20]^1) + data[21:],
 		"no tar.zst": "world-data!", "something after it": data + "more", "a cut tar in a whole zstd": plain.String(),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -150,6 +158,12 @@ func TestVerify(t *testing.T) {
 			body: strings.NewReader(data)}, VerifyResult{Error: "the archive changed while it was verified"}},
 		{"fewer bytes than the archive had", &archives{stats: []objectstore.Object{{Size: staged.Size + 1, ETag: "e1"}}, body: strings.NewReader(data)},
 			VerifyResult{Error: "the archive changed while it was verified"}},
+	}
+	// Its last file ends with zeros, like many region files.
+	zeros := tarZst(t, map[string]string{"r.0.0.mca": strings.Repeat("\x00", 4096)})
+	whole := &archives{stats: []objectstore.Object{{Size: int64(len(zeros)), ETag: "e1"}}, body: strings.NewReader(zeros)}
+	if got := Verify(t.Context(), whole, "staging/archive"); got.Error != "" {
+		t.Errorf("a whole archive that ends with zeros: %s", got.Error)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -117,6 +117,10 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 	b.Status.ObservedGeneration = b.Generation
 	b.Status.SizeBytes = res.SizeBytes
 	b.Status.ObjectStore.Checksum = v1alpha1.Checksum(checksum)
+	// The evidence has done its work. The API never lets objectStore change
+	// after this, and an operator that doesn't know the field drops it with
+	// each status write, so after a downgrade it could write none.
+	b.Status.ObjectStore.Captured = nil
 	if b.Status.ExpirationTime, err = r.expiration(ctx, b); err != nil {
 		return ctrl.Result{}, err
 	}

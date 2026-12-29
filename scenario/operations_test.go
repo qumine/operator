@@ -152,6 +152,11 @@ func TestBackupOfRunningServer(t *testing.T) {
 		!strings.HasPrefix(string(b.Status.ObjectStore.Checksum), "sha256:") || b.Status.SizeBytes != 11 || b.Status.Runtime == nil {
 		t.Errorf("backup status = %+v", b.Status)
 	}
+	// What a completed backup has here can't change, and an operator from
+	// before the field would drop it with every status write.
+	if b.Status.ObjectStore.Captured != nil {
+		t.Errorf("captured = %+v after the backup completed, which no older operator could write again", b.Status.ObjectStore.Captured)
+	}
 	final := b.Status.ObjectStore.Key
 	if want := fmt.Sprintf("games/%s/%s", srv.UID, b.UID); final != want {
 		t.Errorf("final key = %q, want %q", final, want)
