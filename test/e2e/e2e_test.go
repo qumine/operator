@@ -141,7 +141,7 @@ func TestWorld(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
-			t.Logf("last server log:\n%s", c.logs(world, "--tail=60"))
+			t.Logf("last server log:\n%s", c.logs("--tail=60"))
 		}
 	})
 	var firstPod corev1.Pod
@@ -168,7 +168,7 @@ func TestWorld(t *testing.T) {
 	})
 
 	step("a live backup completes", func(c *cluster) {
-		c.mark(world, "saved")
+		c.mark("saved")
 		c.create(backup)
 		c.waitFor(10*time.Minute, "backup", func() (bool, string) {
 			c.get(backup.Name, backup, gamesNS)
@@ -180,7 +180,7 @@ func TestWorld(t *testing.T) {
 		if backup.Status.CapturedBy != v1alpha1.BackupCapturedByAgent {
 			c.t.Errorf("captured by %s, want the running agent", backup.Status.CapturedBy)
 		}
-		c.mark(world, "after-backup")
+		c.mark("after-backup")
 	})
 
 	step("a silent Bedrock Gateway keeps the world awake", func(c *cluster) {
@@ -229,7 +229,7 @@ func TestWorld(t *testing.T) {
 		if got := c.applied(world).Server.WorldPolicy; got != runtimev1.WorldPolicyRequireExisting {
 			c.t.Errorf("worldPolicy after the first boot = %q", got)
 		}
-		c.expectMark(world, "after-backup")
+		c.expectMark("after-backup")
 	})
 
 	step("a missing world is refused", func(c *cluster) {
@@ -238,7 +238,7 @@ func TestWorld(t *testing.T) {
 		c.onVolume("wipe", "rm -rf /data/world && test ! -e /data/world")
 		c.setRunStrategy(v1alpha1.RunAlways)
 		c.waitFor(5*time.Minute, "refusal in the log", func() (bool, string) {
-			out := c.logs(world) + c.logs(world, "--previous")
+			out := c.logs() + c.logs("--previous")
 			return strings.Contains(out, "worldPolicy RequireExisting: missing world/level.dat"), out
 		})
 		if s := c.server(world).Status; s.Phase == v1alpha1.ServerRunning {
@@ -266,7 +266,7 @@ func TestWorld(t *testing.T) {
 		if got := c.applied(world).Server.WorldPolicy; got != runtimev1.WorldPolicyRequireExisting {
 			c.t.Errorf("a restored world starts with worldPolicy %q", got)
 		}
-		c.expectMark(world, "saved")
+		c.expectMark("saved")
 	})
 }
 

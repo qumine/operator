@@ -242,8 +242,8 @@ func (c *cluster) console(name, command string) {
 	}
 }
 
-func (c *cluster) logs(name string, args ...string) string {
-	out, _ := exec.CommandContext(c.t.Context(), "kubectl", append([]string{"-n", gamesNS, "logs", name + "-0", "-c", "server"}, args...)...).CombinedOutput()
+func (c *cluster) logs(args ...string) string {
+	out, _ := exec.CommandContext(c.t.Context(), "kubectl", append([]string{"-n", gamesNS, "logs", world + "-0", "-c", "server"}, args...)...).CombinedOutput()
 	return string(out)
 }
 
@@ -255,19 +255,19 @@ func (c *cluster) exec(name, command string) (string, error) {
 
 // Command storage is saved with the world, so a marker shows which copy of
 // the world is loaded.
-func (c *cluster) mark(name, marker string) {
+func (c *cluster) mark(marker string) {
 	c.t.Helper()
-	c.console(name, fmt.Sprintf("data modify storage qumine:e2e marker set value %q", marker))
-	c.expectMark(name, marker)
+	c.console(world, fmt.Sprintf("data modify storage qumine:e2e marker set value %q", marker))
+	c.expectMark(marker)
 }
 
-func (c *cluster) expectMark(name, marker string) {
+func (c *cluster) expectMark(marker string) {
 	c.t.Helper()
 	since := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
-	c.console(name, "data get storage qumine:e2e marker")
+	c.console(world, "data get storage qumine:e2e marker")
 	want := fmt.Sprintf("qumine:e2e has the following contents: %q", marker)
 	c.waitFor(30*time.Second, "marker "+marker, func() (bool, string) {
-		out := c.logs(name, "--since-time="+since)
+		out := c.logs("--since-time=" + since)
 		return strings.Contains(out, want), out
 	})
 }
