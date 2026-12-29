@@ -187,16 +187,25 @@ type Software struct {
 	BuildSHA256 string `json:"buildSHA256,omitempty"`
 }
 
-// The pre-bundler Paper releases in the catalog cannot parse a PROXY
-// header. The agent and the route must agree on the very first byte.
-var legacyPaper = regexp.MustCompile(`^1\.([0-9]|1[0-7])(\.|$)`)
+// Paper and Purpur take a PROXY header since these builds for Minecraft
+// 1.18.2. The first ones that parsed it, Paper 344 and Purpur 1627, drop a
+// header without a player's address, as health checks send it. The agent and
+// the route must agree on the very first byte.
+var firstProxyBuilds = map[SoftwareType]int{SoftwarePaper: 360, SoftwarePurpur: 1630}
+
+var legacyPaper = regexp.MustCompile(`^1\.(([0-9]|1[0-7])(\.|$)|18(\.1)?$)`)
 
 // Pumpkin parses a PROXY header since its releases for Minecraft 26.4.
 var legacyPumpkin = regexp.MustCompile(`^(1|26\.[0-3])(\.|$)`)
 
+// SupportsProxyV2 reports whether the server can read a PROXY v2 header.
+// Without a build it is about the newest one, which a server gets by default.
 func (s Software) SupportsProxyV2() bool {
 	if s.Type == SoftwarePumpkin {
 		return !legacyPumpkin.MatchString(s.Version)
+	}
+	if build, err := strconv.Atoi(s.Build); err == nil && s.Version == "1.18.2" && build < firstProxyBuilds[s.Type] {
+		return false
 	}
 	return s.Type.PaperLike() && !legacyPaper.MatchString(s.Version)
 }

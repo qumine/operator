@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- Paper and Purpur 1.18 and 1.18.1 become ready behind a gateway with `proxyProtocol: V2`. They never supported the protocol, so the gateway now reaches them without it, as it does older versions.
+
 ## 0.12.1 · 2026-12-29
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.

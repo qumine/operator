@@ -163,6 +163,12 @@ func TestComputeSoftware(t *testing.T) {
 		}
 	})
 	t.Run("only Paper-like software gets the gateway's PROXY protocol", func(t *testing.T) {
+		// Paper took the header during 1.18.2.
+		for version, want := range map[string]runtimev1.ProxyProtocol{"1.17.1": runtimev1.ProxyProtocolNone, "1.18": runtimev1.ProxyProtocolNone, "1.18.1": runtimev1.ProxyProtocolNone, "1.18.2": runtimev1.ProxyProtocolV2} {
+			if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: version}); got != want {
+				t.Errorf("Paper %s: %s", version, got)
+			}
+		}
 		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}); got != runtimev1.ProxyProtocolNone {
 			t.Fatalf("legacy Paper cannot read a PROXY header: %s", got)
 		}
