@@ -4,8 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-- Paper and Purpur 1.18 and 1.18.1 become ready behind a gateway with `proxyProtocol: V2`. They never supported the protocol, so the gateway now reaches them without it, as it does older versions.
-- Forge for Minecraft 1.7.10 can run on Java 21 with the mod lwjgl3ify, as the GT New Horizons pack for Java 17 and newer needs. Set `spec.software.loaderVersion` to both versions, as in `10.13.4.1614+lwjgl3ify.3.1.0`. [Details](docs/software.md#forge-1710-on-java-21). It needs a Server release and catalog that support it. Other servers keep their image.
+- Forge for Minecraft 1.7.10 can run on Java 21 with the mod lwjgl3ify, as the GT New Horizons pack for Java 17 and newer needs. Set `spec.software.loaderVersion` to both versions, as in `10.13.4.1614+lwjgl3ify.3.1.0`. [Details](docs/software.md#forge-1710-on-java-21). It needs a catalog from Server v0.9.4 or later. **Go back to an older Operator only while no such server or backup exists:** it picks Java 8 for them, so they can neither start again nor be restored. Other servers keep their image.
+- Paper and Purpur 1.18 and 1.18.1, and 1.18.2 before Paper build 360 and Purpur build 1630, become ready behind a gateway with `proxyProtocol: V2`. They can't read the protocol, or not in health checks, so the gateway now reaches them without it, as it does older versions. The server then sees the gateway's address instead of the players', so don't ban or limit by address there. **Servers on these builds can restart with the update,** because their configuration changes. All others keep running.
 
 ## 0.12.1 · 2026-12-29
 

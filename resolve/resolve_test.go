@@ -165,12 +165,34 @@ func TestComputeSoftware(t *testing.T) {
 	t.Run("only Paper-like software gets the gateway's PROXY protocol", func(t *testing.T) {
 		// Paper took the header during 1.18.2.
 		for version, want := range map[string]runtimev1.ProxyProtocol{"1.17.1": runtimev1.ProxyProtocolNone, "1.18": runtimev1.ProxyProtocolNone, "1.18.1": runtimev1.ProxyProtocolNone, "1.18.2": runtimev1.ProxyProtocolV2} {
-			if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: version}); got != want {
+			if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: version}, ""); got != want {
 				t.Errorf("Paper %s: %s", version, got)
 			}
 		}
-		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}); got != runtimev1.ProxyProtocolNone {
+		if got := proxyProtocol(input().Class, runtimev1.Software{Type: runtimev1.SoftwarePaper, Version: "1.8.8"}, ""); got != runtimev1.ProxyProtocolNone {
 			t.Fatalf("legacy Paper cannot read a PROXY header: %s", got)
+		}
+		// The catalog's build counts when the server names none.
+		for _, c := range []struct {
+			software v1alpha1.SoftwareType
+			build    string
+			want     runtimev1.ProxyProtocol
+		}{
+			{v1alpha1.SoftwarePaper, "359", runtimev1.ProxyProtocolNone},
+			{v1alpha1.SoftwarePaper, "360", runtimev1.ProxyProtocolV2},
+			{v1alpha1.SoftwarePurpur, "1629", runtimev1.ProxyProtocolNone},
+			{v1alpha1.SoftwarePurpur, "1630", runtimev1.ProxyProtocolV2},
+		} {
+			in := input()
+			in.Server.Spec.Software = v1alpha1.Software{Type: c.software, Version: "1.18.2"}
+			in.Catalog.Spec.Images = append(in.Catalog.Spec.Images, v1alpha1.RuntimeImage{Type: c.software, Version: "1.18.2", Image: paperImage, DataVersion: 2975, Build: c.build})
+			r := Compute(in)
+			if r.Desired == nil {
+				t.Fatalf("%s build %s: %+v", c.software, c.build, r.Blocked)
+			}
+			if got := r.Desired.Server; got.ProxyProtocol != c.want || got.Software.Build != "" {
+				t.Errorf("%s build %s from the catalog: %s, software %+v", c.software, c.build, got.ProxyProtocol, got.Software)
+			}
 		}
 		for sw, want := range map[v1alpha1.SoftwareType]runtimev1.ProxyProtocol{
 			v1alpha1.SoftwarePaper: runtimev1.ProxyProtocolV2, v1alpha1.SoftwareFabric: runtimev1.ProxyProtocolNone,
@@ -574,7 +596,7 @@ func TestPumpkinNetworking(t *testing.T) {
 	in := input()
 	in.Server.Spec.Bedrock = &v1alpha1.Bedrock{}
 	for version, want := range map[string]runtimev1.ProxyProtocol{"26.3": runtimev1.ProxyProtocolNone, "26.4": runtimev1.ProxyProtocolV2, "26.10": runtimev1.ProxyProtocolV2} {
-		if got := proxyProtocol(in.Class, runtimev1.Software{Type: runtimev1.SoftwarePumpkin, Version: version}); got != want {
+		if got := proxyProtocol(in.Class, runtimev1.Software{Type: runtimev1.SoftwarePumpkin, Version: version}, ""); got != want {
 			t.Errorf("Pumpkin %s gets %s, want %s", version, got, want)
 		}
 	}
