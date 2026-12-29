@@ -4,7 +4,7 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
-- Paper and Purpur 1.18 and 1.18.1 become ready behind a gateway with `proxyProtocol: V2`. They never supported the protocol, so the gateway now reaches them without it, as it does older versions.
+- Paper and Purpur 1.18 and 1.18.1, and 1.18.2 before Paper build 360 and Purpur build 1630, become ready behind a gateway with `proxyProtocol: V2`. They can't read the protocol, or not in health checks, so the gateway now reaches them without it, as it does older versions. The server then sees the gateway's address instead of the players', so don't ban or limit by address there. **Servers on these builds can restart with the update,** because their configuration changes. All others keep running.
 
 ## 0.12.1 · 2026-12-29
 
