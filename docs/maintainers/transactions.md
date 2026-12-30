@@ -116,7 +116,7 @@ VolumeSnapshot locations take CSI snapshots.
 ### Retention and deletion
 
 - Pruning keeps `spec.backups.keep` scheduled backups.
-- `status.expirationTime` is the earliest of `retainUntil` and the class's retention for the trigger, with failed backups kept a week.
+- `status.expirationTime` is the earliest of `retainUntil` and the class's retention for the trigger, with failed backups kept a week. `spec.holdUntil` keeps a completed one up to seven days longer. `status.heldUntil` acknowledges it, and `expirationTime` stays. Expiry and pruning delete only the resourceVersion they read, so a hold that arrives meanwhile wins.
 - [Object store mechanics](object-store.md) covers deletion, the sweep and the upload origin.
 
 ## Restores

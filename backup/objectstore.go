@@ -115,7 +115,7 @@ func (r *Reconciler) runObjectStore(ctx context.Context, b *v1alpha1.MinecraftBa
 	b.Status.Phase = v1alpha1.OperationCompleted
 	b.Status.CompletionTime = new(metav1.Now())
 	b.Status.ObservedGeneration = b.Generation
-	b.Status.SizeBytes = res.SizeBytes
+	b.Status.UploadedBytes, b.Status.SizeBytes = 0, res.SizeBytes
 	b.Status.ObjectStore.Checksum = v1alpha1.Checksum(checksum)
 	// The evidence has done its work. The API never lets objectStore change
 	// after this, and an operator that doesn't know the field drops it with
@@ -301,6 +301,9 @@ func (r *Reconciler) captureThroughAgent(ctx context.Context, b *v1alpha1.Minecr
 		return nil, err
 	case op.Phase == agentv1.PhaseFailed:
 		return nil, r.failCapture(ctx, b, u, "the agent failed: "+op.Message)
+	case op.Phase == agentv1.PhaseRunning && op.SizeBytes != b.Status.UploadedBytes:
+		b.Status.UploadedBytes = op.SizeBytes
+		return nil, r.Status().Update(ctx, b)
 	}
 	if op.Phase != agentv1.PhaseSucceeded {
 		return nil, nil

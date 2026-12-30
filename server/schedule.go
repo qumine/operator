@@ -131,7 +131,12 @@ func (r *Reconciler) pruneScheduled(ctx context.Context, backups []v1alpha1.Mine
 			kept++
 			continue
 		}
-		if err := r.Delete(ctx, b); client.IgnoreNotFound(err) != nil {
+		// A held one goes later, and a hold the cache doesn't show yet makes the
+		// deletion conflict.
+		if h := b.Spec.HoldUntil; h != nil && h.After(time.Now()) {
+			continue
+		}
+		if err := r.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); client.IgnoreNotFound(err) != nil {
 			return degraded, err
 		}
 	}

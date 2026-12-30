@@ -31,4 +31,17 @@ The class sets how long other backups are kept:
 - `spec.backups.automaticBackupRetention` (default 168h) covers BeforeUpdate and BeforeRestore backups.
 - `spec.backups.finalBackupRetention` (default 720h) covers Final backups and caps every other backup once its server is deleted.
 
-Manual backups have no count limit. Failed backups normally expire after seven days. `spec.retainUntil` on a backup can shorten its retention. Check `status.expirationTime`, and keep independent copies outside the sweep. Large worlds may need a longer [live backup limit](backups.md#upload).
+Manual backups have no count limit. Failed backups normally expire after seven days. `spec.retainUntil` on a backup can shorten its retention. To keep a completed backup while something still needs it, set [`spec.holdUntil`](#hold-a-backup). Check `status.expirationTime`, and keep independent copies outside the sweep. Large worlds may need a longer [live backup limit](backups.md#upload).
+
+## Hold a backup
+
+A hold keeps a completed backup until `spec.holdUntil`, even if it would expire or be pruned before.
+
+```sh
+kubectl -n default patch minecraftbackup survival-before-update --type=merge \
+  -p '{"spec":{"holdUntil":"2027-01-31T12:00:00Z"}}'
+kubectl -n default get minecraftbackup survival-before-update \
+  -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.status.heldUntil}{"\n"}'
+```
+
+**The hold counts once `status.heldUntil` is set and both generations are equal.** Until then, the backup can still expire. A hold lasts at most seven days longer than `status.expirationTime`, which stays as it is. Once confirmed, only changing `spec.holdUntil` shortens it: a shorter retention in the class doesn't. It doesn't stop anyone from deleting the backup or its namespace. Remove the field to end it early.
