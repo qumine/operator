@@ -372,10 +372,6 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	return taken, err
 }
 
-// cacheLag is how long a Service the operator just created may be missing from
-// its cache before it counts as deleted.
-const cacheLag = 5 * time.Second
-
 // createOwned creates svc. Another server or a user can have a Service of the
 // name, which an apply would take over, and only one of two servers can create
 // it. taken reports that another has it, and live is the server's own one, if
@@ -384,10 +380,6 @@ func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftSer
 	sum, err := digest(svc)
 	if err != nil {
 		return nil, false, err
-	}
-	key := "Service/" + svc.Name
-	if prev := r.lastApplied(srv, key, sum); !prev.at.IsZero() && time.Since(prev.at) < cacheLag {
-		return nil, false, nil
 	}
 	err = r.Create(ctx, svc, client.FieldOwner(fieldOwner))
 	if apierrors.IsAlreadyExists(err) {
@@ -403,7 +395,7 @@ func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftSer
 	if err := r.ownByApply(ctx, svc); err != nil {
 		return nil, false, err
 	}
-	r.recordApply(srv, key, sum, appliedObject{resourceVersion: svc.ResourceVersion, uid: svc.UID, generation: svc.Generation, at: time.Now()}, nil)
+	r.recordApply(srv, "Service/"+svc.Name, sum, appliedObject{resourceVersion: svc.ResourceVersion, uid: svc.UID, generation: svc.Generation}, nil)
 	return nil, false, nil
 }
 
@@ -446,10 +438,11 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return err
 	}
 	// Left when an older operator ran in between.
-	if extra, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, own); err != nil || extra == nil {
+	extra, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, own)
+	if err != nil || extra == nil || !metav1.IsControlledBy(extra, srv) {
 		return err
 	}
-	return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{Namespace: own.Namespace, Name: own.Name}))
+	return client.IgnoreNotFound(r.Delete(ctx, extra, client.Preconditions{UID: &extra.UID}))
 }
 
 // HeldFor reports whether srv is held for the restore, as recorded on the
@@ -560,8 +553,19 @@ func (r *Reconciler) trackWorld(ctx context.Context, obs *observed, target *reso
 // and reports why. Other errors are returned, so a transient one never
 // changes the applied configuration (and restarts the server).
 func (r *Reconciler) ensurePullSecret(ctx context.Context, srv *v1alpha1.MinecraftServer, catalog *v1alpha1.MinecraftRuntimeCatalog) (string, error) {
-	ref, name := catalog.Spec.ImagePullSecretRef, sandbox.PullSecretName(catalog)
+	name := sandbox.PullSecretName(catalog)
 	return r.copies.make(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: name}, func() (string, error) {
+		// The catalog of this pass can be from before a change of the
+		// reference that another worker copied already.
+		ref, now := catalog.Spec.ImagePullSecretRef, &v1alpha1.MinecraftRuntimeCatalog{}
+		if found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(catalog), now); err != nil {
+			return "", err
+		} else if found {
+			ref = now.Spec.ImagePullSecretRef
+		}
+		if ref == nil {
+			return "", nil
+		}
 		var src corev1.Secret
 		found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: r.OperatorNamespace, Name: string(ref.Name)}, &src)
 		if err != nil {

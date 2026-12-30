@@ -247,6 +247,7 @@ func TestRotatedCopyIsNeverReverted(t *testing.T) {
 				c.MustCreate(tt.source)
 				cat := &v1alpha1.MinecraftRuntimeCatalog{Name: "cat", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{
 					ImagePullSecretRef: &v1alpha1.OperatorSecretReference{Name: "source"}}}
+				c.MustCreate(cat)
 				a, b := optest.NewServer("a", "x"), optest.NewServer("b", "x")
 				a.UID, b.UID = "a", "b"
 				done := make(chan error, 1)

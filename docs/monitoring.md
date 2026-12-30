@@ -31,13 +31,12 @@ Only the leading replica reconciles, so look at its values. These show whether s
 
 | Metric with `controller="minecraftserver"` | Meaning |
 |---|---|
-| `workqueue_queue_duration_seconds` | How long servers waited for a worker. Its 99th percentile should stay below 2 seconds, except for a moment after a change of the leader or of a class. |
-| `workqueue_depth` | Servers waiting now, by `priority`. 20 is the one that waited longest, 10 is what someone asked for, 0 is follow-up work, and -100 is the first look at every server after a start. |
+| `workqueue_queue_duration_seconds` | How long servers waited for a worker. Its 99th percentile should stay below 2 seconds, except after many changes at once or a change of the leader or of a class. |
+| `workqueue_depth` | Servers waiting now, by `priority`: 10 is what someone asked for, 0 is follow-up work, and -100 is the first look at every server after a start. |
 | `controller_runtime_active_workers` | Workers in use, out of `controller_runtime_max_concurrent_reconciles`. |
-| `qumine_operator_paced_workers` | How many servers are reconciled at once [at the API server's pace](flags.md#slow-api-server). It has no `controller` label. Below `--server-workers` for long means that the API server is slow. |
-| `controller_runtime_reconcile_time_seconds` | How long a pass took. It grows with the API server's response time. |
+| `controller_runtime_reconcile_time_seconds` | How long a pass took. It grows with the API server's response time and with waiting for `--kube-api-qps`. |
 
-When passes take long or the pace is low, look at the API server first: its CPU, its CPU limit and its storage. Only when servers wait although it is fast, raise [`--server-workers`](flags.md#load-and-concurrency).
+Many waiting servers with priority 0 are normal for a minute after many changes at once. When they stay, look at the API server first: its CPU, its CPU limit and its storage. Only when it has room, raise [`--kube-api-qps`](flags.md#load-and-concurrency), then `--server-workers`.
 
 ## Scrape game servers
 

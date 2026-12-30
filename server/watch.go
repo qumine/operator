@@ -70,21 +70,11 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.MinecraftRuntimeCatalog{}, handler.EnqueueRequestsFromMapFunc(r.serversOfCatalog)).
 		WatchesRawSource(source.Channel(r.poller.changed, &handler.EnqueueRequestForObject{})).
 		Named("minecraftserver").
-		WithOptions(r.options()).
+		// A pass mostly waits for the API server. The queue never hands one
+		// server to two workers. What servers share is locked (memory, poller,
+		// copies) or never taken from its owner (createOwned, ensurePolicy).
+		WithOptions(ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}).
 		Complete(r)
-}
-
-// options: a pass mostly waits for the API server. The queue never hands one
-// server to two workers. What servers share is locked (memory, poller, copies)
-// or never taken from its owner (createOwned, ensurePolicy).
-func (r *Reconciler) options() ctrlcontroller.Options {
-	o := ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}
-	if !r.oneByOne() {
-		o.NewQueue = func(name string, limiter workqueue.TypedRateLimiter[reconcile.Request]) workqueue.TypedRateLimitingInterface[reconcile.Request] {
-			return newFairQueue(name, limiter, cmp.Or(r.Pace, NewPace(r.Workers)))
-		}
-	}
-	return o
 }
 
 // oneByOne is the way back to how the operator worked before it had several
@@ -97,28 +87,16 @@ func (r *Reconciler) oneByOne() bool { return r.Workers == 1 }
 // keeps an API server with a single CPU core busy for a good part of its time.
 const DefaultWorkers = 4
 
-const (
-	// urgentPriority puts a request someone waits for before the passes that
-	// follow up on Pods, status or a class, which have priority 0. Without it
-	// a sleeping server queues last: the queue keeps the place of a server
-	// that has a later pass scheduled, which only running ones do.
-	urgentPriority = 10
-	// urgentRepeats is how often in a row the next pass of a request, after a
-	// conflict or a step of a drain, keeps its priority.
-	urgentRepeats = 3
-)
+// urgentPriority puts a request someone waits for before the passes that
+// follow up on Pods, status or a class, which have priority 0. Without it
+// a sleeping server queues last: the queue keeps the place of a server
+// that has a later pass scheduled, which only running ones do.
+const urgentPriority = 10
 
 // urgent enqueues the server of the same name first when requested reports
 // that the update asks something of it.
 func (r *Reconciler) urgent(requested func(old, next client.Object) bool) handler.EventHandler {
-	return handler.Funcs{CreateFunc: func(_ context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-		// A new server has nothing to gather (fairQueue).
-		if pq, ok := q.(priorityqueue.PriorityQueue[reconcile.Request]); ok && !r.oneByOne() && !e.IsInInitialList {
-			if _, server := e.Object.(*v1alpha1.MinecraftServer); server {
-				pq.AddWithOpts(priorityqueue.AddOpts{Priority: new(0)}, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(e.Object)})
-			}
-		}
-	}, UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	return handler.Funcs{UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
 		if r.oneByOne() || !requested(e.ObjectOld, e.ObjectNew) {
 			return
 		}

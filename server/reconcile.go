@@ -52,7 +52,6 @@ type Reconciler struct {
 	AgentClient       agentClient
 	Events            events.EventRecorder
 	mem               memory
-	repeats           repeats
 	copies            copies
 	// poller polls agents once SetupWithManager made it.
 	poller         *poller
@@ -60,9 +59,6 @@ type Reconciler struct {
 	// Workers is how many servers are reconciled at once, DefaultWorkers
 	// when it is 0.
 	Workers int
-	// Pace lowers that while the API server is slow. It must measure the
-	// Client's requests.
-	Pace *Pace
 	// gatewayProblem is why routes are unavailable, discovered once at
 	// startup. While it is set, no route is read or watched.
 	gatewayProblem string
@@ -73,12 +69,13 @@ type agentClient interface {
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
-	res, err := kube.RequeueOnConflict(r.reconcile(ctx, req))
-	// The queue keeps a pass's priority for the one it schedules or retries.
-	if !r.oneByOne() && r.repeats.count(req.NamespacedName, err != nil || res.RequeueAfter > 0) > urgentRepeats {
+	res, err := r.reconcile(ctx, req)
+	if err == nil && !r.oneByOne() {
+		// The queue would keep a request's priority for every later pass. Only
+		// one that failed is still what someone waits for.
 		res.Priority = new(0)
 	}
-	return res, err
+	return kube.RequeueOnConflict(res, err)
 }
 
 func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {

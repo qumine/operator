@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"strconv"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -71,123 +68,6 @@ func TestRequestsGoFirst(t *testing.T) {
 	}
 }
 
-// However much urgent work arrives, other work gets its turn.
-func TestUrgentWorkLeavesAShare(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const workers, urgents = 4, 64
-		q := newFairQueue("fair", workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Millisecond, time.Second), &Pace{max: workers, limit: workers})
-		var working sync.WaitGroup
-		defer working.Wait()
-		defer q.ShutDown()
-		request := func(i int) reconcile.Request { return reconcile.Request{Namespace: "urgent", Name: strconv.Itoa(i)} }
-		for i := range urgents {
-			q.AddWithOpts(priorityqueue.AddOpts{Priority: new(urgentPriority)}, request(i))
-		}
-		const others = 8
-		for i := range others {
-			q.Add(reconcile.Request{Name: strconv.Itoa(i)})
-		}
-		q.AddAfter(reconcile.Request{Name: "scheduled"}, 2*time.Second)
-		q.AddRateLimited(reconcile.Request{Name: "retried"})
-		start := time.Now()
-		served := make(chan string)
-		for range workers {
-			working.Go(func() {
-				for {
-					item, _, shutdown := q.GetWithPriority()
-					if shutdown {
-						return
-					}
-					time.Sleep(150 * time.Millisecond)
-					if item.Namespace == "urgent" { // asked for again and again
-						q.AddWithOpts(priorityqueue.AddOpts{Priority: new(urgentPriority)}, item)
-					} else {
-						served <- item.Name
-					}
-					q.Done(item)
-				}
-			})
-		}
-		for range others + 2 {
-			select {
-			case <-served:
-			case <-time.After(time.Minute):
-				t.Fatal("other work waits for good")
-			}
-		}
-		// 64 urgent servers at 4 workers take 2.4 seconds a round.
-		if took := time.Since(start); took > 45*time.Second {
-			t.Errorf("other work took %s", took)
-		}
-	})
-}
-
-// Also with one server at a time and 20 that are asked for again and again, 40
-// others wait a minute or so, not many.
-func TestOtherWorkGetsEveryThirdTurn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		q := newFairQueue("turns", workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Millisecond, time.Second), &Pace{max: 1, limit: 1})
-		defer q.ShutDown()
-		ask := func(i int) {
-			q.AddWithOpts(priorityqueue.AddOpts{Priority: new(urgentPriority)}, reconcile.Request{Namespace: "urgent", Name: strconv.Itoa(i)})
-		}
-		for i := range 40 {
-			q.Add(reconcile.Request{Name: strconv.Itoa(i)})
-		}
-		for i := range 20 {
-			ask(i)
-		}
-		start, others, inARow := time.Now(), 0, 0
-		for others < 40 {
-			item, _, _ := q.GetWithPriority()
-			time.Sleep(500 * time.Millisecond)
-			q.Done(item)
-			if item.Namespace != "urgent" {
-				others++
-				if inARow++; inARow > 1 {
-					t.Fatal("an urgent request waited for two others in a row")
-				}
-				continue
-			}
-			inARow = 0
-			i, _ := strconv.Atoi(item.Name)
-			ask(i)
-			if waited := time.Since(start); waited > 90*time.Second {
-				t.Fatalf("only %d of 40 others had a turn after %s", others, waited)
-			}
-		}
-	})
-}
-
-// Events that follow each other cost one pass, and a request none of the wait.
-func TestFollowUpsGather(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		q := newFairQueue("gather", workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Millisecond, time.Second), &Pace{max: 2, limit: 2})
-		defer q.ShutDown()
-		start, server := time.Now(), reconcile.Request{Name: "server"}
-		go func() {
-			for range 5 {
-				q.Add(server)
-				time.Sleep(50 * time.Millisecond)
-			}
-		}()
-		got, _, _ := q.GetWithPriority()
-		if waited := time.Since(start); got != server || waited != gather {
-			t.Errorf("got %v after %s, want it after %s", got, waited, gather)
-		}
-		q.Done(got)
-		if n := q.Len(); n != 0 {
-			t.Errorf("%d passes left of 5 events", n)
-		}
-		q.Add(server)
-		at := time.Now()
-		q.AddWithOpts(priorityqueue.AddOpts{Priority: new(urgentPriority)}, server)
-		if _, _, _ = q.GetWithPriority(); time.Since(at) != 0 {
-			t.Errorf("a request waited %s", time.Since(at))
-		}
-	})
-}
-
 // Kubernetes reports a Pod's progress in the StatefulSet's status. That is no
 // reason to apply the StatefulSet again, but an edit of it is.
 func TestStatefulSetStatusCausesNoApply(t *testing.T) {
@@ -230,31 +110,31 @@ func TestStatefulSetStatusCausesNoApply(t *testing.T) {
 	}
 }
 
-// A pass that keeps scheduling another is urgent only for the first few.
-func TestUrgencyEndsWithRepeats(t *testing.T) {
+// A request keeps its priority until a pass took it, also when that lost a race
+// for the server. What such a pass schedules is ordinary work.
+func TestPriorityEndsWithTheRequest(t *testing.T) {
 	c := optest.NewCluster(t, indexes)
-	c.Fixtures("repeats", false)
-	srv := optest.NewServer("repeats", "repeats")
-	c.MustCreate(srv)
-	stale := &staleReader{Client: c}
-	r := &Reconciler{Client: stale, APIReader: c, OperatorNamespace: optest.OperatorNamespace, Agents: optest.Keyring,
-		Events: &events.FakeRecorder{}, Network: optest.Network}
-	before := c.Server("repeats")
-	keeps := 0
-	for i := range 10 {
-		res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("repeats")})
+	c.Fixtures("priority", false)
+	c.MustCreate(optest.NewServer("priority", "priority"))
+	before := c.Server("priority")
+	pass := func(read client.Client, workers int) reconcile.Result {
+		t.Helper()
+		r := &Reconciler{Client: read, APIReader: c, OperatorNamespace: optest.OperatorNamespace, Agents: optest.Keyring,
+			Events: &events.FakeRecorder{}, Network: optest.Network, Workers: workers}
+		res, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("priority")})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.RequeueAfter > 0 && res.Priority == nil {
-			keeps++
-		}
-		if i == 0 {
-			stale.srv = before // from here every pass waits for the last write
-		}
+		return res
 	}
-	if keeps > urgentRepeats {
-		t.Errorf("%d passes in a row kept their priority, want at most %d", keeps, urgentRepeats)
+	if res := pass(c, 2); res.Priority == nil || *res.Priority != 0 {
+		t.Errorf("the pass after a request has priority %v, want 0", res.Priority)
+	}
+	if res := pass(&staleReader{Client: c, srv: before}, 2); res.RequeueAfter == 0 || res.Priority != nil {
+		t.Errorf("a conflict led to %+v, want another pass of the same priority", res)
+	}
+	if res := pass(c, 1); res.Priority != nil {
+		t.Errorf("one server at a time, a pass set the priority to %d", *res.Priority)
 	}
 }
 

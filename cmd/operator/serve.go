@@ -55,8 +55,7 @@ func serve(o options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	pace := server.NewPace(o.serverWorkers)
-	mgr, err := newManager(o, pace)
+	mgr, err := newManager(o)
 	if err != nil {
 		return err
 	}
@@ -98,7 +97,6 @@ func serve(o options, log *slog.Logger) error {
 			Events:            mgr.GetEventRecorder("qumine-operator"),
 			Network:           network,
 			Workers:           o.serverWorkers,
-			Pace:              pace,
 		},
 		&backup.Reconciler{
 			Client:            mgr.GetClient(),
@@ -163,7 +161,7 @@ func networkOptions(o options) (sandbox.NetworkOptions, error) {
 	return network, nil
 }
 
-func newManager(o options, pace *server.Pace) (ctrl.Manager, error) {
+func newManager(o options) (ctrl.Manager, error) {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
@@ -177,7 +175,6 @@ func newManager(o options, pace *server.Pace) (ctrl.Manager, error) {
 	}
 	leaderCfg := rest.CopyConfig(cfg)
 	limitRequests(cfg, o.kubeAPIQPS, o.kubeAPIBurst)
-	cfg.Wrap(pace.Transport)
 	// Cache only the core objects the operator created, not every Pod and
 	// ConfigMap of the cluster. Secrets are never cached: the operator only
 	// reads the few in its own namespace.
@@ -212,9 +209,6 @@ func newManager(o options, pace *server.Pace) (ctrl.Manager, error) {
 // renewal that comes too late ends the operator.
 func limitRequests(cfg *rest.Config, qps float64, burst int) {
 	if qps > 0 {
-		if burst == 0 {
-			burst = max(int(2*qps), 1)
-		}
 		cfg.RateLimiter = flowcontrol.NewTokenBucketRateLimiter(float32(qps), burst)
 	}
 }

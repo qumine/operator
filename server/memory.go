@@ -74,26 +74,6 @@ func (m *memory) forget(uid types.UID) {
 	delete(m.m, uid)
 }
 
-// repeats counts the passes in a row, per server, that schedule another.
-type repeats struct {
-	mu sync.Mutex
-	m  map[types.NamespacedName]int
-}
-
-func (r *repeats) count(server types.NamespacedName, again bool) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !again {
-		delete(r.m, server)
-		return 0
-	}
-	if r.m == nil {
-		r.m = map[types.NamespacedName]int{}
-	}
-	r.m[server]++
-	return r.m[server]
-}
-
 // copies makes the copies of an object of the operator's namespace into a
 // server's, one after the other per copy. A worker that read the source before
 // a rotation then never writes after one that read it since. Workers that wait

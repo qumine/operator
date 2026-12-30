@@ -222,10 +222,10 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 	})
 	fs.BoolVar(&o.gatewayIntegration, "gateway-integration", true, "Use MinecraftRoute when installed. Disable for a standalone operator without gateway permissions.")
 	fs.IntVar(&o.serverWorkers, "server-workers", server.DefaultWorkers,
-		"How many MinecraftServers are reconciled at once, at most; fewer while the API server is slow. One server is never reconciled twice at the same time. 1 reconciles them one after the other, as before 0.14.")
-	fs.Float64Var(&o.kubeAPIQPS, "kube-api-qps", 0,
+		"How many MinecraftServers are reconciled at once, at most. One server is never reconciled twice at the same time. 1 reconciles them one after the other, as before 0.14.")
+	fs.Float64Var(&o.kubeAPIQPS, "kube-api-qps", 40,
 		"Requests per second the operator sends to the Kubernetes API on average, leader election aside. 0 leaves the limit to the API server's priority and fairness.")
-	fs.IntVar(&o.kubeAPIBurst, "kube-api-burst", 0, "Requests that may exceed --kube-api-qps for a moment. 0 means twice --kube-api-qps.")
+	fs.IntVar(&o.kubeAPIBurst, "kube-api-burst", 20, "Requests the operator may send at once after a quiet moment, before --kube-api-qps holds them back.")
 	fs.BoolVar(&o.leaderElect, "leader-elect", true, "Enable leader election so only one replica reconciles at a time.")
 	fs.StringVar(&o.operatorNamespace, "operator-namespace", cmp.Or(o.podNamespace, "qumine-system"),
 		"Namespace of the operator, which holds backup credentials and pull secrets.")
@@ -262,8 +262,8 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 		fs.Usage()
 		return o, errors.New("unexpected arguments")
 	}
-	if o.serverWorkers < 1 || o.kubeAPIQPS < 0 || o.kubeAPIBurst < 0 {
-		err := errors.New("--server-workers must be at least 1, and --kube-api-qps and --kube-api-burst must not be negative")
+	if o.serverWorkers < 1 || o.kubeAPIBurst < 1 || o.kubeAPIQPS < 0 {
+		err := errors.New("--server-workers and --kube-api-burst must be at least 1, and --kube-api-qps must not be negative")
 		fmt.Fprintln(fs.Output(), err)
 		return o, err
 	}

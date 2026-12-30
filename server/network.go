@@ -130,10 +130,10 @@ func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptio
 		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
 }
 
-// PolicyName is unlike the name of any other server's policy, as it carries
-// the start of the server's UID.
+// PolicyName is unlike the name of any other server's policy, also one that
+// an older operator named (olderPolicyName): server names have no dots.
 func PolicyName(srv *v1alpha1.MinecraftServer, component string) string {
-	return srv.Name + "-" + component + "-" + string(srv.UID)[:min(len(srv.UID), 13)]
+	return srv.Name + "." + component
 }
 
 // olderPolicyName is the name operators before 0.14.0 gave the policy, which
