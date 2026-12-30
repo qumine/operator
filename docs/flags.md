@@ -33,11 +33,12 @@ What someone asked for goes first: a changed spec, such as a start or stop, a de
 
 ### One server at a time
 
-`--server-workers=1 --kube-api-qps=0` reconciles as Operator 0.13 did: one server after the other, in the queue's own order without precedence for requests, the agent's token applied in every pass, and no limit on requests. These stay, as they don't depend on the number of workers:
+`--server-workers=1 --kube-api-qps=0` reconciles as Operator 0.13 did: one server after the other, in the queue's own order without precedence for requests, the agent's token applied in every pass, no wait for the operator's own last status write, and no limit on requests. These stay, as they don't depend on the number of workers:
 
 - Services and NetworkPolicies are never taken over from another server, and new servers' policies have a dot in their name, which no server's name can have.
 - Copies of the CA bundle and registry Secrets are made one after the other per namespace.
 - Leader election has its own client.
+- A StatefulSet whose status alone changed is not applied again.
 
 ## Networking and identity
 

@@ -353,8 +353,16 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	build func(live *corev1.Service, keepOnly bool) *corev1.Service) (taken bool, err error) {
 	send := func(keepOnly bool) error {
 		if live == nil {
-			if live, taken, err = r.createOwned(ctx, srv, build(nil, keepOnly)); err != nil || live == nil {
+			svc := build(nil, keepOnly)
+			if err := r.createOwned(ctx, srv, svc); !apierrors.IsAlreadyExists(err) {
 				return err
+			}
+			// Another server's, a user's, or its own that the cache lacks.
+			if live, taken, err = ownService(ctx, r.APIReader, srv, svc.Name); err != nil || taken {
+				return err
+			}
+			if live == nil {
+				return apierrors.NewConflict(corev1.Resource("services"), svc.Name, errDeletedMeanwhile)
 			}
 		}
 		if err := r.ownByApply(ctx, live); err != nil {
@@ -372,31 +380,24 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	return taken, err
 }
 
-// createOwned creates svc. Another server or a user can have a Service of the
-// name, which an apply would take over, and only one of two servers can create
-// it. taken reports that another has it, and live is the server's own one, if
-// that exists though the cache did not show it.
-func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftServer, svc *corev1.Service) (live *corev1.Service, taken bool, err error) {
-	sum, err := digest(svc)
+var errDeletedMeanwhile = errors.New("it was deleted meanwhile")
+
+// createOwned creates obj. An apply would take over what another server or a
+// user has under the name, and only one of two servers can create it.
+func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) error {
+	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
+	sum, err := digest(obj)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	err = r.Create(ctx, svc, client.FieldOwner(fieldOwner))
-	if apierrors.IsAlreadyExists(err) {
-		live, taken, err = ownService(ctx, r.APIReader, srv, svc.Name)
-		if err == nil && live == nil && !taken {
-			err = apierrors.NewConflict(corev1.Resource("services"), svc.Name, errors.New("it was deleted meanwhile"))
-		}
-		return live, taken, err
+	if err := r.Create(ctx, obj, client.FieldOwner(fieldOwner)); err != nil {
+		return err
 	}
-	if err != nil {
-		return nil, false, err
+	if err := r.ownByApply(ctx, obj); err != nil {
+		return err
 	}
-	if err := r.ownByApply(ctx, svc); err != nil {
-		return nil, false, err
-	}
-	r.recordApply(srv, "Service/"+svc.Name, sum, appliedObject{resourceVersion: svc.ResourceVersion, uid: svc.UID, generation: svc.Generation}, nil)
-	return nil, false, nil
+	r.recordApply(srv, key, sum, appliedObject{resourceVersion: obj.GetResourceVersion(), uid: obj.GetUID(), generation: obj.GetGeneration()}, nil)
+	return nil
 }
 
 // ownByApply hands what a create wrote to live to the operator's applies, so
@@ -431,7 +432,7 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return err
 	}
 	if live == nil || !metav1.IsControlledBy(live, srv) {
-		return r.ensure(ctx, srv, policy)
+		return r.ensureOwnPolicy(ctx, srv, policy)
 	}
 	policy.Name, policy.UID = older.Name, live.UID
 	if err := r.ensure(ctx, srv, policy); err != nil {
@@ -443,6 +444,37 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return err
 	}
 	return client.IgnoreNotFound(r.Delete(ctx, extra, client.Preconditions{UID: &extra.UID}))
+}
+
+// ensureOwnPolicy applies policy unless someone else has one of its name. The
+// server must not run without it, so that is an error.
+func (r *Reconciler) ensureOwnPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, policy *networkingv1.NetworkPolicy) error {
+	key := client.ObjectKeyFromObject(policy)
+	live, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, key)
+	if err != nil {
+		return err
+	}
+	if live == nil {
+		if err := r.createOwned(ctx, srv, policy.DeepCopy()); !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		if live, err = cached[networkingv1.NetworkPolicy](ctx, r.APIReader, key); err != nil {
+			return err
+		}
+		if live == nil {
+			return apierrors.NewConflict(networkingv1.Resource("networkpolicies"), key.Name, errDeletedMeanwhile)
+		}
+	}
+	if !metav1.IsControlledBy(live, srv) {
+		r.Events.Eventf(srv, nil, corev1.EventTypeWarning, "PolicyNameTaken", "Reconcile",
+			"the NetworkPolicy %s is not this server's. Delete or rename it, as the server does not start without its own", key.Name)
+		return fmt.Errorf("the NetworkPolicy %s is not this server's", key.Name)
+	}
+	if err := r.ownByApply(ctx, live); err != nil {
+		return err
+	}
+	policy.UID = live.UID
+	return r.ensure(ctx, srv, policy)
 }
 
 // HeldFor reports whether srv is held for the restore, as recorded on the
@@ -556,13 +588,15 @@ func (r *Reconciler) ensurePullSecret(ctx context.Context, srv *v1alpha1.Minecra
 	name := sandbox.PullSecretName(catalog)
 	return r.copies.make(ctx, types.NamespacedName{Namespace: srv.Namespace, Name: name}, func() (string, error) {
 		// The catalog of this pass can be from before a change of the
-		// reference that another worker copied already.
-		ref, now := catalog.Spec.ImagePullSecretRef, &v1alpha1.MinecraftRuntimeCatalog{}
+		// reference that another worker copied already. When it is gone, the
+		// next pass finds that out.
+		now := &v1alpha1.MinecraftRuntimeCatalog{}
 		if found, err := kube.Get(ctx, r.APIReader, client.ObjectKeyFromObject(catalog), now); err != nil {
 			return "", err
-		} else if found {
-			ref = now.Spec.ImagePullSecretRef
+		} else if !found {
+			return "", apierrors.NewConflict(v1alpha1.SchemeGroupVersion.WithResource("minecraftruntimecatalogs").GroupResource(), catalog.Name, errDeletedMeanwhile)
 		}
+		ref := now.Spec.ImagePullSecretRef
 		if ref == nil {
 			return "", nil
 		}

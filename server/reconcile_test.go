@@ -533,11 +533,11 @@ func TestCopiedPodSettingsFailOnReadErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Reconciler{APIReader: failingReads(t, tt.source), OperatorNamespace: optest.OperatorNamespace, CABundle: "extra-ca"}
+			r := &Reconciler{APIReader: failingReads(t, tt.source, catalog), OperatorNamespace: optest.OperatorNamespace, CABundle: "extra-ca"}
 			if name, err := tt.copyFor(r); !apierrors.IsServiceUnavailable(err) {
 				t.Errorf("with the API unavailable = %q, %v; want the read error", name, err)
 			}
-			r.APIReader = fakeClient()
+			r.APIReader = fakeClient(catalog)
 			if name, err := tt.copyFor(r); name != "" || err != nil {
 				t.Errorf("without a source = %q, %v; want none", name, err)
 			}

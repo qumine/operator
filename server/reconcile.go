@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -91,7 +92,8 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		return r.finalize(ctx, &srv)
 	}
 	if r.behindOwnStatus(&srv) {
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		// The conflict it would end in, so a request is still one next time.
+		return ctrl.Result{}, apierrors.NewConflict(v1alpha1.SchemeGroupVersion.WithResource("minecraftservers").GroupResource(), srv.Name, errStaleServer)
 	}
 	if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
 		return ctrl.Result{}, err
@@ -323,6 +325,8 @@ func (r *Reconciler) updateStatus(ctx context.Context, srv *v1alpha1.MinecraftSe
 	r.mem.with(srv.UID, func(m *serverMemory) { m.statusVersion, m.statusWritten = srv.ResourceVersion, time.Now() })
 	return nil
 }
+
+var errStaleServer = errors.New("the cache is behind the operator's last status write")
 
 const ownStatusWait = 10 * time.Second
 

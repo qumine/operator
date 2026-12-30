@@ -5,8 +5,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -82,8 +84,36 @@ func TestClearingLeavesOthersPolicies(t *testing.T) {
 	}
 }
 
-// The catalog's reference changes while a worker holds the old catalog. The
-// copy stays the one the catalog names now.
+// A policy that someone else made keeps what it says. The server, which would
+// run without its own, does not start.
+func TestAnothersPolicyIsNotTakenOver(t *testing.T) {
+	c := optest.NewCluster(t, indexes)
+	c.Fixtures("strict", false)
+	c.MustCreate(optest.NewServer("fox", "strict"))
+	deny := &networkingv1.NetworkPolicy{Namespace: "games", Name: "fox.job", Spec: networkingv1.NetworkPolicySpec{
+		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}}}
+	c.MustCreate(deny)
+	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace, Agents: optest.Keyring,
+		Events: &events.FakeRecorder{}, Network: optest.Network}
+	for range 2 {
+		if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("fox")}); err == nil {
+			t.Error("the pass reports no problem")
+		}
+	}
+	now := &networkingv1.NetworkPolicy{}
+	if err := c.Get(t.Context(), optest.Key("fox.job"), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(now.OwnerReferences) != 0 || len(now.Spec.PodSelector.MatchLabels) != 0 {
+		t.Errorf("the policy was taken over: owners %v, selects %v", now.OwnerReferences, now.Spec.PodSelector.MatchLabels)
+	}
+	if c.Exists(optest.Key("fox"), &appsv1.StatefulSet{}) {
+		t.Error("the server started without a policy of its own")
+	}
+}
+
+// The catalog's reference changes while a worker holds the old catalog, or the
+// catalog is deleted after that. The copy stays the one it named last.
 func TestChangedPullSecretReferenceIsNotReverted(t *testing.T) {
 	c := optest.NewCluster(t, indexes)
 	for _, v := range []string{"old", "new"} {
@@ -102,14 +132,25 @@ func TestChangedPullSecretReferenceIsNotReverted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	check := func(when string) {
+		t.Helper()
+		var s corev1.Secret
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "games", Name: name}, &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(s.Data[corev1.DockerConfigJsonKey]); got != "new" {
+			t.Errorf("%s, the copy has the %s credentials", when, got)
+		}
+	}
 	if _, err := r.ensurePullSecret(t.Context(), a, stale); err != nil {
 		t.Fatal(err)
 	}
-	var s corev1.Secret
-	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "games", Name: name}, &s); err != nil {
+	check("after a change")
+	if err := c.Delete(t.Context(), catalog); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(s.Data[corev1.DockerConfigJsonKey]); got != "new" {
-		t.Errorf("the copy has the %s credentials", got)
+	if _, err := r.ensurePullSecret(t.Context(), a, stale); !apierrors.IsConflict(err) {
+		t.Errorf("the pass goes on with a deleted catalog: %v", err)
 	}
+	check("after a deletion")
 }

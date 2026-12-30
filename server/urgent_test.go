@@ -201,7 +201,8 @@ func (s *staleReader) Get(ctx context.Context, key client.ObjectKey, obj client.
 }
 
 // A pass that reads the server from before the operator's own status write
-// sends nothing and looks again.
+// sends nothing and looks again. A wake by a join can cause that pass, so it
+// keeps its priority.
 func TestPassWaitsForItsOwnStatusWrite(t *testing.T) {
 	c := optest.NewCluster(t, indexes)
 	c.Fixtures("own", false)
@@ -223,8 +224,8 @@ func TestPassWaitsForItsOwnStatusWrite(t *testing.T) {
 		t.Fatal("the first pass wrote no status")
 	}
 	stale.srv = before
-	if res := pass(); res.RequeueAfter != time.Second {
-		t.Errorf("result %+v, want another look in a second", res)
+	if res := pass(); res.RequeueAfter != time.Second || res.Priority != nil {
+		t.Errorf("result %+v, want another look in a second, as urgent as this one", res)
 	}
 	if got := c.Server("own"); got.ResourceVersion != written.ResourceVersion {
 		t.Error("the pass on the stale server wrote")
