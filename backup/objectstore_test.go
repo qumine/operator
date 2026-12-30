@@ -237,6 +237,29 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 	}
 }
 
+// A stopped server that has no volume yet has nothing to back up. The backup
+// must not keep its turn: the restore that makes the volume waits behind it.
+func TestBackupWithoutAVolumeFails(t *testing.T) {
+	b, objs := backupObjects()
+	objs = slices.DeleteFunc(withoutPod(objs), func(o client.Object) bool {
+		_, volume := o.(*corev1.PersistentVolumeClaim)
+		_, policy := o.(*networkingv1.NetworkPolicy)
+		return volume || policy
+	})
+	c := fakeClient(append(objs, b)...)
+	mem := optest.NewMemoryStore()
+	r := backupReconciler(c, mem, optest.NewAgents(mem))
+	for range 3 {
+		runPass(t, r, b)
+	}
+	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Status.Phase != v1alpha1.OperationFailed || !strings.Contains(b.Status.Conditions[0].Message, "does not exist") {
+		t.Errorf("the backup is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	}
+}
+
 // goneAfterRead deletes the Job of that name right after it was read.
 type goneAfterRead struct {
 	client.Client
@@ -257,10 +280,10 @@ func TestOfflineCaptureWaitsForItsPolicy(t *testing.T) {
 	b, objs := backupObjects()
 	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "publishing", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{
 		Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
-	c := fakeClient(append(withoutPod(objs), catalog, b)...)
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	c := fakeClient(append(withoutPod(objs), catalog, b, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil))...)
 	mem := optest.NewMemoryStore()
 	r := backupReconciler(c, mem, optest.NewAgents(mem))
-	srv := objs[0].(*v1alpha1.MinecraftServer)
 	policy := func() *networkingv1.NetworkPolicy { return server.JobNetworkPolicy(srv, optest.Network) }
 	waits := func(phase v1alpha1.OperationPhase) {
 		t.Helper()

@@ -266,7 +266,11 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, p *pass) error {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
 	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
-		return fmt.Errorf("applying NetworkPolicy: %w", err)
+		p.unprotected = fmt.Errorf("applying NetworkPolicy: %w", err)
+		// Only a stop, or a drain that changes nothing else, goes on.
+		if p.run.replicas > 0 && (!p.run.route.Drain || !p.plan.same) {
+			return p.unprotected
+		}
 	}
 	if obs.svcNameTaken, err = r.ensureService(ctx, srv, obs.svc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
 		return Service(srv, obs.class, live, keepOnly)

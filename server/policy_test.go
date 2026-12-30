@@ -117,6 +117,43 @@ func TestFinalBackupHasItsPolicy(t *testing.T) {
 	}
 }
 
+// A policy that can't be applied keeps a server from starting, not from
+// stopping. The pass still reports it.
+func TestStopNeedsNoPolicy(t *testing.T) {
+	c := optest.NewCluster(t, indexes)
+	c.Fixtures("stops", false)
+	c.MustCreate(optest.NewServer("stops", "stops"))
+	n := &noPolicies{Client: c}
+	r := &Reconciler{Client: n, APIReader: c, OperatorNamespace: optest.OperatorNamespace, Agents: optest.Keyring, Events: &events.FakeRecorder{}, Network: optest.Network}
+	passes := func(fail bool) {
+		t.Helper()
+		for range 4 {
+			if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("stops")}); (err != nil) != fail {
+				t.Fatalf("the pass ended with %v", err)
+			}
+		}
+	}
+	replicas := func(want int32) {
+		t.Helper()
+		if got := *c.StatefulSet("stops").Spec.Replicas; got != want {
+			t.Errorf("%d replicas, want %d", got, want)
+		}
+	}
+	passes(false)
+	replicas(1)
+	c.MustDelete(&networkingv1.NetworkPolicy{Namespace: "games", Name: PolicyName(c.Server("stops"), "files")})
+	n.broken = true
+	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
+	passes(true)
+	replicas(0)
+	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunAlways })
+	passes(true)
+	replicas(0)
+	n.broken = false
+	passes(false)
+	replicas(1)
+}
+
 // A backup or the file manager can wait for its policy whatever the server
 // itself waits for, so both policies come back in every such pass.
 func TestPoliciesComeBackWhateverTheServerWaitsFor(t *testing.T) {

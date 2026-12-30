@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -37,6 +38,10 @@ type pass struct {
 	// The gates before a start or an update hold plan and run back.
 	plan updatePlan
 	run  runDecision
+
+	// unprotected is why a policy could not be applied, in a pass that goes on
+	// because it stops the server.
+	unprotected error
 }
 
 // wait keeps the server stopped for now, and says what its start waits for.
@@ -184,7 +189,8 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.trackWorld(ctx, obs, tmpl.applied, tmpl.hash); err != nil {
 		return ctrl.Result{}, err
 	}
-	return r.report(ctx, p, tmpl, sched)
+	res, err := r.report(ctx, p, tmpl, sched)
+	return res, errors.Join(p.unprotected, err)
 }
 
 func annotation(sts *appsv1.StatefulSet, key string) string {

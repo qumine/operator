@@ -185,17 +185,20 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 	} else if why != "" {
 		return ctrl.Result{RequeueAfter: wait}, r.pending(ctx, b, why)
 	}
+	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	running := workload.Ready(pod)
 	if !running && loc.Spec.Method == v1alpha1.BackupObjectStore {
+		if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
+			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, fmt.Sprintf("the server's volume %q does not exist", vol.Claim))
+		}
 		if has, err := server.HasPolicy(ctx, r.APIReader, srv, "job"); err != nil {
 			return ctrl.Result{}, err
 		} else if !has {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, r.pending(ctx, b, waitsForPolicy)
 		}
-	}
-	vol, err := workload.CachedVolumes(ctx, r.Client, srv)
-	if err != nil {
-		return ctrl.Result{}, err
 	}
 	capturedBy, through := v1alpha1.BackupCapturedByOperator, "stopped volume"
 	if running {
