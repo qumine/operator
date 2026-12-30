@@ -258,6 +258,52 @@ func TestAgentRefusals(t *testing.T) {
 	}
 }
 
+// A client that follows the logs of a quiet server gets its answer at once,
+// not with the server's next line: until then it could not tell the stream
+// from a proxy that hangs, and would give up.
+func TestQuietLogsAnswerAtOnce(t *testing.T) {
+	line := make(chan string, 1)
+	ag := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		_ = rc.Flush()
+		select {
+		case l := <-line:
+			_, _ = io.WriteString(w, l)
+			_ = rc.Flush()
+			<-r.Context().Done()
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(ag.Close)
+	srv := server("srv")
+	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, runningPod(srv)).Build()
+	s := &Server{Client: &reviews{Client: c}, APIReader: c, Agents: optest.Keyring,
+		AgentClient: agentAt{agent.NewClient(), strings.TrimPrefix(ag.URL, "http://")}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/namespaces/t/servers/srv/logs?follow=true&tail=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer t")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no answer while the server prints nothing: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logs: %s", resp.Status)
+	}
+	const want = "[Server thread/INFO]: Done\n"
+	line <- want
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != want {
+		t.Fatalf("the next line: %q, %v", got, err)
+	}
+}
+
 // The proxy reviews the bearer token, then asks the API server whether its
 // user may act on the request's subresource, before anything reaches an
 // agent.
