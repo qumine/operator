@@ -54,6 +54,12 @@ func Unsucceeded(res agentv1.JobResult) string {
 // operation, or for the claim job records (users may create one), fails the
 // operation. The termination result is always read from the API server.
 func Ensure(ctx context.Context, c client.Client, uncached client.Reader, job *batchv1.Job, now time.Time) (State, string, error) {
+	return EnsureIf(ctx, c, uncached, job, now, func() (bool, error) { return true, nil })
+}
+
+// EnsureIf is Ensure for a Job that is created only when may, asked right
+// before that, allows it. Until then it counts as running.
+func EnsureIf(ctx context.Context, c client.Client, uncached client.Reader, job *batchv1.Job, now time.Time, may func() (bool, error)) (State, string, error) {
 	if job.Spec.Template.Spec.Containers[0].Image == "" {
 		return Failed, "no image to run the Job with", nil
 	}
@@ -64,6 +70,9 @@ func Ensure(ctx context.Context, c client.Client, uncached client.Reader, job *b
 		return Running, "", err
 	}
 	if !found {
+		if ok, err := may(); err != nil || !ok {
+			return Running, "", err
+		}
 		if err := c.Create(ctx, job); err == nil {
 			return Running, "", nil
 		} else if !apierrors.IsAlreadyExists(err) {

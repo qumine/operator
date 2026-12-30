@@ -12,13 +12,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -30,6 +33,7 @@ import (
 	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/queue"
+	"github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -232,6 +236,169 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 	b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 	if b.Annotations[annAgentStarted] == "" {
 		t.Errorf("annotations %v, want %s recorded", b.Annotations, annAgentStarted)
+	}
+}
+
+// A stopped server that has no volume yet has nothing to back up. The backup
+// must not keep its turn: the restore that makes the volume waits behind it.
+func TestBackupWithoutAVolumeFails(t *testing.T) {
+	b, objs := backupObjects()
+	objs = slices.DeleteFunc(withoutPod(objs), func(o client.Object) bool {
+		_, volume := o.(*corev1.PersistentVolumeClaim)
+		_, policy := o.(*networkingv1.NetworkPolicy)
+		return volume || policy
+	})
+	c := fakeClient(append(objs, b)...)
+	mem := optest.NewMemoryStore()
+	r := backupReconciler(c, mem, optest.NewAgents(mem))
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	passes := func() {
+		t.Helper()
+		for range 3 {
+			runPass(t, r, b)
+		}
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created := func(at time.Time) {
+		t.Helper()
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(srv), srv); err != nil {
+			t.Fatal(err)
+		}
+		srv.CreationTimestamp = metav1.NewTime(at)
+		if err := c.Update(t.Context(), srv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new server's volume can still come.
+	created(time.Now())
+	passes()
+	if b.Status.Phase != v1alpha1.OperationPending {
+		t.Errorf("the backup of a new server is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	}
+	created(time.Now().Add(-time.Hour))
+	passes()
+	if b.Status.Phase != v1alpha1.OperationFailed || !strings.Contains(b.Status.Conditions[0].Message, "does not exist") {
+		t.Errorf("the backup is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	}
+}
+
+// noVolumes is a cache that doesn't show the server's volume yet, or still
+// shows the one that a restore replaced.
+type noVolumes struct {
+	client.Client
+	replaced []corev1.PersistentVolumeClaim
+}
+
+func (n noVolumes) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if l, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+		l.Items = n.replaced
+		return nil
+	}
+	return n.Client.List(ctx, list, opts...)
+}
+
+// A volume that only the cache lacks is no reason to fail a backup.
+func TestBackupFindsAVolumeTheCacheLacks(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		b, objs := backupObjects()
+		srv := objs[0].(*v1alpha1.MinecraftServer)
+		srv.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		volume := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
+		c := fakeClient(append(withoutPod(objs), b, volume)...)
+		mem := optest.NewMemoryStore()
+		cache := noVolumes{Client: c}
+		if replaced {
+			old := volume.DeepCopy()
+			old.DeletionTimestamp = new(metav1.Now())
+			cache.replaced = []corev1.PersistentVolumeClaim{*old}
+		}
+		r := backupReconciler(cache, mem, optest.NewAgents(mem))
+		r.APIReader = c
+		runPass(t, r, b)
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Status.Phase != v1alpha1.OperationRunning {
+			t.Errorf("replaced %t: the backup is %s: %+v", replaced, b.Status.Phase, b.Status.Conditions)
+		}
+	}
+}
+
+// goneAfterRead deletes the Job of that name right after it was read.
+type goneAfterRead struct {
+	client.Client
+	name string
+}
+
+func (g *goneAfterRead) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := g.Client.Get(ctx, key, obj, opts...)
+	if j, ok := obj.(*batchv1.Job); ok && err == nil && key.Name == g.name {
+		return g.Delete(ctx, j.DeepCopy())
+	}
+	return err
+}
+
+// The Job of an offline backup waits for the NetworkPolicy of the server's Jobs,
+// also when that goes after the backup began, and the backup says so.
+func TestOfflineCaptureWaitsForItsPolicy(t *testing.T) {
+	b, objs := backupObjects()
+	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "publishing", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{
+		Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	c := fakeClient(append(withoutPod(objs), catalog, b, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil))...)
+	mem := optest.NewMemoryStore()
+	r := backupReconciler(c, mem, optest.NewAgents(mem))
+	policy := func() *networkingv1.NetworkPolicy { return server.JobNetworkPolicy(srv, optest.Network) }
+	waits := func(phase v1alpha1.OperationPhase) {
+		t.Helper()
+		for range 3 {
+			runPass(t, r, b)
+		}
+		if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("the Job started without a policy: %v", err)
+		}
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
+		if msg := b.Status.Conditions[0].Message; b.Status.Phase != phase || !strings.Contains(msg, "NetworkPolicy") {
+			t.Errorf("the backup is %s: %s", b.Status.Phase, msg)
+		}
+	}
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	waits(v1alpha1.OperationPending)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	waits(v1alpha1.OperationRunning)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &batchv1.Job{}); err != nil {
+		t.Fatalf("no Job with a policy: %v", err)
+	}
+	// The Job goes right after a pass saw it, and the policy with it.
+	r.Client = &goneAfterRead{Client: c, name: CaptureJobName(b)}
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	r.Client = c
+	waits(v1alpha1.OperationRunning)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil || strings.Contains(b.Status.Conditions[0].Message, "NetworkPolicy") {
+		t.Errorf("the backup still says that it waits: %v %+v", err, b.Status.Conditions)
 	}
 }
 

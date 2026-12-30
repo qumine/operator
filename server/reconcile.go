@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -13,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/resourceversion"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -51,9 +53,13 @@ type Reconciler struct {
 	AgentClient       agentClient
 	Events            events.EventRecorder
 	mem               memory
+	copies            copies
 	// poller polls agents once SetupWithManager made it.
 	poller         *poller
 	DisableGateway bool
+	// Workers is how many servers are reconciled at once, DefaultWorkers
+	// when it is 0.
+	Workers int
 	// gatewayProblem is why routes are unavailable, discovered once at
 	// startup. While it is set, no route is read or watched.
 	gatewayProblem string
@@ -64,10 +70,16 @@ type agentClient interface {
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
-	return kube.RequeueOnConflict(r.reconcile(ctx, req))
+	res, err := r.reconcile(ctx, req)
+	if err == nil && !r.oneByOne() {
+		// The queue would keep a request's priority for every later pass. Only
+		// one that failed is still what someone waits for.
+		res.Priority = new(0)
+	}
+	return kube.RequeueOnConflict(res, err)
 }
 
-func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
+func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res ctrl.Result, err error) {
 	var srv v1alpha1.MinecraftServer
 	if err := r.Get(ctx, req.NamespacedName, &srv); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -78,6 +90,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	if !srv.DeletionTimestamp.IsZero() {
 		r.pollAgent(ctx, req.NamespacedName, nil, nil)
 		return r.finalize(ctx, &srv)
+	}
+	if r.behindOwnStatus(&srv) {
+		// The conflict it would end in, so a request is still one next time.
+		return ctrl.Result{}, apierrors.NewConflict(v1alpha1.SchemeGroupVersion.WithResource("minecraftservers").GroupResource(), srv.Name, errStaleServer)
 	}
 	if err := kube.SetFinalizer(ctx, r.Client, &srv, Finalizer, true); err != nil {
 		return ctrl.Result{}, err
@@ -131,6 +147,12 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if r.poller != nil {
 		r.poller.release(req.NamespacedName)
+	}
+	if obs.pvc != nil {
+		// Whatever this pass ends with: the volume can be backed up and its
+		// files opened, which wait for these policies.
+		policies := errors.Join(r.applyJobPolicy(ctx, &srv, ""), r.ensurePolicy(ctx, &srv, FilesNetworkPolicy(&srv, r.Network)))
+		defer func() { err = errors.Join(policies, err) }()
 	}
 	if req := srv.Spec.Recovery; req != nil && !recoveryComplete(req, srv.Status.Recovery) {
 		return r.recoverSelection(ctx, &srv, obs, st, input)
@@ -303,7 +325,33 @@ func (r *Reconciler) writeStatus(ctx context.Context, srv *v1alpha1.MinecraftSer
 
 func (r *Reconciler) updateStatus(ctx context.Context, srv *v1alpha1.MinecraftServer) error {
 	*srv = *srv.DeepCopy()
-	return r.Status().Update(ctx, srv)
+	if err := r.Status().Update(ctx, srv); err != nil {
+		return err
+	}
+	r.mem.with(srv.UID, func(m *serverMemory) { m.statusVersion, m.statusWritten = srv.ResourceVersion, time.Now() })
+	return nil
+}
+
+var errStaleServer = errors.New("the cache is behind the operator's last status write")
+
+const ownStatusWait = 10 * time.Second
+
+// behindOwnStatus reports that srv, read from the cache, is older than the
+// operator's last status write. A pass on it would end in a conflict after
+// all its other requests. The write's own event enqueues the server. This ends
+// after ownStatusWait: versions run back when a cluster's storage is restored.
+func (r *Reconciler) behindOwnStatus(srv *v1alpha1.MinecraftServer) bool {
+	var written string
+	r.mem.with(srv.UID, func(m *serverMemory) {
+		if time.Since(m.statusWritten) < ownStatusWait {
+			written = m.statusVersion
+		}
+	})
+	if written == "" || r.oneByOne() {
+		return false
+	}
+	order, err := resourceversion.CompareResourceVersion(srv.ResourceVersion, written)
+	return err == nil && order < 0
 }
 
 // pollAgent polls the agent in srv's Pod while the Pod is ready, and stops

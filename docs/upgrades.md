@@ -43,3 +43,13 @@ Compare the server conditions and active claims with the state before the upgrad
 ## Roll back the controller
 
 Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. [Let running backups finish](#upgrade-precautions) first: an older controller completes them without the newer checks. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
+
+**From a release after v0.14.0**, going back is not needed to reconcile servers one after the other again: [two flags](flags.md#one-server-at-a-time) do that. An older controller creates NetworkPolicies under its own names beside the ones with a server's UID in their name. Kubernetes allows what either of them allows, so a stricter class or flag has no effect until the newer ones are gone. Once the older controller runs and every server has a policy with its own name, delete them:
+
+```sh
+kubectl get networkpolicy -A -l app.kubernetes.io/managed-by=qumine-operator --no-headers \
+  | awk '$2 ~ /\.(server|job|files)\.[0-9a-f-]+$/ {print $1, $2}' \
+  | while read -r ns name; do kubectl -n "$ns" delete networkpolicy "$name"; done
+```
+
+A later upgrade also removes them.

@@ -47,7 +47,7 @@ var (
 	k8s client.Client
 	// store is the backup bucket and agents the server agents of all tests.
 	store  = optest.NewMemoryStore()
-	agents = &scenarioAgents{Agents: optest.NewAgents(store), access: map[string]*agentv1.AccessReport{}}
+	agents = &scenarioAgents{Agents: optest.NewAgents(store), access: map[string]*agentv1.AccessReport{}, capturing: map[string]bool{}}
 )
 
 func TestMain(m *testing.M) {

@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
+
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -100,7 +105,7 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if class.Spec.Network == nil || class.Spec.Network.Egress != v1alpha1.EgressUnrestricted {
 		egress = sandbox.DownloadEgress(opts)
 	}
-	return networkPolicy(srv, policyName(srv), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
+	return networkPolicy(srv, PolicyName(srv, "server"), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
 }
 
 func gatewayPeers(ref gwapiv1.ParentReference) []networkingv1.NetworkPolicyPeer {
@@ -126,14 +131,51 @@ func networkPolicy(srv *v1alpha1.MinecraftServer, name, component string, pods m
 
 func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
 	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "files"}
-	return networkPolicy(srv, srv.Name+"-files", "files", pods,
+	return networkPolicy(srv, PolicyName(srv, "files"), "files", pods,
 		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
 }
 
-func JobNetworkPolicyName(srv *v1alpha1.MinecraftServer) string { return srv.Name + "-jobs" }
+// PolicyName is a name that nobody else's policy has. An apply would take that
+// over, and the server and its Jobs must never run without theirs. No server's
+// name has a dot, so it is none that an older operator gave (olderPolicyName).
+func PolicyName(srv *v1alpha1.MinecraftServer, component string) string {
+	return srv.Name + "." + component + "." + string(srv.UID)
+}
+
+// olderPolicyName is the name older operators gave the policy, which
+// the policies of existing servers keep.
+func olderPolicyName(srv *v1alpha1.MinecraftServer, component string) string {
+	switch component {
+	case "job":
+		return srv.Name + "-jobs"
+	case "files":
+		return srv.Name + "-files"
+	}
+	return srv.Name
+}
+
+// HasPolicy reports whether a policy of srv's selects its Pods of component,
+// job or files, and no others. Whoever starts one checks this first, uncached:
+// without a policy, such a Pod can reach and be reached by everything. It only
+// checks: the server controller, which also records restores on the policy,
+// applies it.
+func HasPolicy(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, component string) (bool, error) {
+	pods := metav1.LabelSelector{MatchLabels: map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: component}}
+	for _, name := range []string{PolicyName(srv, component), olderPolicyName(srv, component)} {
+		np := &networkingv1.NetworkPolicy{}
+		found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: name}, np)
+		if err != nil {
+			return false, err
+		}
+		if found && np.DeletionTimestamp.IsZero() && equality.Semantic.DeepEqual(np.Spec.PodSelector, pods) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // JobNetworkPolicy gives Job Pods public egress: restores download archives.
 func JobNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
 	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "job"}
-	return networkPolicy(srv, JobNetworkPolicyName(srv), "job", pods, nil, sandbox.DownloadEgress(opts))
+	return networkPolicy(srv, PolicyName(srv, "job"), "job", pods, nil, sandbox.DownloadEgress(opts))
 }

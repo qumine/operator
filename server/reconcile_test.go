@@ -55,7 +55,7 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 	manual := &v1alpha1.MinecraftBackup{Name: FinalBackupName(srv), Namespace: "games",
 		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "deleting", ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupManual},
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted}}
-	c := fakeClient(srv, class, pvc, manual)
+	c := fakeClient(srv, class, pvc, manual, JobNetworkPolicy(srv, optest.Network))
 	recorder := events.NewFakeRecorder(1)
 	r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
@@ -88,7 +88,7 @@ func TestFailedFinalBackupIsReported(t *testing.T) {
 	failed := &v1alpha1.MinecraftBackup{Name: FinalBackupName(srv), Namespace: "games", Finalizers: []string{"qumine.io/backup"},
 		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "deleting", ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupFinal},
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationFailed}}
-	c := fakeClient(srv, class, pvc, failed)
+	c := fakeClient(srv, class, pvc, failed, JobNetworkPolicy(srv, optest.Network))
 	recorder := events.NewFakeRecorder(1)
 	r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 	pass := func() (event string) {
@@ -205,7 +205,7 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 		srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
-		c := fakeClientWith(optest.RefusedBackups(), srv, class, pvc)
+		c := fakeClientWith(optest.RefusedBackups(), srv, class, pvc, JobNetworkPolicy(srv, optest.Network))
 		recorder := events.NewFakeRecorder(1)
 		r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
@@ -327,7 +327,7 @@ func TestRestoreHoldsBedrockServerWithoutListener(t *testing.T) {
 			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
 				t.Fatal(err)
 			}
-			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: JobNetworkPolicyName(srv)}
+			jobs := &networkingv1.NetworkPolicy{Namespace: srv.Namespace, Name: PolicyName(srv, "job")}
 			if c.Read(jobs); jobs.Annotations[queue.AnnotationRestoreHold] != string(restore.UID) {
 				t.Errorf("the restore's hold was not recorded: %v", jobs.Annotations)
 			}
@@ -533,11 +533,11 @@ func TestCopiedPodSettingsFailOnReadErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Reconciler{APIReader: failingReads(t, tt.source), OperatorNamespace: optest.OperatorNamespace, CABundle: "extra-ca"}
+			r := &Reconciler{APIReader: failingReads(t, tt.source, catalog), OperatorNamespace: optest.OperatorNamespace, CABundle: "extra-ca"}
 			if name, err := tt.copyFor(r); !apierrors.IsServiceUnavailable(err) {
 				t.Errorf("with the API unavailable = %q, %v; want the read error", name, err)
 			}
-			r.APIReader = fakeClient()
+			r.APIReader = fakeClient(catalog)
 			if name, err := tt.copyFor(r); name != "" || err != nil {
 				t.Errorf("without a source = %q, %v; want none", name, err)
 			}

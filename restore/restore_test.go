@@ -481,7 +481,7 @@ func TestDeletingServerFailsItsRestore(t *testing.T) {
 		}
 		return c.Create(ctx, obj, opts...)
 	}}
-	c := fakeClientWith(withUIDs, append(objs, loc, optest.ServerStatefulSet(srv, "committing-data"))...)
+	c := fakeClientWith(withUIDs, append(objs, loc, optest.ServerStatefulSet(srv, "committing-data"), server.JobNetworkPolicy(srv, optest.Network))...)
 	servers := &server.Reconciler{Client: c, APIReader: c, Events: events.NewFakeRecorder(10)}
 	restores := &Reconciler{Client: c, APIReader: c}
 	store := optest.NewMemoryStore()
