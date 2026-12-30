@@ -11,7 +11,7 @@ Before you start:
 - Set `spec.backups.requireBeforeUpdate: true` on servers that must not change software without a backup.
 - Allow the content check Job network access to the configured sources and temporary disk space.
 
-**Running backups.** Let them finish before you upgrade or roll back across the release that adds `status.objectStore.captured`. A backup to object storage whose upload the older operator just completed fails after the upgrade, because nothing says what was uploaded. That is most annoying for a `Final`, `BeforeUpdate` or `BeforeRestore` backup, which a deletion, an update or a restore waits for: take it again. This lists the ones that still run:
+**Running backups.** Let them finish before you upgrade or roll back across v0.14.0, which adds `status.objectStore.captured`. A backup to object storage whose upload the older operator just completed fails after the upgrade, because nothing says what was uploaded. That is most annoying for a `Final`, `BeforeUpdate` or `BeforeRestore` backup, which a deletion, an update or a restore waits for: take it again. This lists the ones that still run:
 
 ```sh
 kubectl get minecraftbackups -A -o json |

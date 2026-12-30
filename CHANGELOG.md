@@ -4,16 +4,14 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+## 0.14.0 · 2026-12-30
+
 **Update the CRDs before the controller, and [let running backups finish](docs/upgrades.md#upgrade-precautions) first.** With older CRDs no backup to object storage completes, and the operator's log says so. They go on once the CRDs are updated. Existing worlds need no migration, and upgrading Operator restarts no running server.
 
 - A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. While a backup runs, `status.objectStore.captured` shows what was uploaded.
 - Verification now unpacks the archive too, still within six hours. That matters for very large ones: 500 GiB need [24 MiB/s on average](docs/backups.md#verification).
 - A backup whose upload an older operator completed just before the upgrade fails, because nothing says what was uploaded. Take it again.
-Update the CRDs before the controller. Existing worlds need no migration.
-
 - A completed backup can be held with `spec.holdUntil`, up to seven days past its expiry, for example while something still restores from it. The hold counts once `status.heldUntil` is set for the current generation. [Details](docs/schedules.md#hold-a-backup). An older Operator ignores the field and deletes the backup at its expiry, so let holds end before you go back.
-Update the CRDs before the controller. Existing worlds need no migration.
-
 - `status.uploadedBytes` of a MinecraftBackup says how much of a running server's archive is uploaded so far. It grows by whole parts, of 64 MiB for most servers, and goes once the backup ends. The final size isn't known before that, so it gives no percentage. Backups of stopped volumes don't have it.
 
 ## 0.13.0 · 2026-12-29
