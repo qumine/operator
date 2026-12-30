@@ -12,6 +12,7 @@ Existing worlds need no migration, the CRDs are unchanged and upgrading Operator
 - Two servers whose names overlap no longer take each other's objects. The ports Service of a server `fox` has the name of the Service of a server `fox-ports`: whichever exists first keeps it, and the other server reports the name as taken. The NetworkPolicies of new servers have the server's UID in their name, such as `fox.job.<UID>`, as `fox-jobs` was the name of two policies. Existing servers keep their policies' names.
 - The Job of an offline or final backup and the file manager start only once the server's NetworkPolicy for them is there. A backup that waits for it says so in its condition, and a deletion whose final backup waits has a `FinalBackupBlocked` event with the reason.
 - A CA bundle or registry Secret that is rotated while Operator copies it is no longer reverted to the one before.
+- The [stats](docs/stats.md#questions-before-the-world-opens) say what Forge before Minecraft 1.14 asks before it opens a world, while the server waits for an answer in its console. This needs a Server release that reports it.
 
 ## 0.14.0 · 2026-12-30
 

@@ -71,5 +71,6 @@ func displayStatus(st agentv1.Status) agentv1.Status {
 		StartedAt:     st.StartedAt,
 		Resources:     st.Resources,
 		Installation:  st.Installation,
+		Question:      st.Question,
 	}
 }

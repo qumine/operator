@@ -58,6 +58,10 @@ The 200 body has `state`, `players`, `ticks`, `roster`, `dataUsedBytes`, `starte
 
 A warm start reports `cache: verified`, `source: cache` and zero `downloads` and `downloadBytes`. Cold starts distinguish direct and mirrored transfers. The counters cover only verified game files the agent downloads, not image pulls, mods or third-party installer traffic. See [all fields and timing boundaries](https://server.qumine.io/docs/status/#installation-diagnostics).
 
+## Questions before the world opens
+
+Forge before Minecraft 1.14, and mods for it, can ask in the console before a world is opened, for example whether blocks of a mod that is gone may be removed. The server then waits without end, with phase `Starting`. Meanwhile `question` has the text as `message`, the number of lines left out as `moreLines`, and `askedAt`. Nobody answers for you: send `fml confirm` or `fml cancel` to the console, or stop the server to leave the world as it is. A mod can print the same text, so use this for display only. It needs a Server release with [this field](https://server.qumine.io/docs/status/#questions-before-the-world-opens).
+
 ## Trust
 
 The agent shares its Pod with plugin and mod code, so treat these stats as untrusted and never use them for billing.

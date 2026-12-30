@@ -55,6 +55,7 @@ func TestStats(t *testing.T) {
 		Ticks:        &agentv1.Ticks{At: at, TPS: 19.9, MSPT: new(8.5)},
 		Roster:       &agentv1.Roster{Names: []string{"Alex", "Sam", "Robin"}, Complete: true},
 		Installation: &agentv1.Installation{Phase: "Ready", Source: "cache", Cache: "verified", PhaseStartedAt: at},
+		Question:     &agentv1.Question{Message: "Missing Blocks/Items:\nmod:a", MoreLines: 2, AskedAt: at},
 		Resources: &agentv1.Resources{At: at, Session: "s1", CPUUsageMicros: 123456789, CPUMillis: 850, CPULimitMillis: 2000,
 			MemoryBytes: 3 << 30, MemoryLimitBytes: 4 << 30, Heap: &agentv1.Heap{UsedBytes: 1 << 30, MaxBytes: 3 << 30, At: at}},
 	}
