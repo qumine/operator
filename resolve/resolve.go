@@ -126,6 +126,7 @@ type PodSettings struct {
 	ImagePullSecret        string              `json:"imagePullSecret,omitempty"`
 	CABundle               string              `json:"caBundle,omitempty"`
 	DownloadProxy          string              `json:"downloadProxy,omitempty"`
+	DownloadCache          string              `json:"downloadCache,omitempty"`
 	// LiveBackupTimeout is empty for the agent's own default, which images
 	// before Server 0.3.0 need: they do not know the flag.
 	LiveBackupTimeout string `json:"liveBackupTimeout,omitempty"`
@@ -168,6 +169,8 @@ type Input struct {
 	DownloadProxy   string
 	DownloadMirrors map[string]string
 	CatalogMirror   string
+	// DownloadCache is the cache's address, for classes that prefer it.
+	DownloadCache string
 }
 
 type Violation struct {
@@ -343,8 +346,14 @@ func podFor(in Input, runtime runtimev1.Runtime, cfg runtimev1.ServerConfig) Pod
 	}
 	// Use the effective distribution even while an incompatible upgrade
 	// is held. Persist only the selected URL in the applied template.
-	if mirror, ok := in.DownloadMirrors[string(sw)]; ok {
+	mirror, chosen := in.DownloadMirrors[string(sw)]
+	if chosen {
 		pod.DownloadProxy = mirror
+	}
+	// Those are strict, also an empty mirror for direct downloads. A cache is
+	// only asked first.
+	if d := class.Spec.Downloads; pod.DownloadProxy == "" && !chosen && d != nil && d.Cache == v1alpha1.DownloadCachePrefer {
+		pod.DownloadCache = in.DownloadCache
 	}
 	return pod
 }

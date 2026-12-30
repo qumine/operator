@@ -44,6 +44,17 @@ Compare the server conditions and active claims with the state before the upgrad
 
 Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. [Let running backups finish](#upgrade-precautions) first: an older controller completes them without the newer checks. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
 
+### With the download cache
+
+Versions before v0.16.0 don't know the [download cache](helm.md#download-cache) and refuse to start with its flag. So:
+
+1. Remove `downloadCacheService` from your values, or `--download-cache-service` from the arguments. `helm rollback` does that by itself if the older revision didn't have it.
+2. Go back, and keep the newer CRDs. If you must replace them with older ones too, remove `spec.downloads` from all classes first.
+
+**Running servers go on,** unless their class has `updatePolicy: Immediate`: those restart. The others keep the cache's address until their next start. The older version takes the way to the cache out of their NetworkPolicies, and they download directly if they need a file. Servers with `network.egress: Unrestricted`, or with another NetworkPolicy that allows it, can still reach the cache. If nobody may use it from now on, close it on its own side: change its `clients` or uninstall it.
+
+### Names of servers
+
 **From v0.15.0**, going back is not needed to reconcile servers one after the other again: [two flags](flags.md#one-server-at-a-time) do that. **Don't go back while the name of one server is that of another in its namespace plus `-jobs` or `-files`,** such as `fox` and `fox-jobs`. An older controller gives two of their NetworkPolicies the same name, so one of them is missing. Create no servers while you go back, and no such pair as long as the older controller runs. This lists the pairs there are now. An error message means that the list isn't complete, even if it is empty:
 
 ```sh

@@ -22,6 +22,7 @@ type NetworkOptions struct {
 	ServerMetricsNamespace         string
 	OperatorNamespace              string
 	MirrorService, MirrorNamespace string
+	CacheService, CacheNamespace   string
 	OperatorPodLabels              map[string]string
 	DNSNamespace                   string
 	DNSPodLabels                   map[string]string
@@ -36,16 +37,39 @@ type NetworkOptions struct {
 
 // SetMirror restricts in-cluster cache access to one service and namespace.
 func (o *NetworkOptions) SetMirror(value string) error {
+	svc, ns, err := serviceRef(value)
+	if err == nil {
+		o.MirrorService, o.MirrorNamespace = svc, ns
+	}
+	return err
+}
+
+// SetCache lets servers and their Jobs reach one download cache.
+func (o *NetworkOptions) SetCache(value string) error {
+	svc, ns, err := serviceRef(value)
+	if err == nil {
+		o.CacheService, o.CacheNamespace = svc, ns
+	}
+	return err
+}
+
+func serviceRef(value string) (name, namespace string, err error) {
 	if value == "" {
-		o.MirrorService, o.MirrorNamespace = "", ""
-		return nil
+		return "", "", nil
 	}
 	svc, ns, ok := strings.Cut(value, ".")
 	if !ok || len(validation.IsDNS1035Label(svc)) != 0 || len(validation.IsDNS1123Label(ns)) != 0 {
-		return errors.New("expected a mirror service as name.namespace")
+		return "", "", errors.New("expected a service as name.namespace")
 	}
-	o.MirrorService, o.MirrorNamespace = svc, ns
-	return nil
+	return svc, ns, nil
+}
+
+// CacheURL is the download cache's address, or "" without one.
+func (o NetworkOptions) CacheURL() string {
+	if o.CacheService == "" {
+		return ""
+	}
+	return "http://" + o.CacheService + "." + o.CacheNamespace + ".svc:8090"
 }
 
 func (o NetworkOptions) MirrorURL() string {
@@ -60,18 +84,25 @@ func (o NetworkOptions) MirrorURL() string {
 func DownloadEgress(o NetworkOptions) []networkingv1.NetworkPolicyEgressRule {
 	rules := []networkingv1.NetworkPolicyEgressRule{DNSEgress(o), PublicEgress(o)}
 	if o.MirrorService != "" {
-		rules = append(rules, networkingv1.NetworkPolicyEgressRule{
-			To: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: NamespaceSelector(o.MirrorNamespace),
-				PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-					"app.kubernetes.io/name":     "qumine-mirror",
-					"app.kubernetes.io/instance": o.MirrorService,
-				}},
-			}},
-			Ports: []networkingv1.NetworkPolicyPort{Port(8090, corev1.ProtocolTCP)},
-		})
+		rules = append(rules, serviceEgress("qumine-mirror", o.MirrorService, o.MirrorNamespace))
+	}
+	if o.CacheService != "" {
+		rules = append(rules, serviceEgress("qumine-cache", o.CacheService, o.CacheNamespace))
 	}
 	return rules
+}
+
+func serviceEgress(app, instance, namespace string) networkingv1.NetworkPolicyEgressRule {
+	return networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: NamespaceSelector(namespace),
+			PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"app.kubernetes.io/name":     app,
+				"app.kubernetes.io/instance": instance,
+			}},
+		}},
+		Ports: []networkingv1.NetworkPolicyPort{Port(8090, corev1.ProtocolTCP)},
+	}
 }
 
 // DefaultEgressDenyCIDRs covers private, shared, loopback and link-local

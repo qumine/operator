@@ -16,7 +16,11 @@ resources:
 # Enable after installing QuMine Gateway to publish MinecraftRoutes and wake on join.
 gateway:
   enabled: false
-# Optional base URL for the server Pods' cache of verified runtime downloads.
+# Optional QuMine Cache, as <release>.<namespace>, e.g. downloads.qumine-cache. Servers of
+# classes with spec.downloads.cache: Prefer ask it for public files first, and
+# download directly if it can't deliver them.
+downloadCacheService: ""
+# Optional base URL for the server Pods' strict cache of verified runtime downloads.
 downloadProxy: ""
 # Optional QuMine mirror service, e.g. game-mirror.qumine-cache. Bundled pins only.
 catalogMirrorService: ""

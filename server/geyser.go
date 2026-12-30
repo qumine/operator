@@ -57,6 +57,10 @@ func addGeyser(pod *corev1.PodSpec, a *resolve.Applied, env []corev1.EnvVar) {
 	if a.Server.ProxyProtocol == runtimev1.ProxyProtocolV2 {
 		c.Env = append(c.Env, corev1.EnvVar{Name: envGeyserHAProxy, Value: "true"})
 	}
+	// From the applied settings, so that it waits for the next start as they do.
+	if a.Pod.DownloadCache != "" {
+		c.Env = append(c.Env, corev1.EnvVar{Name: runtimev1.EnvDownloadCache, Value: a.Pod.DownloadCache})
+	}
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "geyser-tmp", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("1Gi"))}})
 	pod.Containers = append(pod.Containers, c)
 }

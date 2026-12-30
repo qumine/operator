@@ -309,16 +309,19 @@ type Installation struct {
 	// Source is cache, direct, or mirror for the game artifacts.
 	Source string `json:"source,omitempty"`
 	// Artifact is the expected digest of the transfer in progress.
-	Artifact         string `json:"artifact,omitempty"`
-	Downloads        int    `json:"downloads"`
-	DownloadBytes    int64  `json:"downloadBytes"`
-	MirrorHits       int    `json:"mirrorHits,omitempty"`
-	MirrorMisses     int    `json:"mirrorMisses,omitempty"`
-	CheckCacheMillis int64  `json:"checkCacheMillis"`
-	DownloadMillis   int64  `json:"downloadMillis"`
-	InstallMillis    int64  `json:"installMillis"`
-	ContentMillis    int64  `json:"contentMillis"`
-	StartupMillis    int64  `json:"startupMillis"`
+	Artifact      string `json:"artifact,omitempty"`
+	Downloads     int    `json:"downloads"`
+	DownloadBytes int64  `json:"downloadBytes"`
+	MirrorHits    int    `json:"mirrorHits,omitempty"`
+	MirrorMisses  int    `json:"mirrorMisses,omitempty"`
+	// MirrorFallbacks counts files the download cache didn't deliver, which then
+	// came from their own site.
+	MirrorFallbacks  int   `json:"mirrorFallbacks,omitempty"`
+	CheckCacheMillis int64 `json:"checkCacheMillis"`
+	DownloadMillis   int64 `json:"downloadMillis"`
+	InstallMillis    int64 `json:"installMillis"`
+	ContentMillis    int64 `json:"contentMillis"`
+	StartupMillis    int64 `json:"startupMillis"`
 }
 
 // Resources is the container's CPU and memory, read from cgroup v2 about

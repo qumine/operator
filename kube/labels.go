@@ -12,4 +12,9 @@ const (
 	// the server's selector labels, so its Service never routes players to
 	// them and its NetworkPolicy does not apply to them.
 	LabelJobServer = "qumine.io/job-server"
+
+	// LabelDownloads is DownloadsCache on Pods that ask the download cache, so
+	// that its own NetworkPolicy can admit those alone.
+	LabelDownloads = "qumine.io/downloads"
+	DownloadsCache = "cache"
 )
