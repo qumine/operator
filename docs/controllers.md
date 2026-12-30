@@ -31,7 +31,7 @@ Reserve the `qumine-operator` ServiceAccount for the controller. The controller 
 | StatefulSet | `<server>` | Zero or one game Pod. Non-root with read-only root filesystem, dropped capabilities and no API token. |
 | Service | `<server>` | Headless for private or Gateway use. Direct exposure uses the class Service type. Changing between these forms recreates the Service. See [protocols and ports](../api/README.md#exposure-and-ports). |
 | Service | `<server>-ports` | [Published extra ports](updates.md#ports-and-plugin-settings) for a Gateway class. Removed when no longer needed. |
-| NetworkPolicies | `<server>.server`, `<server>.job`, `<server>.files` | Servers from before 0.14.0 keep `<server>`, `<server>-jobs` and `<server>-files`. Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
+| NetworkPolicies | `<server>.server`, `<server>.job`, `<server>.files` | Servers that an older Operator created keep `<server>`, `<server>-jobs` and `<server>-files`. Game ingress depends on exposure. Jobs have no ingress. Files Pods allow the operator’s agent connection and DNS egress. |
 | MinecraftRoute | `<server>` | Gateway exposure only. Tracks messages, drain, wake and activity. Uses the [appropriate listener parents](bedrock.md#publication-conditions) and optional [voice bridge](voice.md). |
 | Jobs | `qumine-backup-…`, `qumine-restore-…`, `qumine-verify-…` | Capture and restore use the server namespace and placement. Verification runs in the operator namespace with the operator image. |
 | Lease | `<server>-operation` | Reserves one operation by UID. Tracks snapshot save pause and resume. |

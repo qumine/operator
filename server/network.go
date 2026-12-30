@@ -136,7 +136,7 @@ func PolicyName(srv *v1alpha1.MinecraftServer, component string) string {
 	return srv.Name + "." + component
 }
 
-// olderPolicyName is the name operators before 0.14.0 gave the policy, which
+// olderPolicyName is the name older operators gave the policy, which
 // the policies of existing servers keep.
 func olderPolicyName(srv *v1alpha1.MinecraftServer, component string) string {
 	switch component {

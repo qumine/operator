@@ -222,7 +222,7 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 	})
 	fs.BoolVar(&o.gatewayIntegration, "gateway-integration", true, "Use MinecraftRoute when installed. Disable for a standalone operator without gateway permissions.")
 	fs.IntVar(&o.serverWorkers, "server-workers", server.DefaultWorkers,
-		"How many MinecraftServers are reconciled at once, at most. One server is never reconciled twice at the same time. 1 reconciles them one after the other, as before 0.14.")
+		"How many MinecraftServers are reconciled at once, at most. One server is never reconciled twice at the same time. 1 reconciles them one after the other.")
 	fs.Float64Var(&o.kubeAPIQPS, "kube-api-qps", 40,
 		"Requests per second the operator sends to the Kubernetes API on average, leader election aside. 0 leaves the limit to the API server's priority and fairness.")
 	fs.IntVar(&o.kubeAPIBurst, "kube-api-burst", 20, "Requests the operator may send at once after a quiet moment, before --kube-api-qps holds them back.")
