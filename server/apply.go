@@ -265,7 +265,7 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, p *pass) error {
 	if err := r.ensureToken(ctx, p); err != nil {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
-	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
+	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil && !errors.As(err, &obs.policyTaken) {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
 	if obs.svcNameTaken, err = r.ensureService(ctx, srv, obs.svc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
@@ -410,15 +410,29 @@ func (r *Reconciler) ownByApply(ctx context.Context, live client.Object) error {
 	return r.Patch(ctx, live, client.RawPatch(types.JSONPatchType, patch))
 }
 
+// ensurePolicies applies the server's policies, also the others when the name
+// of one is taken, which it then returns as a policyTaken.
 func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) error {
+	var taken policyTaken
 	for _, policy := range []*networkingv1.NetworkPolicy{
 		NetworkPolicy(srv, class, r.Network), JobNetworkPolicy(srv, r.Network), FilesNetworkPolicy(srv, r.Network),
 	} {
-		if err := r.ensurePolicy(ctx, srv, policy); err != nil {
+		if err := r.ensurePolicy(ctx, srv, policy); err != nil && !errors.As(err, &taken) {
 			return err
 		}
 	}
+	if taken != "" {
+		return taken
+	}
 	return nil
+}
+
+// policyTaken is the name of a policy that the server needs and someone else
+// has. Neither the server nor a Job starts without it.
+type policyTaken string
+
+func (p policyTaken) Error() string {
+	return fmt.Sprintf("the NetworkPolicy %s is not this server's. Delete or rename it, as nothing of the server starts without its own", string(p))
 }
 
 // ensurePolicy applies policy under its own name (PolicyName), or under the
@@ -446,8 +460,8 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 	return client.IgnoreNotFound(r.Delete(ctx, extra, client.Preconditions{UID: &extra.UID}))
 }
 
-// ensureOwnPolicy applies policy unless someone else has one of its name. The
-// server must not run without it, so that is an error.
+// ensureOwnPolicy applies policy unless someone else has one of its name
+// (policyTaken).
 func (r *Reconciler) ensureOwnPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, policy *networkingv1.NetworkPolicy) error {
 	key := client.ObjectKeyFromObject(policy)
 	live, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, key)
@@ -466,9 +480,8 @@ func (r *Reconciler) ensureOwnPolicy(ctx context.Context, srv *v1alpha1.Minecraf
 		}
 	}
 	if !metav1.IsControlledBy(live, srv) {
-		r.Events.Eventf(srv, nil, corev1.EventTypeWarning, "PolicyNameTaken", "Reconcile",
-			"the NetworkPolicy %s is not this server's. Delete or rename it, as the server does not start without its own", key.Name)
-		return fmt.Errorf("the NetworkPolicy %s is not this server's", key.Name)
+		r.Events.Eventf(srv, nil, corev1.EventTypeWarning, "PolicyNameTaken", "Reconcile", "%s", policyTaken(key.Name).Error())
+		return policyTaken(key.Name)
 	}
 	if err := r.ownByApply(ctx, live); err != nil {
 		return err

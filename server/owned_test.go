@@ -1,14 +1,16 @@
 package server
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -85,30 +87,65 @@ func TestClearingLeavesOthersPolicies(t *testing.T) {
 }
 
 // A policy that someone else made keeps what it says. The server, which would
-// run without its own, does not start.
+// run without its own, does not start, but it can always be stopped.
 func TestAnothersPolicyIsNotTakenOver(t *testing.T) {
 	c := optest.NewCluster(t, indexes)
 	c.Fixtures("strict", false)
-	c.MustCreate(optest.NewServer("fox", "strict"))
-	deny := &networkingv1.NetworkPolicy{Namespace: "games", Name: "fox.job", Spec: networkingv1.NetworkPolicySpec{
-		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}}}
-	c.MustCreate(deny)
 	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: optest.OperatorNamespace, Agents: optest.Keyring,
 		Events: &events.FakeRecorder{}, Network: optest.Network}
-	for range 2 {
-		if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key("fox")}); err == nil {
-			t.Error("the pass reports no problem")
+	passes := func(name string) {
+		t.Helper()
+		for range 5 {
+			if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(name)}); err != nil {
+				t.Error(err)
+			}
 		}
 	}
-	now := &networkingv1.NetworkPolicy{}
-	if err := c.Get(t.Context(), optest.Key("fox.job"), now); err != nil {
-		t.Fatal(err)
+	untouched := func(name string) {
+		t.Helper()
+		now := &networkingv1.NetworkPolicy{}
+		if err := c.Get(t.Context(), optest.Key(name), now); err != nil {
+			t.Fatal(err)
+		}
+		if len(now.OwnerReferences) != 0 || len(now.Spec.PodSelector.MatchLabels) != 0 {
+			t.Errorf("%s was taken over: owners %v, selects %v", name, now.OwnerReferences, now.Spec.PodSelector.MatchLabels)
+		}
 	}
-	if len(now.OwnerReferences) != 0 || len(now.Spec.PodSelector.MatchLabels) != 0 {
-		t.Errorf("the policy was taken over: owners %v, selects %v", now.OwnerReferences, now.Spec.PodSelector.MatchLabels)
+
+	c.MustCreate(&networkingv1.NetworkPolicy{Namespace: "games", Name: "fox.job"})
+	c.MustCreate(optest.NewServer("fox", "strict"))
+	passes("fox")
+	untouched("fox.job")
+	if n := *c.StatefulSet("fox").Spec.Replicas; n != 0 {
+		t.Errorf("the server started with %d replicas and without a policy of its own", n)
 	}
-	if c.Exists(optest.Key("fox"), &appsv1.StatefulSet{}) {
-		t.Error("the server started without a policy of its own")
+	if msg := fmt.Sprint(c.Server("fox").Status.Conditions); !strings.Contains(msg, "fox.job") {
+		t.Errorf("the status does not name the policy: %s", msg)
+	}
+
+	for name, stop := range map[string]func(*v1alpha1.MinecraftServer){
+		"plain": func(*v1alpha1.MinecraftServer) {},
+		// Its check needs the policy as well.
+		"updating": func(s *v1alpha1.MinecraftServer) { s.Spec.Software.Type = v1alpha1.SoftwareFolia },
+	} {
+		c.MustCreate(optest.NewServer(name, "strict"))
+		passes(name)
+		if n := *c.StatefulSet(name).Spec.Replicas; n != 1 {
+			t.Fatalf("%s has %d replicas before", name, n)
+		}
+		policy := &networkingv1.NetworkPolicy{}
+		if err := c.Get(t.Context(), optest.Key(name+".job"), policy); err != nil {
+			t.Fatal(err)
+		}
+		optest.Edit(c, policy, func(p *networkingv1.NetworkPolicy) {
+			p.OwnerReferences, p.Spec.PodSelector = nil, metav1.LabelSelector{}
+		})
+		optest.Edit(c, c.Server(name), func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped; stop(s) })
+		passes(name)
+		untouched(name + ".job")
+		if n := *c.StatefulSet(name).Spec.Replicas; n != 0 {
+			t.Errorf("%s did not stop: %d replicas", name, n)
+		}
 	}
 }
 

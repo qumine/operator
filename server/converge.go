@@ -121,8 +121,11 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.reconcileSupporting(ctx, p); err != nil {
 		return ctrl.Result{}, err
 	}
-	if obs.svcNameTaken || obs.portsNameTaken {
-		// Deleting a Service the operator does not watch brings no event.
+	if obs.policyTaken != "" && run.replicas > 0 && !workload.Started(obs.pod) {
+		p.wait(obs.policyTaken.Error())
+	}
+	if obs.svcNameTaken || obs.portsNameTaken || obs.policyTaken != "" {
+		// Deleting an object the operator does not watch brings no event.
 		run.after(time.Minute)
 	}
 
