@@ -16,6 +16,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -30,6 +31,7 @@ import (
 	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/optest"
 	"github.com/qumine/operator/queue"
+	"github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -232,6 +234,56 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 	b = optest.GetBackupFrom(t, c, optest.Key(b.Name))
 	if b.Annotations[annAgentStarted] == "" {
 		t.Errorf("annotations %v, want %s recorded", b.Annotations, annAgentStarted)
+	}
+}
+
+// The Job of an offline backup waits for the NetworkPolicy of the server's Jobs,
+// also when that goes after the backup began, and the backup says so.
+func TestOfflineCaptureWaitsForItsPolicy(t *testing.T) {
+	b, objs := backupObjects()
+	catalog := &v1alpha1.MinecraftRuntimeCatalog{Name: "publishing", Spec: v1alpha1.MinecraftRuntimeCatalogSpec{
+		Images: []v1alpha1.RuntimeImage{{Type: v1alpha1.SoftwarePaper, Version: "1.21.4", Image: optest.PaperImage, DataVersion: 4189}}}}
+	c := fakeClient(append(withoutPod(objs), catalog, b)...)
+	mem := optest.NewMemoryStore()
+	r := backupReconciler(c, mem, optest.NewAgents(mem))
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	policy := func() *networkingv1.NetworkPolicy { return server.JobNetworkPolicy(srv, optest.Network) }
+	waits := func(phase v1alpha1.OperationPhase) {
+		t.Helper()
+		for range 3 {
+			runPass(t, r, b)
+		}
+		if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("the Job started without a policy: %v", err)
+		}
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
+		if msg := b.Status.Conditions[0].Message; b.Status.Phase != phase || !strings.Contains(msg, "NetworkPolicy") {
+			t.Errorf("the backup is %s: %s", b.Status.Phase, msg)
+		}
+	}
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	waits(v1alpha1.OperationPending)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	waits(v1alpha1.OperationRunning)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &batchv1.Job{}); err != nil {
+		t.Errorf("no Job with a policy: %v", err)
+	}
+	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil || strings.Contains(b.Status.Conditions[0].Message, "NetworkPolicy") {
+		t.Errorf("the backup still says that it waits: %v %+v", err, b.Status.Conditions)
 	}
 }
 

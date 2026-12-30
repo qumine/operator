@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -63,9 +64,18 @@ func (r *Reconciler) finalize(ctx context.Context, srv *v1alpha1.MinecraftServer
 				"%s, so the final backup cannot be taken; the server keeps its volume until the class exists or spec.backups.finalBackup is false", classProblem)
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		case class != nil && class.Spec.Backups != nil:
+			// The backup waits for the policy itself, if it needs a Job.
+			unprotected := r.keepJobPolicy(ctx, srv)
 			done, err := r.finalBackup(ctx, srv)
 			if err != nil {
 				return ctrl.Result{}, err
+			}
+			if !done && unprotected != nil {
+				if !apierrors.IsConflict(unprotected) {
+					r.Events.Eventf(srv, nil, corev1.EventTypeWarning, "FinalBackupBlocked", "Delete",
+						"the NetworkPolicy for the final backup's Job can't be applied: %v; the server keeps its volume until it can be, or until spec.backups.finalBackup is false", unprotected)
+				}
+				return ctrl.Result{}, unprotected
 			}
 			if !done {
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -80,8 +90,33 @@ func (r *Reconciler) finalize(ctx context.Context, srv *v1alpha1.MinecraftServer
 			return ctrl.Result{}, err
 		}
 	}
+	if foreground(srv) {
+		np := JobNetworkPolicy(srv, r.Network)
+		if err := r.Delete(ctx, np); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	r.mem.forget(srv.UID)
 	return ctrl.Result{}, kube.SetFinalizer(ctx, r.Client, srv, Finalizer, false)
+}
+
+// foreground reports a deletion that waits for what the server owns, which the
+// garbage collector deletes first.
+func foreground(srv *v1alpha1.MinecraftServer) bool {
+	return controllerutil.ContainsFinalizer(srv, metav1.FinalizerDeleteDependents)
+}
+
+// keepJobPolicy sees to it that the Job of the final backup has its policy. In
+// a foreground deletion, one the server owns would be collected before that
+// Job ends, so finalize deletes it itself.
+func (r *Reconciler) keepJobPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer) error {
+	np := JobNetworkPolicy(srv, r.Network)
+	if foreground(srv) {
+		np.OwnerReferences = nil
+	} else if has, err := HasPolicy(ctx, r.APIReader, srv, "job"); err != nil || has {
+		return err
+	}
+	return r.apply(ctx, np)
 }
 
 // finalBackup reports done once the server's own final backup completed,

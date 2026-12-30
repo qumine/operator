@@ -17,6 +17,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,6 +32,7 @@ import (
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/sandbox"
+	"github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -359,6 +361,15 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		if alone, err := r.volumeAlone(ctx, srv); err != nil || !alone {
 			return nil, err
 		}
+		// It was there at the start, but can be deleted since.
+		if has, err := server.HasPolicy(ctx, r.APIReader, srv, "job"); err != nil {
+			return nil, err
+		} else if !has {
+			return nil, r.capturing(ctx, b, waitsForPolicy)
+		}
+		if err := r.capturing(ctx, b, "capturing through the stopped volume"); err != nil {
+			return nil, err
+		}
 		if err := r.createCaptureRequest(ctx, b, srv, name, u); err != nil {
 			return nil, err
 		}
@@ -393,6 +404,15 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		return nil, r.failCapture(ctx, b, u, "the backup Job reported no archive")
 	}
 	return capturedBy(*res.Backup), nil
+}
+
+// capturing says in the condition of a running b what it does now.
+func (r *Reconciler) capturing(ctx context.Context, b *v1alpha1.MinecraftBackup, msg string) error {
+	if c := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); c != nil && c.Message == msg {
+		return nil
+	}
+	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionUnknown, "Running", msg)
+	return r.Status().Update(ctx, b)
 }
 
 // createCaptureRequest signs the part URLs once, for the capture Job's

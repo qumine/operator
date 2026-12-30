@@ -55,7 +55,7 @@ func TestFinalBackupIsTheServersOwn(t *testing.T) {
 	manual := &v1alpha1.MinecraftBackup{Name: FinalBackupName(srv), Namespace: "games",
 		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "deleting", ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupManual},
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationCompleted}}
-	c := fakeClient(srv, class, pvc, manual)
+	c := fakeClient(srv, class, pvc, manual, JobNetworkPolicy(srv, optest.Network))
 	recorder := events.NewFakeRecorder(1)
 	r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {
@@ -88,7 +88,7 @@ func TestFailedFinalBackupIsReported(t *testing.T) {
 	failed := &v1alpha1.MinecraftBackup{Name: FinalBackupName(srv), Namespace: "games", Finalizers: []string{"qumine.io/backup"},
 		Spec:   v1alpha1.MinecraftBackupSpec{ServerName: "deleting", ServerUID: v1alpha1.UID(srv.UID), Trigger: v1alpha1.BackupFinal},
 		Status: v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationFailed}}
-	c := fakeClient(srv, class, pvc, failed)
+	c := fakeClient(srv, class, pvc, failed, JobNetworkPolicy(srv, optest.Network))
 	recorder := events.NewFakeRecorder(1)
 	r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 	pass := func() (event string) {
@@ -205,7 +205,7 @@ func TestRefusedBackupsAreReported(t *testing.T) {
 		srv.Finalizers, srv.DeletionTimestamp = []string{Finalizer}, new(metav1.Now())
 		pvc := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
 		pvc.Annotations = map[string]string{workload.AnnotationDataInitializedTime: "2026-12-01T10:00:00Z"}
-		c := fakeClientWith(optest.RefusedBackups(), srv, class, pvc)
+		c := fakeClientWith(optest.RefusedBackups(), srv, class, pvc, JobNetworkPolicy(srv, optest.Network))
 		recorder := events.NewFakeRecorder(1)
 		r := &Reconciler{Client: c, APIReader: c, Events: recorder}
 		if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(srv.Name)}); err != nil {

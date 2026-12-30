@@ -259,7 +259,12 @@ func (r *Reconciler) block(ctx context.Context, srv *v1alpha1.MinecraftServer, o
 		}
 	}
 	st.blocked(spec.Blocked)
-	return r.writeStatus(ctx, srv, st)
+	var policies error
+	if obs.sts != nil {
+		// Its volume can still be backed up and its files opened.
+		policies = errors.Join(r.applyJobPolicy(ctx, srv, ""), r.ensurePolicy(ctx, srv, FilesNetworkPolicy(srv, r.Network)))
+	}
+	return errors.Join(policies, r.writeStatus(ctx, srv, st))
 }
 
 // holdForRestore stops the server for rs and, once the Jobs' NetworkPolicy
