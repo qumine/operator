@@ -262,7 +262,7 @@ func TestAgentRefusals(t *testing.T) {
 // not with the server's next line: until then it could not tell the stream
 // from a proxy that hangs, and would give up.
 func TestQuietLogsAnswerAtOnce(t *testing.T) {
-	line := make(chan string)
+	line := make(chan string, 1)
 	ag := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rc := http.NewResponseController(w)
 		_ = rc.Flush()
