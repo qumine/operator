@@ -11,6 +11,13 @@ Before you start:
 - Set `spec.backups.requireBeforeUpdate: true` on servers that must not change software without a backup.
 - Allow the content check Job network access to the configured sources and temporary disk space.
 
+**Running backups.** Let them finish before you upgrade or roll back across v0.14.0, which adds `status.objectStore.captured`. A backup to object storage whose upload the older operator just completed fails after the upgrade, because nothing says what was uploaded. That is most annoying for a `Final`, `BeforeUpdate` or `BeforeRestore` backup, which a deletion, an update or a restore waits for: take it again. This lists the ones that still run:
+
+```sh
+kubectl get minecraftbackups -A -o json |
+  jq -r '.items[] | select(.status.phase == "Running" or .status.phase == "Pending") | "\(.metadata.namespace)/\(.metadata.name) \(.status.phase)"'
+```
+
 **Stats access.** The [stats proxy](stats.md) can expose player names. Review who can read it, [including through the built-in `view` role](proxy.md#effective-access).
 
 **Java heap size.** For [adaptive sizing](software.md#java-heap-sizing), update the MinecraftServer CRD and controller and select a compatible Server image. The CRD of Operator 0.1.0 wrote `spec.jvm.heapPercentage: 75` even when the manifest omitted it, and stored percentages stay fixed. To switch an existing server, remove the field from the live resource and any managed manifest after upgrading the CRD, then check the stored spec. Older agents and controllers use 75% when the field is absent.
@@ -35,4 +42,4 @@ Compare the server conditions and active claims with the state before the upgrad
 
 ## Roll back the controller
 
-Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
+Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. [Let running backups finish](#upgrade-precautions) first: an older controller completes them without the newer checks. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).

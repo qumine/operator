@@ -357,7 +357,7 @@ func (r *Reconciler) fail(ctx context.Context, b *v1alpha1.MinecraftBackup, reas
 			return err
 		}
 	}
-	b.Status.Phase = v1alpha1.OperationFailed
+	b.Status.Phase, b.Status.UploadedBytes = v1alpha1.OperationFailed, 0
 	b.Status.CompletionTime = new(metav1.Now())
 	b.Status.ObservedGeneration = b.Generation
 	exp, err := r.expiration(ctx, b)

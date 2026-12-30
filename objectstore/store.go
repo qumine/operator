@@ -213,8 +213,24 @@ func (s *S3) PresignParts(ctx context.Context, key, uploadID string, n int, ttl 
 	return urls, nil
 }
 
-// CompleteUpload checks the uploaded parts' total size against maxBytes.
-func (s *S3) CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64) (int64, error) {
+// Uploaded is what a capture says it uploaded.
+type Uploaded struct {
+	Parts     int
+	SizeBytes int64
+}
+
+// Check compares it with the parts that the store has. A lost last part would
+// otherwise complete as a shorter archive.
+func (u Uploaded) Check(parts int, size int64) error {
+	if u.Parts != parts || u.SizeBytes != size {
+		return fmt.Errorf("the store has %d parts with %d bytes, but %d parts with %d bytes were uploaded", parts, size, u.Parts, u.SizeBytes)
+	}
+	return nil
+}
+
+// CompleteUpload checks the uploaded parts against want and their total size
+// against maxBytes.
+func (s *S3) CompleteUpload(ctx context.Context, key, uploadID string, maxBytes int64, want Uploaded) (int64, error) {
 	var parts []minio.CompletePart
 	var size int64
 	marker := 0
@@ -243,6 +259,9 @@ func (s *S3) CompleteUpload(ctx context.Context, key, uploadID string, maxBytes 
 		if p.PartNumber != i+1 {
 			return size, fmt.Errorf("part %d is missing", i+1)
 		}
+	}
+	if err := want.Check(len(parts), size); err != nil {
+		return size, err
 	}
 	if _, err := s.core.CompleteMultipartUpload(ctx, s.bucket, key, uploadID, parts, minio.PutObjectOptions{}); err != nil {
 		return size, fmt.Errorf("completing %s: %w", key, err)

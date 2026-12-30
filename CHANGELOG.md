@@ -12,6 +12,16 @@ Existing worlds need no migration, the CRDs are unchanged and upgrading Operator
 - Two servers whose names overlap no longer take each other's objects. The ports Service of a server `fox` has the name of the Service of a server `fox-ports`: whichever exists first keeps it, and the other server reports the name as taken. The NetworkPolicies of new servers have the server's UID in their name, such as `fox.job.<UID>`, as `fox-jobs` was the name of two policies. Existing servers keep their policies' names.
 - A CA bundle or registry Secret that is rotated while Operator copies it is no longer reverted to the one before.
 
+## 0.14.0 · 2026-12-30
+
+**Update the CRDs before the controller, and [let running backups finish](docs/upgrades.md#upgrade-precautions) first.** With older CRDs no backup to object storage completes, and the operator's log says so. They go on once the CRDs are updated. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. While a backup runs, `status.objectStore.captured` shows what was uploaded.
+- Verification now unpacks the archive too, still within six hours. That matters for very large ones: 500 GiB need [24 MiB/s on average](docs/backups.md#verification).
+- A backup whose upload an older operator completed just before the upgrade fails, because nothing says what was uploaded. Take it again.
+- A completed backup can be held with `spec.holdUntil`, up to seven days past its expiry, for example while something still restores from it. The hold counts once `status.heldUntil` is set for the current generation. [Details](docs/schedules.md#hold-a-backup). An older Operator ignores the field and deletes the backup at its expiry, so let holds end before you go back.
+- `status.uploadedBytes` of a MinecraftBackup says how much of a running server's archive is uploaded so far. It grows by whole parts, of 64 MiB for most servers, and goes once the backup ends. The final size isn't known before that, so it gives no percentage. Backups of stopped volumes don't have it.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.

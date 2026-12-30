@@ -71,6 +71,33 @@ func TestScheduledBackups(t *testing.T) {
 	})
 }
 
+// Pruning spares a scheduled backup that is held, and takes the others beyond
+// keep.
+func TestPruningSparesAHeldBackup(t *testing.T) {
+	t.Parallel()
+	c := scenario(t)
+	var backups []v1alpha1.MinecraftBackup
+	for i, name := range []string{"held", "older", "newest"} {
+		b := &v1alpha1.MinecraftBackup{Name: name, Namespace: "games",
+			Spec: v1alpha1.MinecraftBackupSpec{ServerName: "sched", ServerUID: "11111111-2222-4333-8444-555555555555", Trigger: v1alpha1.BackupScheduled}}
+		if name == "held" {
+			b.Spec.HoldUntil = &metav1.Time{Time: time.Now().Add(time.Hour)}
+		}
+		c.MustCreate(b)
+		b.CreationTimestamp = metav1.NewTime(time.Now().Add(time.Duration(i-3) * time.Hour))
+		b.Status.Phase = v1alpha1.OperationCompleted
+		backups = append(backups, *b)
+	}
+	if _, err := scenarioReconciler(c, nil).pruneScheduled(t.Context(), backups, 1); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"held": true, "older": false, "newest": true} {
+		if got := c.Exists(optest.Key(name), &v1alpha1.MinecraftBackup{}); got != want {
+			t.Errorf("%s is there: %v, want %v", name, got, want)
+		}
+	}
+}
+
 // Withdrawing the EULA stops a server that runs.
 func TestServerStopsWhenTheEULAIsWithdrawn(t *testing.T) {
 	t.Parallel()
