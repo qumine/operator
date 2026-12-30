@@ -44,12 +44,21 @@ Compare the server conditions and active claims with the state before the upgrad
 
 Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. [Let running backups finish](#upgrade-precautions) first: an older controller completes them without the newer checks. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
 
-**From a release after v0.14.0**, going back is not needed to reconcile servers one after the other again: [two flags](flags.md#one-server-at-a-time) do that. An older controller creates NetworkPolicies under its own names beside the ones with a server's UID in their name. Kubernetes allows what either of them allows, so a stricter class or flag has no effect until the newer ones are gone. Once the older controller runs and every server has a policy with its own name, delete them:
+**From v0.15.0**, going back is not needed to reconcile servers one after the other again: [two flags](flags.md#one-server-at-a-time) do that. **Don't go back while the name of one server is that of another in its namespace plus `-jobs` or `-files`,** such as `fox` and `fox-jobs`. An older controller gives two of their NetworkPolicies the same name, so one of them is missing. Create no servers while you go back, and no such pair as long as the older controller runs. This lists the pairs there are now. An error message means that the list isn't complete, even if it is empty:
 
 ```sh
-kubectl get networkpolicy -A -l app.kubernetes.io/managed-by=qumine-operator --no-headers \
-  | awk '$2 ~ /\.(server|job|files)\.[0-9a-f-]+$/ {print $1, $2}' \
-  | while read -r ns name; do kubectl -n "$ns" delete networkpolicy "$name"; done
+kubectl get minecraftservers -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name |
+  awk '{s[$1 "/" $2]} END {for (k in s) {if (k "-jobs" in s) print k, k "-jobs"; if (k "-files" in s) print k, k "-files"}}'
+```
+
+If you set `--server-workers`, `--kube-api-qps` or `--kube-api-burst`, in `extraArgs` or a manifest, remove them first: an older controller doesn't start with them. It creates NetworkPolicies under its own names beside the ones with a server's UID in their name. Kubernetes allows what either of them allows, so a stricter class or flag has no effect until the newer ones are gone. This deletes each one that has its replacement, for the same server and the same Pods. Run it again until it deletes nothing more. The older controller may still be creating some, so then check that none with a UID in its name is left:
+
+```sh
+kubectl get networkpolicy -A -l app.kubernetes.io/managed-by=qumine-operator -o json |
+  jq -r '[.items[] | select(.metadata.deletionTimestamp == null) | {ns: .metadata.namespace, name: .metadata.name, pods: .spec.podSelector,
+      newer: (.metadata.name | test("\\.(server|job|files)\\.[0-9a-f-]+$"))}]
+    | group_by([.ns, .pods])[] | select(any(.newer) and any(.newer | not)) | .[] | select(.newer) | "\(.ns) \(.name)"' |
+  while read -r ns name; do kubectl -n "$ns" delete networkpolicy "$name"; done
 ```
 
 A later upgrade also removes them.
