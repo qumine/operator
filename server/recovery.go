@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	"github.com/qumine/operator/kube"
@@ -123,13 +122,6 @@ func (r *Reconciler) recoverSelection(ctx context.Context, srv *v1alpha1.Minecra
 	}
 	desired := candidate.Desired
 	plan := updatePlan{desired: desired, desiredHash: desired.Hash()}
-	if desired.Pod.DownloadCache != "" {
-		// The check may use the cache, and converge doesn't run before it. It goes on
-		// without the cache if this fails, and needs only the Jobs' policy itself.
-		if err := r.protect(ctx, srv, in.Class, desired); err != nil {
-			logf.FromContext(ctx).Error(err, "applying the server's NetworkPolicies before its recovery")
-		}
-	}
 	if err := r.checkContent(ctx, srv, &plan); err != nil {
 		return ctrl.Result{}, err
 	}

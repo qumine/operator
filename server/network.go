@@ -135,17 +135,6 @@ func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptio
 		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
 }
 
-// CacheNetworkPolicy lets the server's Pods with LabelDownloads reach the
-// download cache: the game, and the Jobs that check a change. Backups, restores
-// and the file manager don't have the label. It only adds to the Pods' own
-// policies.
-func CacheNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
-	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelDownloads: kube.DownloadsCache}
-	np := networkPolicy(srv, PolicyName(srv, "cache"), "cache", pods, nil, []networkingv1.NetworkPolicyEgressRule{sandbox.CacheEgress(opts)})
-	np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
-	return np
-}
-
 // PolicyName is a name that nobody else's policy has. An apply would take that
 // over, and the server and its Jobs must never run without theirs. No server's
 // name has a dot, so it is none that an older operator gave (olderPolicyName).

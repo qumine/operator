@@ -131,12 +131,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res 
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if obs.class == nil || !r.classUsesCache(obs.class) {
-		// However this pass ends: a recovery, a restore or a block can hold the
-		// server for long. A failure is tried again and stops nothing.
-		closing := r.closeCache(ctx, &srv)
-		defer func() { err = errors.Join(closing, err) }()
-	}
 	// An ordinary restore can also interrupt a pending content check.
 	restoring := queue.ActiveRestore(ops)
 	if restoring != nil || srv.Status.Recovery != nil && srv.Status.Recovery.Phase == v1alpha1.OperationPending {
