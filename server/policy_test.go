@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -152,6 +153,32 @@ func TestStopNeedsNoPolicy(t *testing.T) {
 	n.broken = false
 	passes(false)
 	replicas(1)
+
+	// A sleep drains first. It does not restart the server on the way.
+	c.MustDelete(&networkingv1.NetworkPolicy{Namespace: "games", Name: PolicyName(c.Server("stops"), "files")})
+	n.broken = true
+	template := c.StatefulSet("stops").Spec.Template
+	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) {
+		s.Spec.RunStrategy, s.Spec.SleepRequest, s.Spec.RestartRequest = v1alpha1.RunOnDemand, "now", "now"
+	})
+	passes(true)
+	sts := c.StatefulSet("stops")
+	if !equality.Semantic.DeepEqual(sts.Spec.Template, template) {
+		t.Error("the drain changed the Pod template")
+	}
+	if sts.Annotations[AnnotationDrainStarted] == "" && sts.Annotations[AnnotationSleeping] == "" {
+		t.Errorf("the server does not go to sleep: %v", sts.Annotations)
+	}
+
+	// Nor does the drain of a stopped server start it.
+	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) { s.Spec.RunStrategy = v1alpha1.RunStopped })
+	passes(true)
+	replicas(0)
+	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) {
+		s.Spec.RunStrategy, s.Spec.SleepRequest = v1alpha1.RunOnDemand, "again"
+	})
+	passes(true)
+	replicas(0)
 }
 
 // A backup or the file manager can wait for its policy whatever the server

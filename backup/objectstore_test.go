@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -20,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -249,13 +251,63 @@ func TestBackupWithoutAVolumeFails(t *testing.T) {
 	c := fakeClient(append(objs, b)...)
 	mem := optest.NewMemoryStore()
 	r := backupReconciler(c, mem, optest.NewAgents(mem))
-	for range 3 {
-		runPass(t, r, b)
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	passes := func() {
+		t.Helper()
+		for range 3 {
+			runPass(t, r, b)
+		}
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
 	}
+	created := func(at time.Time) {
+		t.Helper()
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(srv), srv); err != nil {
+			t.Fatal(err)
+		}
+		srv.CreationTimestamp = metav1.NewTime(at)
+		if err := c.Update(t.Context(), srv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new server's volume can still come.
+	created(time.Now())
+	passes()
+	if b.Status.Phase != v1alpha1.OperationPending {
+		t.Errorf("the backup of a new server is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	}
+	created(time.Now().Add(-time.Hour))
+	passes()
+	if b.Status.Phase != v1alpha1.OperationFailed || !strings.Contains(b.Status.Conditions[0].Message, "does not exist") {
+		t.Errorf("the backup is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	}
+}
+
+// noVolumes is a cache that doesn't show the server's volume yet.
+type noVolumes struct{ client.Client }
+
+func (n noVolumes) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+		return nil
+	}
+	return n.Client.List(ctx, list, opts...)
+}
+
+// A volume that only the cache lacks is no reason to fail a backup.
+func TestBackupFindsAVolumeTheCacheLacks(t *testing.T) {
+	b, objs := backupObjects()
+	srv := objs[0].(*v1alpha1.MinecraftServer)
+	srv.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+	c := fakeClient(append(withoutPod(objs), b, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil))...)
+	mem := optest.NewMemoryStore()
+	r := backupReconciler(noVolumes{c}, mem, optest.NewAgents(mem))
+	r.APIReader = c
+	runPass(t, r, b)
 	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
 		t.Fatal(err)
 	}
-	if b.Status.Phase != v1alpha1.OperationFailed || !strings.Contains(b.Status.Conditions[0].Message, "does not exist") {
+	if b.Status.Phase != v1alpha1.OperationRunning {
 		t.Errorf("the backup is %s: %+v", b.Status.Phase, b.Status.Conditions)
 	}
 }

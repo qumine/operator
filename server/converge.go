@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -39,9 +40,11 @@ type pass struct {
 	plan updatePlan
 	run  runDecision
 
-	// unprotected is why a policy could not be applied, in a pass that goes on
-	// because it stops the server.
+	// unprotected is why a policy could not be applied. stopsOnly means that
+	// the pass goes on nevertheless, as it stops the server or drains it for
+	// that, and keeps the template.
 	unprotected error
+	stopsOnly   bool
 }
 
 // wait keeps the server stopped for now, and says what its start waits for.
@@ -73,7 +76,15 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 		return ctrl.Result{RequeueAfter: time.Second}, r.writeStatus(ctx, srv, st)
 	}
 
-	if plan.unchecked {
+	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
+		p.unprotected = fmt.Errorf("applying NetworkPolicy: %w", err)
+		// No Pod starts without its policies, neither by scaling up nor by a
+		// new template.
+		p.stopsOnly = obs.sts != nil && (run.replicas == 0 || run.route.Drain && ptr.Deref(obs.sts.Spec.Replicas, 0) > 0)
+	}
+	if p.stopsOnly {
+		plan.full = false
+	} else if plan.unchecked {
 		if res, done, err := r.gateOnContent(ctx, p); done || err != nil {
 			return res, err
 		}
@@ -328,7 +339,7 @@ func (r *Reconciler) applyTemplate(ctx context.Context, p *pass, tmpl appliedTem
 			return "", fmt.Errorf("applying config: %w", err)
 		}
 	}
-	if !plan.full && !remount && !rebedrock {
+	if !plan.full && !remount && !rebedrock || p.stopsOnly {
 		return stateRV, nil
 	}
 	// Apply the run state against the version we just ensured. A concurrent
