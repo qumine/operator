@@ -39,7 +39,6 @@ const (
 
 func ServiceName(srv *v1alpha1.MinecraftServer) string { return srv.Name }
 func RouteName(srv *v1alpha1.MinecraftServer) string   { return srv.Name }
-func policyName(srv *v1alpha1.MinecraftServer) string  { return srv.Name }
 
 func accessName(srv *v1alpha1.MinecraftServer) string { return srv.Name + "-access" }
 

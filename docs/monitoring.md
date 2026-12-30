@@ -25,6 +25,19 @@ The controller exposes Prometheus metrics on its `metrics` port, TCP 8080 by def
 kubectl -n qumine-system port-forward deployment/qumine-operator 8080:8080
 ```
 
+### Check that the controller keeps up
+
+Only the leading replica reconciles, so look at its values. These show whether servers wait for each other.
+
+| Metric with `controller="minecraftserver"` | Meaning |
+|---|---|
+| `workqueue_queue_duration_seconds` | How long servers waited for a worker. Its 99th percentile should stay below 2 seconds, except after many changes at once or a change of the leader or of a class. |
+| `workqueue_depth` | Servers waiting now, by `priority`: 10 is what someone asked for, 0 is follow-up work, and -100 is the first look at every server after a start. |
+| `controller_runtime_active_workers` | Workers in use, out of `controller_runtime_max_concurrent_reconciles`. |
+| `controller_runtime_reconcile_time_seconds` | How long a pass took. It grows with the API server's response time and with waiting for `--kube-api-qps`. |
+
+Many waiting servers with priority 0 are normal for a minute after many changes at once. When they stay, look at the API server first: its CPU, its CPU limit and its storage. Only when it has room, raise [`--kube-api-qps`](flags.md#load-and-concurrency), then `--server-workers`.
+
 ## Scrape game servers
 
 Prometheus or VictoriaMetrics can collect the game agent's readings for charts over time. [Enable game Pod metrics](helm.md#game-pod-metrics) for your collector's namespace, label the collector Pods `qumine.io/scrape=true`, discover the game Pods' named `metrics` port (TCP 9090) and scrape `/metrics`.

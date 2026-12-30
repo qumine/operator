@@ -24,6 +24,8 @@ type scenarioAgents struct {
 	*optest.Agents
 	mu     sync.Mutex
 	access map[string]*agentv1.AccessReport
+	// capturing are the agents whose captures do not end.
+	capturing map[string]bool
 }
 
 func (a *scenarioAgents) Status(ctx context.Context, ep agent.Endpoint) (agentv1.Status, error) {

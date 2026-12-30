@@ -100,7 +100,7 @@ func NetworkPolicy(srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServe
 	if class.Spec.Network == nil || class.Spec.Network.Egress != v1alpha1.EgressUnrestricted {
 		egress = sandbox.DownloadEgress(opts)
 	}
-	return networkPolicy(srv, policyName(srv), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
+	return networkPolicy(srv, PolicyName(srv, "server"), "server", workload.Selector(srv), append(ingress, sandbox.AgentIngress(opts)), egress)
 }
 
 func gatewayPeers(ref gwapiv1.ParentReference) []networkingv1.NetworkPolicyPeer {
@@ -126,14 +126,31 @@ func networkPolicy(srv *v1alpha1.MinecraftServer, name, component string, pods m
 
 func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
 	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "files"}
-	return networkPolicy(srv, srv.Name+"-files", "files", pods,
+	return networkPolicy(srv, PolicyName(srv, "files"), "files", pods,
 		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
 }
 
-func JobNetworkPolicyName(srv *v1alpha1.MinecraftServer) string { return srv.Name + "-jobs" }
+// PolicyName is a name that nobody else's policy has. An apply would take that
+// over, and the server and its Jobs must never run without theirs. No server's
+// name has a dot, so it is none that an older operator gave (olderPolicyName).
+func PolicyName(srv *v1alpha1.MinecraftServer, component string) string {
+	return srv.Name + "." + component + "." + string(srv.UID)
+}
+
+// olderPolicyName is the name older operators gave the policy, which
+// the policies of existing servers keep.
+func olderPolicyName(srv *v1alpha1.MinecraftServer, component string) string {
+	switch component {
+	case "job":
+		return srv.Name + "-jobs"
+	case "files":
+		return srv.Name + "-files"
+	}
+	return srv.Name
+}
 
 // JobNetworkPolicy gives Job Pods public egress: restores download archives.
 func JobNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptions) *networkingv1.NetworkPolicy {
 	pods := map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: "job"}
-	return networkPolicy(srv, JobNetworkPolicyName(srv), "job", pods, nil, sandbox.DownloadEgress(opts))
+	return networkPolicy(srv, PolicyName(srv, "job"), "job", pods, nil, sandbox.DownloadEgress(opts))
 }

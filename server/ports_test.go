@@ -756,7 +756,7 @@ func TestBedrockRestartsARunningServer(t *testing.T) {
 	if len(route.Spec.ParentRefs) != 2 || route.Spec.BedrockPort == nil {
 		t.Errorf("the route attaches to the Bedrock listener: %+v", route.Spec)
 	}
-	np := &networkingv1.NetworkPolicy{Namespace: "games", Name: "gb"}
+	np := &networkingv1.NetworkPolicy{Namespace: "games", Name: PolicyName(c.Server("gb"), "server")}
 	c.Read(np)
 	if len(np.Spec.Ingress[0].Ports) != 3 {
 		t.Errorf("the gateway reaches the Bedrock ports: %+v", np.Spec.Ingress[0])

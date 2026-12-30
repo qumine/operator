@@ -19,6 +19,27 @@ These are the binary's defaults, which the manifest deployment uses with leader 
 
 Download URLs are HTTP(S) base URLs without credentials, queries or fragments. See [mirror precedence](helm.md#runtime-mirrors).
 
+## Load and concurrency
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--server-workers` | 4 | How many MinecraftServers are reconciled at once, at most. One server is never reconciled twice at the same time. |
+| `--kube-api-qps` | 40 | Requests per second to the Kubernetes API on average, for all controllers and the proxy together. 0 sets no limit and leaves it to the API server's [priority and fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/). Leader election is never limited. |
+| `--kube-api-burst` | 20 | Requests Operator may send at once after a quiet moment, before `--kube-api-qps` holds them back. |
+
+The defaults suit several hundred servers and a control plane with a single CPU core. In Helm, set these through `extraArgs`.
+
+What someone asked for goes first: a changed spec, such as a start or stop, a deletion and a join that wakes a server. Everything else shares what is left of the requests. When many servers are created at once, the last ones start later, about 200 in one and a half minutes. When more than about 5 servers a second are changed without a pause, other work waits until that ends. If either is common and the API server has CPU to spare, raise `--kube-api-qps` first. More workers alone change little while the limit holds them back.
+
+### One server at a time
+
+`--server-workers=1 --kube-api-qps=0` reconciles as Operator 0.14 did: one server after the other, in the queue's own order without precedence for requests, the agent's token applied in every pass, no wait for the operator's own last status write, and no limit on requests. These stay, as they don't depend on the number of workers:
+
+- Services and NetworkPolicies are never taken over from another server, and new servers' policies have the server's UID in their name.
+- Copies of the CA bundle and registry Secrets are made one after the other per namespace.
+- Leader election has its own client.
+- A StatefulSet whose status alone changed is not applied again.
+
 ## Networking and identity
 
 The [backup admission policy](https://github.com/qumine/operator/tree/main/config/policy) reserves backup triggers other than Manual for the operator. Its binding refers to the `qumine-operator` ServiceAccount, and without that account every backup create is refused. The [Kustomize configuration](../config/kustomizeconfig.yaml) carries an overlay's `namespace`, `namePrefix` and `nameSuffix` into the binding.

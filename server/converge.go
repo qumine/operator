@@ -118,7 +118,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if err := r.reconcileVolume(ctx, srv, obs, p.spec.StorageSize); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileSupporting(ctx, srv, obs); err != nil {
+	if err := r.reconcileSupporting(ctx, p); err != nil {
 		return ctrl.Result{}, err
 	}
 	if obs.svcNameTaken || obs.portsNameTaken {
@@ -164,7 +164,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 			return ctrl.Result{}, err
 		}
 	}
-	if err := r.applyRunState(ctx, srv, run.replicas, annotations, stateRV); err != nil {
+	if err := r.applyRunState(ctx, srv, obs.sts, run.replicas, annotations, stateRV); err != nil {
 		return ctrl.Result{}, err
 	}
 	if run.startWaits {

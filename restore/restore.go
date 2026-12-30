@@ -11,7 +11,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -340,9 +339,7 @@ func startProblem(ctx context.Context, c client.Reader, rs *v1alpha1.MinecraftRe
 // completed its hold for rs: it records rs's UID on the Jobs'
 // NetworkPolicy once it stopped the server and applied the policy.
 func (r *Reconciler) held(ctx context.Context, rs *v1alpha1.MinecraftRestore, srv *v1alpha1.MinecraftServer) (bool, error) {
-	np := &networkingv1.NetworkPolicy{}
-	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: srv.Namespace, Name: server.JobNetworkPolicyName(srv)}, np)
-	if err != nil || !found || !metav1.IsControlledBy(np, srv) || np.Annotations[queue.AnnotationRestoreHold] != string(rs.UID) {
+	if held, err := server.HeldFor(ctx, r.APIReader, srv, rs.UID); err != nil || !held {
 		return false, err
 	}
 	pod, err := workload.ServerPod(ctx, r.APIReader, srv)

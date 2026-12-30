@@ -62,7 +62,7 @@ func (f Fake) SnapshotClient(objs ...client.Object) client.Client {
 // Builder is a fake API with indexes, for passes that must be driven one at
 // a time or need a write to fail.
 func Builder(indexes []kube.Index, objs ...client.Object) *fake.ClientBuilder {
-	b := fake.NewClientBuilder().WithScheme(Scheme).WithObjects(objs...).
+	b := fake.NewClientBuilder().WithScheme(Scheme).WithReturnManagedFields().WithObjects(objs...).
 		WithStatusSubresource(&v1alpha1.MinecraftServer{}, &v1alpha1.MinecraftRestore{}, &v1alpha1.MinecraftBackup{},
 			&v1alpha1.MinecraftServerClass{}, &v1alpha1.MinecraftBackupLocation{})
 	for _, i := range indexes {
