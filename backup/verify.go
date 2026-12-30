@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/klauspost/compress/zstd"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -41,7 +44,7 @@ type VerifyJobInput struct {
 	CABundle  string
 }
 
-// VerifyJob hashes a staged archive with the location's credentials, so
+// VerifyJob reads and hashes a staged archive with the location's credentials, so
 // backup data never streams through the operator process.
 func VerifyJob(in VerifyJobInput) *batchv1.Job {
 	store := in.Location.Spec.ObjectStore
@@ -107,8 +110,8 @@ type Archives interface {
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
 }
 
-// Verify hashes the archive at key, and fails when it changed while it was
-// read.
+// Verify hashes the archive at key, and fails when it is damaged or changed
+// while it was read.
 func Verify(ctx context.Context, store Archives, key string) VerifyResult {
 	before, err := store.Stat(ctx, key)
 	if err != nil {
@@ -120,10 +123,12 @@ func Verify(ctx context.Context, store Archives, key string) VerifyResult {
 	}
 	defer func() { _ = r.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(h, r)
-	if err != nil {
-		return VerifyResult{Error: fmt.Sprintf("reading %s: %v", key, err)}
+	body := &source{r: r}
+	damaged := readArchive(io.TeeReader(body, h))
+	if _, err := io.Copy(h, body); err != nil || body.err != nil {
+		return VerifyResult{Error: fmt.Sprintf("reading %s: %v", key, cmp.Or(body.err, err))}
 	}
+	n := body.n
 	after, err := store.Stat(ctx, key)
 	if err != nil {
 		return VerifyResult{Error: err.Error()}
@@ -131,7 +136,73 @@ func Verify(ctx context.Context, store Archives, key string) VerifyResult {
 	if n != before.Size || after.ETag != before.ETag {
 		return VerifyResult{Error: "the archive changed while it was verified"}
 	}
+	if damaged != nil {
+		return VerifyResult{Error: "the archive is damaged: " + damaged.Error()}
+	}
 	return VerifyResult{SizeBytes: n, SHA256: hex.EncodeToString(h.Sum(nil)), ETag: before.ETag}
+}
+
+// source counts what is read of r and keeps its error, which an archive
+// reader may hide.
+type source struct {
+	r   io.Reader
+	n   int64
+	err error
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.n += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+	return n, err
+}
+
+const tarBlock = 512
+
+// maxExtracted ends the check of an archive that never seems to end. It is
+// more than any restore extracts.
+const maxExtracted = 16 << 40
+
+// readArchive reads a tar.zst archive to its end, as a restore would. zstd
+// has checksums of its own.
+func readArchive(r io.Reader) error {
+	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(32<<20))
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	limited := &io.LimitedReader{R: zr, N: maxExtracted}
+	read := func() int64 { return maxExtracted - limited.N }
+	var end int64 // of the last file
+	tr := tar.NewReader(limited)
+	for {
+		_, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err == nil {
+			_, err = io.Copy(io.Discard, tr)
+		}
+		if err != nil {
+			return err
+		}
+		end = read()
+	}
+	// The reader also accepts a tar that stops after a file. A whole one goes
+	// on with two empty blocks, from the next full block on.
+	ended := read()-(end+tarBlock-1)/tarBlock*tarBlock >= 2*tarBlock
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		return err
+	}
+	if limited.N == 0 {
+		return errors.New("it is too large")
+	}
+	if !ended {
+		return errors.New("it has no end")
+	}
+	return nil
 }
 
 // VerifyMain runs as the verification Job (VerifyJob): it verifies the

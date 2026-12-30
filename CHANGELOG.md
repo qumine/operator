@@ -4,6 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+**Update the CRDs before the controller, and [let running backups finish](docs/upgrades.md#upgrade-precautions) first.** With older CRDs no backup to object storage completes, and the operator's log says so. They go on once the CRDs are updated. Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- A backup completes only if the store has exactly the archive that the server or its backup Job uploaded, and only if that archive can be read to its end. Before, an upload that lost its last part, or a damaged archive, could complete and push out an older backup. It now fails with the reason. This applies to object storage and to every kind of server, needs no other version of Server, and doesn't check existing backups again. While a backup runs, `status.objectStore.captured` shows what was uploaded.
+- Verification now unpacks the archive too, still within six hours. That matters for very large ones: 500 GiB need [24 MiB/s on average](docs/backups.md#verification).
+- A backup whose upload an older operator completed just before the upgrade fails, because nothing says what was uploaded. Take it again.
 - The [stats](docs/stats.md#questions-before-the-world-opens) say what Forge before Minecraft 1.14 asks before it opens a world, while the server waits for an answer in its console. This needs a Server release that reports it.
 
 ## 0.13.0 · 2026-12-29
