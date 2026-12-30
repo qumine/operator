@@ -106,7 +106,7 @@ func (m *MemoryStore) PresignParts(_ context.Context, key, uploadID string, n in
 	return urls, nil
 }
 
-func (m *MemoryStore) CompleteUpload(_ context.Context, key, uploadID string, maxBytes int64) (int64, error) {
+func (m *MemoryStore) CompleteUpload(_ context.Context, key, uploadID string, maxBytes int64, want objectstore.Uploaded) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.used[key] = true
@@ -127,6 +127,9 @@ func (m *MemoryStore) CompleteUpload(_ context.Context, key, uploadID string, ma
 	}
 	if int64(buf.Len()) > maxBytes {
 		return int64(buf.Len()), fmt.Errorf("upload of %d bytes exceeds the limit of %d", buf.Len(), maxBytes)
+	}
+	if err := want.Check(len(u.parts), int64(buf.Len())); err != nil {
+		return int64(buf.Len()), err
 	}
 	m.objects[key] = &memObject{data: buf.Bytes(), modified: time.Now()}
 	delete(m.uploads, uploadID)

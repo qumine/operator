@@ -64,7 +64,7 @@ func (w *world) completeObjectStoreBackup(t *testing.T, k types.NamespacedName, 
 		if err := w.store.PutPart(b.Annotations[AnnotationUploadID], 1, data); err != nil {
 			t.Fatal(err)
 		}
-		w.RunJob(b.Namespace, CaptureJobName(b), true, agentv1.JobResult{Phase: agentv1.PhaseSucceeded})
+		w.RunJob(b.Namespace, CaptureJobName(b), true, agentv1.JobResult{Phase: agentv1.PhaseSucceeded, Backup: new(optest.Captured(string(b.UID), data))})
 		w.Settle()
 	}
 	sum := sha256.Sum256(data)

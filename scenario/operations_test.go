@@ -71,7 +71,7 @@ func completeObjectStoreBackup(t *testing.T, k types.NamespacedName, data []byte
 		if err := store.PutPart(b.Annotations[backup.AnnotationUploadID], 1, data); err != nil {
 			t.Fatal(err)
 		}
-		runJob(t, b.Namespace, backup.CaptureJobName(b), agentv1.JobResult{Phase: agentv1.PhaseSucceeded})
+		runJob(t, b.Namespace, backup.CaptureJobName(b), agentv1.JobResult{Phase: agentv1.PhaseSucceeded, Backup: new(optest.Captured(string(b.UID), data))})
 	}
 	sum := sha256.Sum256(data)
 	tag := md5.Sum(data)
@@ -151,6 +151,11 @@ func TestBackupOfRunningServer(t *testing.T) {
 	if b.Status.CapturedBy != v1alpha1.BackupCapturedByAgent || b.Status.LocationName != "default" ||
 		!strings.HasPrefix(string(b.Status.ObjectStore.Checksum), "sha256:") || b.Status.SizeBytes != 11 || b.Status.Runtime == nil {
 		t.Errorf("backup status = %+v", b.Status)
+	}
+	// What a completed backup has here can't change, and an operator from
+	// before the field would drop it with every status write.
+	if b.Status.ObjectStore.Captured != nil {
+		t.Errorf("captured = %+v after the backup completed, which no older operator could write again", b.Status.ObjectStore.Captured)
 	}
 	final := b.Status.ObjectStore.Key
 	if want := fmt.Sprintf("games/%s/%s", srv.UID, b.UID); final != want {
