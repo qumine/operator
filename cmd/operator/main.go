@@ -146,6 +146,7 @@ func run(args []string, getenv func(string) string) int {
 
 type options struct {
 	mirrorService                     string
+	cacheService                      string
 	serverMetricsNamespace            string
 	metricsAddr, probeAddr, proxyAddr string
 	proxyService, proxyCertDir        string
@@ -189,6 +190,7 @@ func parseFlags(name string, args []string, getenv func(string) string) (options
 	fs.StringVar(&o.probeAddr, "health-probe-bind-address", ":8081", "Address the health probe endpoint binds to.")
 	fs.StringVar(&o.serverMetricsNamespace, "server-metrics-namespace", "", "enable private game Pod metrics for collectors in this namespace")
 	fs.StringVar(&o.mirrorService, "catalog-mirror-service", "", "Service for bundled game artifacts, as name.namespace")
+	fs.StringVar(&o.cacheService, "download-cache-service", "", "Service of a QuMine Cache, as name.namespace, which servers ask for public files first if their class sets spec.downloads.cache")
 	fs.Func("download-mirror", "Override the cache per software (Paper=https://cache.example, Forge= for direct). Repeat for each type.", func(value string) error {
 		kind, base, ok := strings.Cut(value, "=")
 		if !ok {

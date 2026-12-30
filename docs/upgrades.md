@@ -44,6 +44,15 @@ Compare the server conditions and active claims with the state before the upgrad
 
 Check `helm history manager -n qumine-system`, select a compatible revision and roll back the entire release together. Keep the newer CRDs while objects still use their fields. [Let running backups finish](#upgrade-precautions) first: an older controller completes them without the newer checks. A controller rollback does not revert Minecraft data. From v0.13.0, go back only while no server or backup uses [lwjgl3ify](software.md#forge-1710-on-java-21): older versions pick Java 8 for them, so they can neither start again nor be restored. To go back to an older game version, follow [versioned recovery](recovery.md).
 
+**With the [download cache](helm.md#download-cache),** first set `cache: Disabled` in every class that uses it. Versions before v0.16.0 don't know the network rules it needs and leave them in place. Go back once this list is empty:
+
+```sh
+kubectl get networkpolicies -A \
+  -l 'app.kubernetes.io/managed-by=qumine-operator,app.kubernetes.io/component=cache,qumine.io/server-uid'
+```
+
+If you had to go back in a hurry, the same command shows what is left. These rules only open the way to the cache. Check that each belongs to a MinecraftServer, then delete it by its namespace and name.
+
 **From v0.15.0**, going back is not needed to reconcile servers one after the other again: [two flags](flags.md#one-server-at-a-time) do that. **Don't go back while the name of one server is that of another in its namespace plus `-jobs` or `-files`,** such as `fox` and `fox-jobs`. An older controller gives two of their NetworkPolicies the same name, so one of them is missing. Create no servers while you go back, and no such pair as long as the older controller runs. This lists the pairs there are now. An error message means that the list isn't complete, even if it is empty:
 
 ```sh

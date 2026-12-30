@@ -131,6 +131,24 @@ spec:
                 minLength: 1
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                 type: string
+              downloads:
+                description: downloads configures how servers get public files.
+                properties:
+                  cache:
+                    default: Disabled
+                    description: |-
+                      cache decides whether servers of this class and the Jobs that check their
+                      changes ask the download cache of the operator's --download-cache-service
+                      for public game files first. If the cache is down, slow or doesn't have a
+                      file, they download it from its original site. Servers need QuMine Server
+                      0.10.0 or newer for it and ignore it before. Without the operator's flag
+                      it has no effect. A download proxy or mirror that applies to a server
+                      wins. The change follows lifecycle.updatePolicy.
+                    enum:
+                    - Disabled
+                    - Prefer
+                    type: string
+                type: object
               exposure:
                 description: |-
                   exposure is how players reach the servers. Without it, servers are

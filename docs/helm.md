@@ -30,6 +30,29 @@ The game Service omits this port. The generated ingress rule admits only Pods la
 
 A [QuMine Server catalog](https://server.qumine.io/docs/images/#catalog) can point many game versions at the same image digest. On each boot the agent checks the cache on the world volume against the release digest. The first boot or a restore needs access to the pinned sources. For private images, see [registry access](#registry-access).
 
+### Download cache
+
+Several servers can share one copy of the public game files, such as game JARs, loaders, Geyser and BlueMap.
+
+1. Install the [QuMine Cache](https://github.com/qumine/cache/blob/main/docs/install.md) and admit the namespaces of your servers. To admit only the Pods that use it, set its `clients.podSelector` to `matchLabels: {qumine.io/downloads: cache}`.
+2. Give Operator its Service, as `<release>.<namespace>`:
+
+   ```yaml
+   downloadCacheService: downloads.qumine-cache
+   ```
+
+3. Turn it on for a class. You can start with one that few servers use:
+
+   ```yaml
+   spec:
+     downloads:
+       cache: Prefer
+   ```
+
+The game, its sidecars and the Jobs that check a change then ask the cache first. **If it doesn't have a file, is down or slow, they download from the original site,** so it never becomes a condition for a start. Keep access to those sites. The same goes for a server whose network rule for the cache can't be applied. Backups, restores and the file manager don't reach the cache.
+
+Running servers take the change at their next start, unless the class has `updatePolicy: Immediate`. To turn it off, set `cache: Disabled`. Operator then closes the way to the cache at once, and running servers go on without it. If a check or a backup before an update is under way when you turn it on or off, it can start again. Servers need QuMine Server 0.10.0 or newer, and older ones ignore the setting. The strict settings below win where they apply.
+
 ### Runtime mirrors
 
 Install the [Server mirror chart](https://server.qumine.io/docs/mirror/) in a private namespace, then set the operator values you need.

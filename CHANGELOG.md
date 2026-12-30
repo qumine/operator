@@ -4,6 +4,11 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+**Update the CRDs before you use the new class setting.** Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- Servers can share one copy of the public game files. Install a [QuMine Cache](https://github.com/qumine/cache), set [`downloadCacheService`](docs/helm.md#download-cache) and turn it on for a class with `spec.downloads.cache: Prefer`. Its servers and the Jobs that check their changes then ask the cache first. If it is down, slow or doesn't have a file, they download directly. Operator opens the network from exactly those Pods to the cache. It needs Server 0.10.0 or newer, and older images ignore it. **A running server takes the change at its next start,** unless its class has `updatePolicy: Immediate`. A check that is running at that moment starts again.
+- The [stats](docs/stats.md#installation-progress) say how many files the cache didn't deliver, as `mirrorFallbacks`.
+
 ## 0.15.0 · 2026-12-30
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.

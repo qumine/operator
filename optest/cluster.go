@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -179,6 +180,8 @@ func applyNetworkPolicy(ctx context.Context, cl client.Client, obj runtime.Apply
 	case apierrors.IsNotFound(err):
 		created(np)
 		cur, err = np, cl.Create(ctx, np)
+	case err == nil && (np.UID != "" && np.UID != cur.UID || np.ResourceVersion != "" && np.ResourceVersion != cur.ResourceVersion):
+		return apierrors.NewConflict(networkingv1.Resource("networkpolicies"), np.Name, errors.New("it is another one, or changed meanwhile"))
 	case err == nil:
 		cur.Labels, cur.Annotations, cur.OwnerReferences, cur.Spec = np.Labels, np.Annotations, np.OwnerReferences, np.Spec
 		err = cl.Update(ctx, cur)

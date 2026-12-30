@@ -44,7 +44,9 @@ type Input struct {
 	CheckConfig    string
 	PrepareRuntime bool
 	DownloadProxy  string
-	CABundle       string
+	// DownloadCache is the download cache a check asks first.
+	DownloadCache string
+	CABundle      string
 	PodSettings
 }
 
@@ -117,6 +119,10 @@ func Agent(in Input) *batchv1.Job {
 		}
 		if in.DownloadProxy != "" {
 			c.Env = append(c.Env, corev1.EnvVar{Name: runtimev1.EnvDownloadProxy, Value: in.DownloadProxy})
+		}
+		if in.DownloadCache != "" {
+			c.Env = append(c.Env, corev1.EnvVar{Name: runtimev1.EnvDownloadCache, Value: in.DownloadCache})
+			labels[kube.LabelDownloads] = kube.DownloadsCache
 		}
 		c.Resources.Limits[corev1.ResourceEphemeralStorage] = resource.MustParse("2Gi")
 		c.VolumeMounts = []corev1.VolumeMount{{Name: "config", MountPath: runtimev1.ConfigDir, ReadOnly: true}, {Name: "tmp", MountPath: "/tmp"}}

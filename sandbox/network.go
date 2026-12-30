@@ -22,6 +22,7 @@ type NetworkOptions struct {
 	ServerMetricsNamespace         string
 	OperatorNamespace              string
 	MirrorService, MirrorNamespace string
+	CacheService, CacheNamespace   string
 	OperatorPodLabels              map[string]string
 	DNSNamespace                   string
 	DNSPodLabels                   map[string]string
@@ -36,16 +37,53 @@ type NetworkOptions struct {
 
 // SetMirror restricts in-cluster cache access to one service and namespace.
 func (o *NetworkOptions) SetMirror(value string) error {
+	svc, ns, err := serviceRef(value)
+	if err == nil {
+		o.MirrorService, o.MirrorNamespace = svc, ns
+	}
+	return err
+}
+
+// SetCache restricts access to the download cache to one service and namespace.
+func (o *NetworkOptions) SetCache(value string) error {
+	svc, ns, err := serviceRef(value)
+	if err == nil {
+		o.CacheService, o.CacheNamespace = svc, ns
+	}
+	return err
+}
+
+func serviceRef(value string) (name, namespace string, err error) {
 	if value == "" {
-		o.MirrorService, o.MirrorNamespace = "", ""
-		return nil
+		return "", "", nil
 	}
 	svc, ns, ok := strings.Cut(value, ".")
 	if !ok || len(validation.IsDNS1035Label(svc)) != 0 || len(validation.IsDNS1123Label(ns)) != 0 {
-		return errors.New("expected a mirror service as name.namespace")
+		return "", "", errors.New("expected a service as name.namespace")
 	}
-	o.MirrorService, o.MirrorNamespace = svc, ns
-	return nil
+	return svc, ns, nil
+}
+
+// CacheURL is the download cache's address, or "" without one.
+func (o NetworkOptions) CacheURL() string {
+	if o.CacheService == "" {
+		return ""
+	}
+	return "http://" + o.CacheService + "." + o.CacheNamespace + ".svc:8090"
+}
+
+// CacheEgress lets Pods reach the cache's Pods on their one port.
+func CacheEgress(o NetworkOptions) networkingv1.NetworkPolicyEgressRule {
+	return networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: NamespaceSelector(o.CacheNamespace),
+			PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"app.kubernetes.io/name":     "qumine-cache",
+				"app.kubernetes.io/instance": o.CacheService,
+			}},
+		}},
+		Ports: []networkingv1.NetworkPolicyPort{Port(8090, corev1.ProtocolTCP)},
+	}
 }
 
 func (o NetworkOptions) MirrorURL() string {

@@ -15,6 +15,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 	runtimev1 "github.com/qumine/operator/api/runtime/v1"
 
+	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/resolve"
 	"github.com/qumine/operator/sandbox"
 	"github.com/qumine/operator/workload"
@@ -293,6 +294,10 @@ func StatefulSet(srv *v1alpha1.MinecraftServer, in StatefulSetInput) *appsv1.Sta
 	}
 	if pod.DownloadProxy != "" {
 		spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: runtimev1.EnvDownloadProxy, Value: pod.DownloadProxy})
+	}
+	if pod.DownloadCache != "" {
+		spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: runtimev1.EnvDownloadCache, Value: pod.DownloadCache})
+		podLabels[kube.LabelDownloads] = kube.DownloadsCache
 	}
 	spec.PriorityClassName = pod.PriorityClassName
 	if pod.RuntimeClassName != "" {

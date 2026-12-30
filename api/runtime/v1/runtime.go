@@ -58,11 +58,13 @@ const (
 	EnvPackImports = "QUMINE_PACK_IMPORTS"
 	PackImports    = "/imports"
 
-	EnvConfig          = "QUMINE_CONFIG"
-	EnvAccess          = "QUMINE_ACCESS"
-	EnvData            = "QUMINE_DATA"
-	EnvAgentTokenFile  = "QUMINE_AGENT_TOKEN_FILE"
-	EnvDownloadProxy   = "QUMINE_DOWNLOAD_PROXY"
+	EnvConfig         = "QUMINE_CONFIG"
+	EnvAccess         = "QUMINE_ACCESS"
+	EnvData           = "QUMINE_DATA"
+	EnvAgentTokenFile = "QUMINE_AGENT_TOKEN_FILE"
+	EnvDownloadProxy  = "QUMINE_DOWNLOAD_PROXY"
+	// EnvDownloadCache is a cache to ask for a public file before its own site.
+	EnvDownloadCache   = "QUMINE_DOWNLOAD_CACHE"
 	EnvBedrockPublicIP = "QUMINE_BEDROCK_PUBLIC_IP"
 
 	// RunAsUser is the user and group the runtime image runs as.
