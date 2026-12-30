@@ -95,7 +95,7 @@ func (r *Reconciler) checkContent(ctx context.Context, srv *v1alpha1.MinecraftSe
 		Name: "qumine-" + op, Namespace: srv.Namespace, Operation: op, Owner: srv,
 		OwnerKind: v1alpha1.SchemeGroupVersion.WithKind("MinecraftServer"),
 		ServerUID: string(srv.UID), Server: srv.Name, Image: p.desired.Runtime.Image,
-		CheckConfig: cm.Name, CABundle: pod.CABundle, PrepareRuntime: p.desired.Runtime.Resolve, DownloadProxy: pod.DownloadProxy,
+		CheckConfig: cm.Name, CABundle: pod.CABundle, PrepareRuntime: p.desired.Runtime.Resolve, DownloadProxy: pod.DownloadProxy, DownloadCache: pod.DownloadCache,
 		PullSecret: pod.ImagePullSecret, RuntimeClassName: pod.RuntimeClassName,
 		NodeSelector: pod.NodeSelector, Tolerations: pod.Tolerations,
 	})

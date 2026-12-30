@@ -803,6 +803,32 @@ func TestDownloadMirrorUsesEffectiveSoftware(t *testing.T) {
 	}
 }
 
+// A cache is only asked first, so whatever is strict wins.
+func TestDownloadCacheYieldsToStrictSettings(t *testing.T) {
+	const cache = "http://downloads.cache.svc:8090"
+	in := input()
+	in.DownloadCache = cache
+	if got := applied(t, in).Pod.DownloadCache; got != "" {
+		t.Errorf("a class without the setting uses %q", got)
+	}
+	in.Class.Spec.Downloads = &v1alpha1.ClassDownloads{Cache: v1alpha1.DownloadCachePrefer}
+	if got := applied(t, in).Pod; got.DownloadCache != cache || got.DownloadProxy != "" {
+		t.Errorf("a class that prefers the cache has %+v", got)
+	}
+	in.DownloadMirrors = map[string]string{"Paper": ""}
+	if got := applied(t, in).Pod.DownloadCache; got != "" {
+		t.Errorf("Paper with a direct route uses %q", got)
+	}
+	in.DownloadMirrors = map[string]string{"Fabric": "https://fabric.example"}
+	if got := applied(t, in).Pod.DownloadCache; got != cache {
+		t.Errorf("Paper uses %q beside a mirror for Fabric", got)
+	}
+	in.DownloadMirrors["Paper"] = "https://paper.example"
+	if got := applied(t, in).Pod.DownloadCache; got != "" {
+		t.Errorf("Paper with a strict mirror also uses %q", got)
+	}
+}
+
 func TestGeyserMigrationPreservesBackend(t *testing.T) {
 	spec := v1alpha1.MinecraftServerSpec{
 		Software: v1alpha1.Software{Type: v1alpha1.SoftwarePaper, Version: "26.3"},

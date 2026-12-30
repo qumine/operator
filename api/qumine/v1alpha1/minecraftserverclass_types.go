@@ -79,6 +79,32 @@ type MinecraftServerClass struct {
 	Status MinecraftServerClassStatus `json:"status,omitempty"`
 }
 
+// DownloadCachePolicy decides whether servers use the download cache.
+// +kubebuilder:validation:Enum=Disabled;Prefer
+type DownloadCachePolicy string
+
+const (
+	// DownloadCacheDisabled has servers download from the original sites.
+	DownloadCacheDisabled DownloadCachePolicy = "Disabled"
+	// DownloadCachePrefer has servers ask the cache first, and download from the
+	// original site if it can't deliver a file.
+	DownloadCachePrefer DownloadCachePolicy = "Prefer"
+)
+
+// ClassDownloads configures how servers get public files.
+type ClassDownloads struct {
+	// cache decides whether servers of this class and the Jobs that check their
+	// changes ask the download cache of the operator's --download-cache-service
+	// for public game files first. If the cache is down, slow or doesn't have a
+	// file, they download it from its original site. Servers need QuMine Server
+	// 0.10.0 or newer for it and ignore it before. Without the operator's flag
+	// it has no effect. A download proxy or mirror that applies to a server
+	// wins. The change follows lifecycle.updatePolicy.
+	// +optional
+	// +kubebuilder:default=Disabled
+	Cache DownloadCachePolicy `json:"cache,omitempty"`
+}
+
 // MinecraftServerClassSpec defines an infrastructure profile.
 type MinecraftServerClassSpec struct {
 	// catalogName is the MinecraftRuntimeCatalog that resolves software
@@ -134,6 +160,10 @@ type MinecraftServerClassSpec struct {
 	// +optional
 	// +kubebuilder:default={}
 	Network *ClassNetwork `json:"network,omitempty"`
+
+	// downloads configures how servers get public files.
+	// +optional
+	Downloads *ClassDownloads `json:"downloads,omitempty"`
 
 	// serverList sets what the gateway shows in the server list while a server
 	// of this class is unavailable. Each server can override it.

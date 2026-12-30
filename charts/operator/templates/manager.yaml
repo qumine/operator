@@ -72,6 +72,9 @@ spec:
         {{- with .Values.catalogMirrorService }}
         - {{ printf "--catalog-mirror-service=%s" . | quote }}
         {{- end }}
+        {{- with .Values.downloadCacheService }}
+        - {{ printf "--download-cache-service=%s" . | quote }}
+        {{- end }}
         {{- with .Values.downloadProxy }}
         - {{ printf "--download-proxy=%s" . | quote }}
         {{- end }}

@@ -35,6 +35,9 @@ func addBlueMap(pod *corev1.PodSpec, a *resolve.Applied) {
 	if a.Pod.DownloadProxy != "" {
 		env = append(env, corev1.EnvVar{Name: runtimev1.EnvDownloadProxy, Value: a.Pod.DownloadProxy})
 	}
+	if a.Pod.DownloadCache != "" {
+		env = append(env, corev1.EnvVar{Name: runtimev1.EnvDownloadCache, Value: a.Pod.DownloadCache})
+	}
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "bluemap-tmp", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("1Gi"))}})
 	pod.Containers = append(pod.Containers, corev1.Container{
 		Name: "bluemap", Image: a.Runtime.Image, Command: []string{"/bin/sh", "-c", blueMapScript}, WorkingDir: "/tmp", Env: env,

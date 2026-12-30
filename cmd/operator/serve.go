@@ -158,6 +158,9 @@ func networkOptions(o options) (sandbox.NetworkOptions, error) {
 	if err := network.SetMirror(o.mirrorService); err != nil {
 		return network, fmt.Errorf("invalid --catalog-mirror-service: %w", err)
 	}
+	if err := network.SetCache(o.cacheService); err != nil {
+		return network, fmt.Errorf("invalid --download-cache-service: %w", err)
+	}
 	return network, nil
 }
 

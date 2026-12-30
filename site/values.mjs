@@ -18,6 +18,7 @@ const groups = {
   'Networking and downloads': {
     'gateway.enabled': 'Grant route access after [installing QuMine Gateway](gateway.md).',
     serverMetricsNamespace: 'Enable [private scrapes](helm.md#game-pod-metrics) from the selected namespace.',
+    downloadCacheService: 'QuMine Cache in service.namespace form, for classes that use it. See [download cache](helm.md#download-cache).',
     downloadProxy: 'Base URL for verified downloads. Leave empty to use upstream sources.',
     catalogMirrorService: 'Bundled runtime cache in service.namespace form. See [mirror configuration](helm.md#runtime-mirrors).',
     downloadMirrors: 'Map of runtime types to base URLs. An empty URL bypasses other mirrors for that type.',

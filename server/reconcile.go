@@ -232,6 +232,7 @@ func (r *Reconciler) resolveInput(ctx context.Context, srv *v1alpha1.MinecraftSe
 		DownloadProxy:   r.DownloadProxy,
 		DownloadMirrors: r.DownloadMirrors,
 		CatalogMirror:   r.Network.MirrorURL(),
+		DownloadCache:   r.Network.CacheURL(),
 	}, nil
 }
 

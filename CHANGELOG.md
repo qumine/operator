@@ -4,6 +4,10 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+**Update the CRDs before you use the new class setting.** Existing worlds need no migration, and upgrading Operator restarts no running server.
+
+- Servers can share one copy of the public game files. Install a [QuMine Cache](https://github.com/qumine/cache), set [`downloadCacheService`](docs/helm.md#download-cache) and turn it on for a class with `spec.downloads.cache: Prefer`. Its servers and the Jobs that check their changes then ask the cache first. If it is down, slow or doesn't have a file, they download directly. Only a file that the cache's administrator blocked stops a start. With `downloadCacheService`, the NetworkPolicies of all servers and their Jobs open the way to the cache's Pods. It needs Server 0.10.0 or newer, and older images ignore it. **A running server takes the change at its next start,** unless its class has `updatePolicy: Immediate` or a `maxUpdateDelay`, which restarts it that long after the class changed. A check that is running at that moment starts again. **Before you go back to an older version, [remove `downloadCacheService`](docs/upgrades.md#with-the-download-cache):** older ones don't start with it.
+- The [stats](docs/stats.md#installation-progress) count files that the cache was asked for but didn't deliver, and that then came from their own site, as `mirrorFallbacks`.
 - The [management proxy](docs/proxy.md#endpoint-reference) answers a request that follows the logs at once, also while the server prints nothing. Before, the answer came with the server's next line, so a client that waits only so long for it gave up on a quiet server.
 
 ## 0.15.0 · 2026-12-30

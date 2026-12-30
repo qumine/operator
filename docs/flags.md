@@ -11,7 +11,8 @@ These are the binary's defaults, which the manifest deployment uses with leader 
 | `--metrics-bind-address` | `:8080` | Controller metrics. Use `0` to disable. |
 | `--health-probe-bind-address` | `:8081` | Controller readiness and liveness probes |
 | `--server-metrics-namespace` | empty | `serverMetricsNamespace` enables [private game metrics](helm.md#game-pod-metrics) for labelled collectors. |
-| `--download-proxy` | empty | `downloadProxy` sets the default cache for game downloads. Empty means direct. |
+| `--download-proxy` | empty | `downloadProxy` sets the default cache for game downloads. If it is empty, the class's [download cache](helm.md#download-cache) comes next, then direct downloads. |
+| `--download-cache-service` | empty | `downloadCacheService` names a [QuMine Cache](helm.md#download-cache) as `name.namespace`, for classes with `spec.downloads.cache: Prefer`. |
 | `--catalog-mirror-service` | empty | `catalogMirrorService` selects a bundled-artifact mirror as `name.namespace`. |
 | `--download-mirror` | no entries | `downloadMirrors` overrides per type. Repeat once per distribution, e.g. `Paper=https://cache.example.net` or `Forge=` for direct. |
 | `--kubeconfig` | empty | Kubeconfig file to use outside a cluster. Empty means `$KUBECONFIG`, the Pod's ServiceAccount, then `~/.kube/config`. |
