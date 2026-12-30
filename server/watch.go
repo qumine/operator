@@ -72,7 +72,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("minecraftserver").
 		// A pass mostly waits for the API server. The queue never hands one
 		// server to two workers. What servers share is locked (memory, poller,
-		// copies) or never taken from its owner (createOwned).
+		// copies) or never taken from its owner (createOwned, PolicyName).
 		WithOptions(ctrlcontroller.Options{MaxConcurrentReconciles: r.Workers}).
 		Complete(r)
 }

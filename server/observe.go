@@ -34,8 +34,6 @@ type observed struct {
 	svc          *corev1.Service
 	// svcNameTaken means a Service the server does not own has its name.
 	svcNameTaken bool
-	// policyTaken is set when someone else has a policy the server needs.
-	policyTaken policyTaken
 	// portsSvc is the Service that publishes spec.ports beside a gateway.
 	portsSvc *corev1.Service
 	// portsNameTaken means a Service the server does not own has its name.

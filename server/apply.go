@@ -265,7 +265,7 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, p *pass) error {
 	if err := r.ensureToken(ctx, p); err != nil {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
-	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil && !errors.As(err, &obs.policyTaken) {
+	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
 		return fmt.Errorf("applying NetworkPolicy: %w", err)
 	}
 	if obs.svcNameTaken, err = r.ensureService(ctx, srv, obs.svc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
@@ -353,16 +353,8 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 	build func(live *corev1.Service, keepOnly bool) *corev1.Service) (taken bool, err error) {
 	send := func(keepOnly bool) error {
 		if live == nil {
-			svc := build(nil, keepOnly)
-			if err := r.createOwned(ctx, srv, svc); !apierrors.IsAlreadyExists(err) {
+			if live, taken, err = r.createOwned(ctx, srv, build(nil, keepOnly)); err != nil || live == nil {
 				return err
-			}
-			// Another server's, a user's, or its own that the cache lacks.
-			if live, taken, err = ownService(ctx, r.APIReader, srv, svc.Name); err != nil || taken {
-				return err
-			}
-			if live == nil {
-				return apierrors.NewConflict(corev1.Resource("services"), svc.Name, errDeletedMeanwhile)
 			}
 		}
 		if err := r.ownByApply(ctx, live); err != nil {
@@ -382,22 +374,31 @@ func (r *Reconciler) ensureService(ctx context.Context, srv *v1alpha1.MinecraftS
 
 var errDeletedMeanwhile = errors.New("it was deleted meanwhile")
 
-// createOwned creates obj. An apply would take over what another server or a
-// user has under the name, and only one of two servers can create it.
-func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftServer, obj client.Object) error {
-	key := obj.GetObjectKind().GroupVersionKind().Kind + "/" + obj.GetName()
-	sum, err := digest(obj)
+// createOwned creates svc. Another server or a user can have a Service of the
+// name, which an apply would take over, and only one of two servers can create
+// it. taken reports that another has it, and live is the server's own one, if
+// that exists though the cache did not show it.
+func (r *Reconciler) createOwned(ctx context.Context, srv *v1alpha1.MinecraftServer, svc *corev1.Service) (live *corev1.Service, taken bool, err error) {
+	sum, err := digest(svc)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	if err := r.Create(ctx, obj, client.FieldOwner(fieldOwner)); err != nil {
-		return err
+	err = r.Create(ctx, svc, client.FieldOwner(fieldOwner))
+	if apierrors.IsAlreadyExists(err) {
+		live, taken, err = ownService(ctx, r.APIReader, srv, svc.Name)
+		if err == nil && live == nil && !taken {
+			err = apierrors.NewConflict(corev1.Resource("services"), svc.Name, errDeletedMeanwhile)
+		}
+		return live, taken, err
 	}
-	if err := r.ownByApply(ctx, obj); err != nil {
-		return err
+	if err != nil {
+		return nil, false, err
 	}
-	r.recordApply(srv, key, sum, appliedObject{resourceVersion: obj.GetResourceVersion(), uid: obj.GetUID(), generation: obj.GetGeneration()}, nil)
-	return nil
+	if err := r.ownByApply(ctx, svc); err != nil {
+		return nil, false, err
+	}
+	r.recordApply(srv, "Service/"+svc.Name, sum, appliedObject{resourceVersion: svc.ResourceVersion, uid: svc.UID, generation: svc.Generation}, nil)
+	return nil, false, nil
 }
 
 // ownByApply hands what a create wrote to live to the operator's applies, so
@@ -410,29 +411,15 @@ func (r *Reconciler) ownByApply(ctx context.Context, live client.Object) error {
 	return r.Patch(ctx, live, client.RawPatch(types.JSONPatchType, patch))
 }
 
-// ensurePolicies applies the server's policies, also the others when the name
-// of one is taken, which it then returns as a policyTaken.
 func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass) error {
-	var taken policyTaken
 	for _, policy := range []*networkingv1.NetworkPolicy{
 		NetworkPolicy(srv, class, r.Network), JobNetworkPolicy(srv, r.Network), FilesNetworkPolicy(srv, r.Network),
 	} {
-		if err := r.ensurePolicy(ctx, srv, policy); err != nil && !errors.As(err, &taken) {
+		if err := r.ensurePolicy(ctx, srv, policy); err != nil {
 			return err
 		}
 	}
-	if taken != "" {
-		return taken
-	}
 	return nil
-}
-
-// policyTaken is the name of a policy that the server needs and someone else
-// has. Neither the server nor a Job starts without it.
-type policyTaken string
-
-func (p policyTaken) Error() string {
-	return fmt.Sprintf("the NetworkPolicy %s is not this server's. Delete or rename it, as nothing of the server starts without its own", string(p))
 }
 
 // ensurePolicy applies policy under its own name (PolicyName), or under the
@@ -446,7 +433,7 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return err
 	}
 	if live == nil || !metav1.IsControlledBy(live, srv) {
-		return r.ensureOwnPolicy(ctx, srv, policy)
+		return r.ensure(ctx, srv, policy)
 	}
 	policy.Name, policy.UID = older.Name, live.UID
 	if err := r.ensure(ctx, srv, policy); err != nil {
@@ -458,36 +445,6 @@ func (r *Reconciler) ensurePolicy(ctx context.Context, srv *v1alpha1.MinecraftSe
 		return err
 	}
 	return client.IgnoreNotFound(r.Delete(ctx, extra, client.Preconditions{UID: &extra.UID}))
-}
-
-// ensureOwnPolicy applies policy unless someone else has one of its name
-// (policyTaken).
-func (r *Reconciler) ensureOwnPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, policy *networkingv1.NetworkPolicy) error {
-	key := client.ObjectKeyFromObject(policy)
-	live, err := cached[networkingv1.NetworkPolicy](ctx, r.Client, key)
-	if err != nil {
-		return err
-	}
-	if live == nil {
-		if err := r.createOwned(ctx, srv, policy.DeepCopy()); !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		if live, err = cached[networkingv1.NetworkPolicy](ctx, r.APIReader, key); err != nil {
-			return err
-		}
-		if live == nil {
-			return apierrors.NewConflict(networkingv1.Resource("networkpolicies"), key.Name, errDeletedMeanwhile)
-		}
-	}
-	if !metav1.IsControlledBy(live, srv) {
-		r.Events.Eventf(srv, nil, corev1.EventTypeWarning, "PolicyNameTaken", "Reconcile", "%s", policyTaken(key.Name).Error())
-		return policyTaken(key.Name)
-	}
-	if err := r.ownByApply(ctx, live); err != nil {
-		return err
-	}
-	policy.UID = live.UID
-	return r.ensure(ctx, srv, policy)
 }
 
 // HeldFor reports whether srv is held for the restore, as recorded on the

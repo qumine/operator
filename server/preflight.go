@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -84,12 +83,7 @@ func (r *Reconciler) checkContent(ctx context.Context, srv *v1alpha1.MinecraftSe
 	if err := r.ensure(ctx, srv, cm); err != nil {
 		return err
 	}
-	var taken policyTaken
-	if err := r.applyJobPolicy(ctx, srv, ""); errors.As(err, &taken) {
-		// The check waits, but the server can still be stopped.
-		p.checkReason, p.checkMessage = v1alpha1.ServerReasonCheckingContent, taken.Error()
-		return nil
-	} else if err != nil {
+	if err := r.applyJobPolicy(ctx, srv, ""); err != nil {
 		return err
 	}
 	// A different spec generation (including a fresh restart request) can

@@ -130,10 +130,11 @@ func FilesNetworkPolicy(srv *v1alpha1.MinecraftServer, opts sandbox.NetworkOptio
 		[]networkingv1.NetworkPolicyIngressRule{sandbox.AgentIngress(opts)}, []networkingv1.NetworkPolicyEgressRule{sandbox.DNSEgress(opts)})
 }
 
-// PolicyName is unlike the name of any other server's policy, also one that
-// an older operator named (olderPolicyName): server names have no dots.
+// PolicyName is a name that nobody else's policy has. An apply would take that
+// over, and the server and its Jobs must never run without theirs. No server's
+// name has a dot, so it is none that an older operator gave (olderPolicyName).
 func PolicyName(srv *v1alpha1.MinecraftServer, component string) string {
-	return srv.Name + "." + component
+	return srv.Name + "." + component + "." + string(srv.UID)
 }
 
 // olderPolicyName is the name older operators gave the policy, which
