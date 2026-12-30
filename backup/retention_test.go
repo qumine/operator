@@ -77,6 +77,80 @@ func TestExpiration(t *testing.T) {
 	}
 }
 
+// A hold keeps a completed backup past its expiry, for a bounded time, once the
+// status says so. The deletion of an expired one goes only for what was read: a
+// hold that came after the cache's last look survives it.
+func TestHeldBackup(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) *metav1.Time { return &metav1.Time{Time: now.Add(d)} }
+	const day = 24 * time.Hour
+	for _, tt := range []struct {
+		name          string
+		expires, hold time.Duration
+		held          *metav1.Time // nil: not held
+		gone          bool
+		late          bool // the hold isn't in the cache yet
+		confirmed     time.Duration
+	}{
+		{name: "past its expiry", expires: -time.Hour, hold: day, held: at(day)},
+		{name: "before its expiry", expires: day, hold: 2 * day, held: at(2 * day)},
+		{name: "longer than a hold lasts", expires: -time.Hour, hold: 30 * day, held: at(7*day - time.Hour)},
+		{name: "past what a hold can last", expires: -8 * day, hold: day, gone: true},
+		{name: "over", expires: -time.Hour, hold: -time.Minute, gone: true},
+		// The class's retention was shortened after the hold was confirmed.
+		{name: "confirmed before the expiry moved", expires: -20 * day, hold: 5 * day, confirmed: 5 * day, held: at(5 * day)},
+		{name: "confirmed, then asked for less", expires: -20 * day, hold: day, confirmed: 5 * day, held: at(day)},
+		{name: "confirmed, then given up", expires: -20 * day, hold: -time.Minute, confirmed: 5 * day, gone: true},
+		{name: "confirmed, then asked for more", expires: -time.Hour, hold: 30 * day, confirmed: day, held: at(7*day - time.Hour)},
+		{name: "asked for as the backup expires", expires: -time.Hour, hold: day, late: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, objs := backupObjects()
+			b.Generation, b.Spec.RetainUntil, b.Spec.HoldUntil = 3, at(tt.expires), at(tt.hold)
+			b.Status = v1alpha1.MinecraftBackupStatus{ObservedGeneration: 1, Phase: v1alpha1.OperationCompleted, LocationName: "publishing",
+				Method: v1alpha1.BackupObjectStore, CapturedBy: v1alpha1.BackupCapturedByAgent, ExpirationTime: at(tt.expires),
+				ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+			if tt.confirmed > 0 {
+				b.Status.HeldUntil = at(tt.confirmed)
+			}
+			if tt.late {
+				b.Status.ObservedGeneration, b.Spec.HoldUntil = 3, nil
+			}
+			c := fakeClient(append(objs, b)...)
+			stale := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if cur := (&v1alpha1.MinecraftBackup{}); tt.late && c.Get(ctx, client.ObjectKeyFromObject(obj), cur) == nil {
+					cur.Spec.HoldUntil = at(tt.hold)
+					if err := c.Update(ctx, cur); err != nil {
+						return err
+					}
+				}
+				var o client.DeleteOptions
+				o.ApplyOptions(opts)
+				cur := &v1alpha1.MinecraftBackup{}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(obj), cur); err != nil {
+					return err
+				}
+				if p := o.Preconditions; p != nil && p.ResourceVersion != nil && *p.ResourceVersion != cur.ResourceVersion {
+					return apierrors.NewConflict(v1alpha1.SchemeGroupVersion.WithResource("minecraftbackups").GroupResource(), obj.GetName(), errors.New("changed"))
+				}
+				return c.Delete(ctx, obj)
+			}})
+			r := backupReconciler(stale, optest.NewMemoryStore(), newFakeAgents())
+			if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err != nil && !apierrors.IsConflict(err) {
+				t.Fatal(err)
+			}
+			got := &v1alpha1.MinecraftBackup{}
+			err := c.Get(t.Context(), optest.Key(b.Name), got)
+			if gone := apierrors.IsNotFound(err) || err == nil && !got.DeletionTimestamp.IsZero(); gone != tt.gone {
+				t.Fatalf("deleted %v (%v), want %v", gone, err, tt.gone)
+			}
+			if !tt.gone && !tt.late && (!got.Status.HeldUntil.Equal(tt.held) || got.Status.ObservedGeneration != 3 || !got.Status.ExpirationTime.Equal(at(tt.expires))) {
+				t.Errorf("held until %v at generation %d, expires %v; want %v at 3, %v", got.Status.HeldUntil, got.Status.ObservedGeneration, got.Status.ExpirationTime, tt.held, at(tt.expires))
+			}
+		})
+	}
+}
+
 // status.observedGeneration of a finished backup follows spec.retainUntil,
 // also when the expiry stays the same.
 func TestFinishedBackupObservesItsGeneration(t *testing.T) {
