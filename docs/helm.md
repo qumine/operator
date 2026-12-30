@@ -49,9 +49,9 @@ Several servers can share one copy of the public game files, such as game JARs, 
        cache: Prefer
    ```
 
-The game, its sidecars and the Jobs that check a change then ask the cache first. **If it doesn't have a file, is down or slow, they download from the original site,** so it never becomes a condition for a start. Keep access to those sites. The same goes for a server whose network rule for the cache can't be applied. Backups, restores and the file manager don't reach the cache.
+The game, its sidecars and the Jobs that check a change then ask the cache first. **If it doesn't have a file, is down or slow, they download from the original site,** so an outage of the cache stops no start. **There is one exception:** a file that the cache's administrator [blocked](https://github.com/qumine/cache/blob/main/docs/requests.md#answers) isn't downloaded at all, and a server that needs it doesn't start. Keep access to those sites. The same goes for a server whose network rule for the cache can't be applied. Backups, restores and the file manager don't reach the cache.
 
-Running servers take the change at their next start, unless the class has `updatePolicy: Immediate`. To turn it off, set `cache: Disabled`. Operator then closes the way to the cache at once, and running servers go on without it. If a check or a backup before an update is under way when you turn it on or off, it can start again. Servers need QuMine Server 0.10.0 or newer, and older ones ignore the setting. The strict settings below win where they apply.
+Running servers take the change at their next start. With `updatePolicy: Immediate` they restart for it at once, and with a `maxUpdateDelay` once that is over. To turn it off, set `cache: Disabled`. Operator then closes the way to the cache at once, and running servers go on without it. If a check or a backup before an update is under way when you turn it on or off, it can start again. Servers need QuMine Server 0.10.0 or newer, and older ones ignore the setting. The strict settings below win where they apply.
 
 ### Runtime mirrors
 
