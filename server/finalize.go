@@ -7,6 +7,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -90,11 +91,8 @@ func (r *Reconciler) finalize(ctx context.Context, srv *v1alpha1.MinecraftServer
 			return ctrl.Result{}, err
 		}
 	}
-	if foreground(srv) {
-		np := JobNetworkPolicy(srv, r.Network)
-		if err := r.Delete(ctx, np); client.IgnoreNotFound(err) != nil {
-			return ctrl.Result{}, err
-		}
+	if err := r.dropJobPolicy(ctx, srv); err != nil {
+		return ctrl.Result{}, err
 	}
 	r.mem.forget(srv.UID)
 	return ctrl.Result{}, kube.SetFinalizer(ctx, r.Client, srv, Finalizer, false)
@@ -106,9 +104,19 @@ func foreground(srv *v1alpha1.MinecraftServer) bool {
 	return controllerutil.ContainsFinalizer(srv, metav1.FinalizerDeleteDependents)
 }
 
+// dropJobPolicy deletes the policy that keepJobPolicy left without an owner.
+func (r *Reconciler) dropJobPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer) error {
+	np := &networkingv1.NetworkPolicy{}
+	found, err := kube.Get(ctx, r.APIReader, types.NamespacedName{Namespace: srv.Namespace, Name: PolicyName(srv, "job")}, np)
+	if err != nil || !found || len(np.OwnerReferences) > 0 {
+		return err
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, np, client.Preconditions{UID: &np.UID}))
+}
+
 // keepJobPolicy sees to it that the Job of the final backup has its policy. In
 // a foreground deletion, one the server owns would be collected before that
-// Job ends, so finalize deletes it itself.
+// Job ends, so finalize deletes it itself (dropJobPolicy).
 func (r *Reconciler) keepJobPolicy(ctx context.Context, srv *v1alpha1.MinecraftServer) error {
 	np := JobNetworkPolicy(srv, r.Network)
 	if foreground(srv) {

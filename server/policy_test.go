@@ -18,6 +18,7 @@ import (
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
 
 	"github.com/qumine/operator/optest"
+	"github.com/qumine/operator/queue"
 	"github.com/qumine/operator/workload"
 )
 
@@ -105,6 +106,8 @@ func TestFinalBackupHasItsPolicy(t *testing.T) {
 		if err := c.Status().Update(t.Context(), final); err != nil {
 			t.Fatal(err)
 		}
+		// The garbage collector is done with what the server owned.
+		optest.Edit(c, c.Server("last"), func(s *v1alpha1.MinecraftServer) { s.Finalizers = []string{Finalizer} })
 		if err := pass(); err != nil {
 			t.Fatal(err)
 		}
@@ -114,9 +117,33 @@ func TestFinalBackupHasItsPolicy(t *testing.T) {
 	}
 }
 
-// A blocked server's volume can still be backed up and its files opened, so
-// both policies come back there too.
-func TestBlockedServerKeepsItsPolicies(t *testing.T) {
+// A backup or the file manager can wait for its policy whatever the server
+// itself waits for, so both policies come back in every such pass.
+func TestPoliciesComeBackWhateverTheServerWaitsFor(t *testing.T) {
+	for what, happens := range map[string]func(*testing.T, *optest.Cluster){
+		"no class": func(_ *testing.T, c *optest.Cluster) { c.MustDelete(&v1alpha1.MinecraftServerClass{Name: "blocked"}) },
+		"no catalog and no StatefulSet": func(_ *testing.T, c *optest.Cluster) {
+			c.MustDelete(&v1alpha1.MinecraftRuntimeCatalog{Name: "blocked"})
+			c.MustDelete(c.StatefulSet("blocked"))
+		},
+		"a recovery whose restore waits for a backup": func(t *testing.T, c *optest.Cluster) {
+			srv := c.Server("blocked")
+			b := queue.Backup(srv, "before", v1alpha1.BackupManual)
+			c.MustCreate(b)
+			b.Status.Phase, b.Status.CapturedBy = v1alpha1.OperationRunning, v1alpha1.BackupCapturedByOperator
+			if err := c.Status().Update(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			optest.Edit(c, srv, func(s *v1alpha1.MinecraftServer) {
+				s.Spec.Recovery = &v1alpha1.RecoveryRequest{Name: "back", NewWorld: true}
+			})
+		},
+	} {
+		t.Run(what, func(t *testing.T) { policiesComeBack(t, happens) })
+	}
+}
+
+func policiesComeBack(t *testing.T, happens func(*testing.T, *optest.Cluster)) {
 	c := optest.NewCluster(t, indexes)
 	c.Fixtures("blocked", false)
 	c.MustCreate(optest.NewServer("blocked", "blocked"))
@@ -131,7 +158,7 @@ func TestBlockedServerKeepsItsPolicies(t *testing.T) {
 	}
 	passes()
 	srv := c.Server("blocked")
-	c.MustDelete(&v1alpha1.MinecraftServerClass{Name: "blocked"})
+	happens(t, c)
 	for _, component := range []string{"job", "files"} {
 		c.MustDelete(&networkingv1.NetworkPolicy{Namespace: "games", Name: PolicyName(srv, component)})
 	}

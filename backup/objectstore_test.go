@@ -237,6 +237,20 @@ func TestClearedAnnotationsOnARunningBackup(t *testing.T) {
 	}
 }
 
+// goneAfterRead deletes the Job of that name right after it was read.
+type goneAfterRead struct {
+	client.Client
+	name string
+}
+
+func (g *goneAfterRead) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := g.Client.Get(ctx, key, obj, opts...)
+	if j, ok := obj.(*batchv1.Job); ok && err == nil && key.Name == g.name {
+		return g.Delete(ctx, j.DeepCopy())
+	}
+	return err
+}
+
 // The Job of an offline backup waits for the NetworkPolicy of the server's Jobs,
 // also when that goes after the backup began, and the backup says so.
 func TestOfflineCaptureWaitsForItsPolicy(t *testing.T) {
@@ -280,8 +294,20 @@ func TestOfflineCaptureWaitsForItsPolicy(t *testing.T) {
 	}
 	runPass(t, r, b)
 	if err := c.Get(t.Context(), optest.Key(CaptureJobName(b)), &batchv1.Job{}); err != nil {
-		t.Errorf("no Job with a policy: %v", err)
+		t.Fatalf("no Job with a policy: %v", err)
 	}
+	// The Job goes right after a pass saw it, and the policy with it.
+	r.Client = &goneAfterRead{Client: c, name: CaptureJobName(b)}
+	if err := c.Delete(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
+	r.Client = c
+	waits(v1alpha1.OperationRunning)
+	if err := c.Create(t.Context(), policy()); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r, b)
 	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil || strings.Contains(b.Status.Conditions[0].Message, "NetworkPolicy") {
 		t.Errorf("the backup still says that it waits: %v %+v", err, b.Status.Conditions)
 	}

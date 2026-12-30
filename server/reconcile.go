@@ -79,7 +79,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	return kube.RequeueOnConflict(res, err)
 }
 
-func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
+func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res ctrl.Result, err error) {
 	var srv v1alpha1.MinecraftServer
 	if err := r.Get(ctx, req.NamespacedName, &srv); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -147,6 +147,12 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if r.poller != nil {
 		r.poller.release(req.NamespacedName)
+	}
+	if obs.pvc != nil {
+		// Whatever this pass ends with: the volume can be backed up and its
+		// files opened, which wait for these policies.
+		policies := errors.Join(r.applyJobPolicy(ctx, &srv, ""), r.ensurePolicy(ctx, &srv, FilesNetworkPolicy(&srv, r.Network)))
+		defer func() { err = errors.Join(policies, err) }()
 	}
 	if req := srv.Spec.Recovery; req != nil && !recoveryComplete(req, srv.Status.Recovery) {
 		return r.recoverSelection(ctx, &srv, obs, st, input)
@@ -259,12 +265,7 @@ func (r *Reconciler) block(ctx context.Context, srv *v1alpha1.MinecraftServer, o
 		}
 	}
 	st.blocked(spec.Blocked)
-	var policies error
-	if obs.sts != nil {
-		// Its volume can still be backed up and its files opened.
-		policies = errors.Join(r.applyJobPolicy(ctx, srv, ""), r.ensurePolicy(ctx, srv, FilesNetworkPolicy(srv, r.Network)))
-	}
-	return errors.Join(policies, r.writeStatus(ctx, srv, st))
+	return r.writeStatus(ctx, srv, st)
 }
 
 // holdForRestore stops the server for rs and, once the Jobs' NetworkPolicy

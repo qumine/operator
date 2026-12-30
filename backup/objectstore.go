@@ -343,6 +343,18 @@ func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBack
 // controller keeps the server stopped while the Job runs.
 func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
 	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (*v1alpha1.CapturedArchive, error) {
+	// The policy was there when b began, but can be deleted since.
+	protected := func() (bool, error) {
+		has, err := server.HasPolicy(ctx, r.APIReader, srv, "job")
+		if err != nil {
+			return false, err
+		}
+		msg := "capturing through the stopped volume"
+		if !has {
+			msg = waitsForPolicy
+		}
+		return has, r.capturing(ctx, b, msg)
+	}
 	name := CaptureJobName(b)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: b.Namespace, Name: name}, &batchv1.Job{})
 	if err != nil {
@@ -361,13 +373,7 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		if alone, err := r.volumeAlone(ctx, srv); err != nil || !alone {
 			return nil, err
 		}
-		// It was there at the start, but can be deleted since.
-		if has, err := server.HasPolicy(ctx, r.APIReader, srv, "job"); err != nil {
-			return nil, err
-		} else if !has {
-			return nil, r.capturing(ctx, b, waitsForPolicy)
-		}
-		if err := r.capturing(ctx, b, "capturing through the stopped volume"); err != nil {
+		if ok, err := protected(); err != nil || !ok {
 			return nil, err
 		}
 		if err := r.createCaptureRequest(ctx, b, srv, name, u); err != nil {
@@ -388,7 +394,7 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		Name:      "QUMINE_BACKUP_ORIGIN",
 		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: name, Key: originKey}},
 	})
-	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, captureJob, time.Now())
+	state, msg, err := job.EnsureIf(ctx, r.Client, r.APIReader, captureJob, time.Now(), protected)
 	if err != nil || state == job.Running {
 		return nil, err
 	}
