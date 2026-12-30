@@ -472,7 +472,11 @@ type ConsoleRequest struct {
 // loader rebuilds, scratch space and lock files (docs/jobs.md of the server
 // lists them). A running server is archived between "save-off" +
 // "save-all flush" (after the save completed) and "save-on", so the world
-// on disk is consistent and the server keeps running. Folia has no
+// on disk is consistent and the server keeps running. The game writes the
+// players' files meanwhile too. The archive has them as they were right after
+// the save, and the backup fails if somebody was seen to leave in between at
+// every attempt. Data that mods and plugins keep elsewhere can be newer than
+// the world. Folia has no
 // save-all, so a live backup of a Folia server fails (saving is turned back
 // on and nothing is uploaded); Folia servers are backed up from the stopped
 // volume.
