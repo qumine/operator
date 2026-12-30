@@ -51,7 +51,7 @@ Versions before v0.16.0 don't know the [download cache](helm.md#download-cache) 
 1. Remove `downloadCacheService` from your values, or `--download-cache-service` from the arguments. `helm rollback` does that by itself if the older revision didn't have it.
 2. Go back, and keep the newer CRDs. If you must replace them with older ones too, remove `spec.downloads` from all classes first.
 
-The older version takes the way to the cache out of the servers' NetworkPolicies. **Running servers go on.** They keep the cache's address until their next start and download directly if they need a file. To take it away before you go back, set `cache: Disabled` in the classes and restart the servers. With `updatePolicy: Immediate` that setting restarts them at once, and with a `maxUpdateDelay` once that is over.
+**Running servers go on,** unless their class has `updatePolicy: Immediate`: those restart. The others keep the cache's address until their next start. The older version takes the way to the cache out of their NetworkPolicies, and they download directly if they need a file. Only with `network.egress: Unrestricted` can they still reach the cache. If nobody may use it from now on, close it on its own side: change its `clients` or uninstall it.
 
 ### Names of servers
 

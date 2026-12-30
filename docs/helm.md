@@ -51,7 +51,7 @@ Several servers can share one copy of the public game files, such as game JARs, 
 
 The game, its sidecars and the Jobs that check a change then ask the cache first. **If it doesn't have a file, is down or slow, they download from the original site,** so an outage of the cache stops no start. **There is one exception:** a file that the cache's administrator [blocked](https://github.com/qumine/cache/blob/main/docs/requests.md#answers) isn't downloaded at all, and a server that needs it doesn't start. Keep access to those sites. With `downloadCacheService`, the NetworkPolicies of every server and its Jobs open the way to the cache's Pods, whatever its class says. The class decides who gets the address and the label `qumine.io/downloads: cache`. So admit only that label at the cache, as in step 1, and backups and restores stay out.
 
-Running servers take the change at their next start. With `updatePolicy: Immediate` they restart for it at once, and with a `maxUpdateDelay` once that is over. To turn it off, set `cache: Disabled`. Running servers may use the cache until their next start. If a check or a backup before an update is under way when you turn it on or off, it can start again. Servers need QuMine Server 0.10.0 or newer, and older ones ignore the setting. The strict settings below win where they apply.
+Running servers take the change at their next start. With `updatePolicy: Immediate` they restart for it at once. With a `maxUpdateDelay` they restart once that is over, which counts from a change of the class, not of `downloadCacheService`. To turn it off, set `cache: Disabled`. Running servers may use the cache until their next start. If a check or a backup before an update is under way when you turn it on or off, it can start again. Servers need QuMine Server 0.10.0 or newer, and older ones ignore the setting. The strict settings below win where they apply.
 
 ### Runtime mirrors
 
@@ -69,9 +69,11 @@ The first matching rule wins.
 
 1. A per-type entry overrides both other settings, including for custom builds. An empty string selects the direct path.
 2. A catalog mirror is used for bundled releases only. Give its Kubernetes Service as `name.namespace`. It must use the Server mirror chart labels and port 8090. The operator adds a scoped egress rule to restricted game Pods and Jobs. Configure the mirror ingress selector to admit the server namespaces.
-3. Other downloads use the global `downloadProxy`, or direct downloads if it is empty.
+3. Other downloads use the global `downloadProxy`, if it is set.
+4. Servers of a class with `spec.downloads.cache: Prefer` ask the [download cache](#download-cache) first.
+5. Everything else is downloaded directly.
 
-The operator selects one route before the download. If a mirror fails, the server does not fall back to the publisher.
+The operator selects one route before the download. If a mirror or proxy fails, the server does not fall back to the publisher. Only the download cache has that fallback.
 
 To share one cache across all servers, set `--set-string downloadProxy=https://cache.example.net/minecraft` on the operator release. Game Pods receive it as `QUMINE_DOWNLOAD_PROXY`, and changes follow the server's normal update policy. The cache must serve [verified public game artifacts](https://server.qumine.io/docs/helm/#download-proxy). Keep credentials out of this value.
 
