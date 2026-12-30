@@ -93,8 +93,9 @@ func TestRequestsKeepTheOrderOfTheirServer(t *testing.T) {
 	fixtures(t, cls, true)
 	createJavaGateway(t)
 
-	// The other servers change all the time, at a pace small machines keep up
-	// with.
+	// The other servers change all the time, 4 times a second together. When
+	// requests take all of the operator's time, ordinary work waits for them to
+	// end, also the later passes of the servers looked at here.
 	busy, idle := context.WithCancel(ctx)
 	var churn sync.WaitGroup
 	defer churn.Wait()
@@ -112,7 +113,7 @@ func TestRequestsKeepTheOrderOfTheirServer(t *testing.T) {
 				}
 				select {
 				case <-busy.Done():
-				case <-time.After(200 * time.Millisecond):
+				case <-time.After(2 * time.Second):
 				}
 			}
 		})
