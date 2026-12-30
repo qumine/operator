@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- The [stats](docs/stats.md#questions-before-the-world-opens) say what Forge before Minecraft 1.14 asks before it opens a world, while the server waits for an answer in its console. This needs a Server release that reports it.
+
 ## 0.13.0 · 2026-12-29
 
 Existing worlds need no migration, and the CRDs change in a description alone. Upgrade Operator before you apply a new catalog. Running servers keep running, except those named below.

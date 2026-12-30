@@ -281,6 +281,20 @@ type Status struct {
 	// BedrockAccess is what Bedrock Dedicated Server's own files list.
 	BedrockAccess *BedrockAccessReport `json:"bedrockAccess,omitempty"`
 	Installation  *Installation        `json:"installation,omitempty"`
+	// Question is what the game asks in the console before it opens the world,
+	// while it waits for an answer.
+	Question *Question `json:"question,omitempty"`
+}
+
+// Question is what Forge before Minecraft 1.14, or a mod for it, asks before a
+// world is opened. The agent never answers. Someone can, with the console
+// command "fml confirm" or "fml cancel", and a stop cancels it. Message is for
+// display only: mods can write it, or print something that looks the same.
+type Question struct {
+	Message string `json:"message"`
+	// MoreLines counts the lines left out at the end of Message.
+	MoreLines int       `json:"moreLines,omitempty"`
+	AskedAt   time.Time `json:"askedAt"`
 }
 
 // Installation describes this boot. Download counters include only verified
