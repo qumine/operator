@@ -223,6 +223,14 @@ type MinecraftBackupStatus struct {
 	// +optional
 	VolumeSnapshot *VolumeSnapshotReference `json:"volumeSnapshot,omitempty"`
 
+	// uploadedBytes is how much of the archive of a running server its agent
+	// has uploaded so far. It grows by whole parts, so a small archive has none
+	// until it is complete, and says nothing of the archive's final size. Only
+	// set while the backup runs.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	UploadedBytes int64 `json:"uploadedBytes,omitempty"`
+
 	// sizeBytes is the size of the stored backup.
 	// +optional
 	// +kubebuilder:validation:Minimum=0

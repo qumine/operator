@@ -144,6 +144,76 @@ func TestLostUploadCompletionPublishes(t *testing.T) {
 	}
 }
 
+// A large world takes a while: the status says how much the agent has uploaded,
+// until the backup ends either way.
+func TestRunningCaptureShowsItsUpload(t *testing.T) {
+	for _, end := range []struct {
+		name  string
+		op    agentv1.BackupOperation
+		phase v1alpha1.OperationPhase
+	}{
+		{"completed", agentv1.BackupOperation{Phase: agentv1.PhaseSucceeded}, v1alpha1.OperationCompleted},
+		{"failed", agentv1.BackupOperation{Phase: agentv1.PhaseFailed, SizeBytes: 128 << 20}, v1alpha1.OperationFailed},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			b, objs := backupObjects()
+			mem := optest.NewMemoryStore()
+			uploadID, _ := mem.StartUpload(t.Context(), ".staging/"+string(b.UID)+"/archive")
+			if err := mem.PutPart(uploadID, 1, optest.AgentArchive); err != nil {
+				t.Fatal(err)
+			}
+			b.Annotations = map[string]string{annClass: "publishing", annAgentStarted: "2026-12-05T10:00:00Z", AnnotationUploadID: uploadID}
+			b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
+				CapturedBy: v1alpha1.BackupCapturedByAgent, ObjectStore: &v1alpha1.BackupObjectStatus{Key: "games/" + string(b.Spec.ServerUID) + "/" + string(b.UID)}}
+			sum, tag := sha256.Sum256(optest.AgentArchive), md5.Sum(optest.AgentArchive)
+			verify, verifyPod := optest.FinishedJob(optest.OperatorNamespace, "qumine-verify-"+string(b.UID)[:13], string(b.UID),
+				VerifyResult{SizeBytes: int64(len(optest.AgentArchive)), SHA256: hex.EncodeToString(sum[:]), ETag: hex.EncodeToString(tag[:])})
+			verify.Spec.Template.Spec.Containers[0].Name, verifyPod.Status.ContainerStatuses[0].Name = "verify", "verify"
+			c := fakeClient(append(objs, b, verify, verifyPod)...)
+			fa := optest.NewAgents(mem)
+			r := backupReconciler(c, mem, fa)
+			for _, uploaded := range []int64{0, 64 << 20, 128 << 20} {
+				fa.Backups[string(b.UID)] = agentv1.BackupOperation{Phase: agentv1.PhaseRunning, SizeBytes: uploaded}
+				runPass(t, r, b)
+				if got := optest.GetBackupFrom(t, c, optest.Key(b.Name)).Status; got.Phase != v1alpha1.OperationRunning || got.UploadedBytes != uploaded {
+					t.Fatalf("%s with %d bytes uploaded, want Running with %d", got.Phase, got.UploadedBytes, uploaded)
+				}
+			}
+			if end.phase == v1alpha1.OperationCompleted {
+				end.op = optest.Captured(string(b.UID), optest.AgentArchive)
+			}
+			fa.Backups[string(b.UID)] = end.op
+			runPass(t, r, b)
+			if got := optest.GetBackupFrom(t, c, optest.Key(b.Name)).Status; got.Phase != end.phase || got.UploadedBytes != 0 {
+				t.Errorf("ended %s with %d bytes uploaded, want %s with none", got.Phase, got.UploadedBytes, end.phase)
+			}
+		})
+	}
+}
+
+// A backup deleted while it runs ends as Failed before its storage is cleaned
+// up, which is retried alone. Its upload is over by then.
+func TestCancelledCaptureShowsNoUpload(t *testing.T) {
+	b, objs := backupObjects()
+	b.Finalizers = []string{Finalizer}
+	b.Status = v1alpha1.MinecraftBackupStatus{Phase: v1alpha1.OperationRunning, LocationName: "publishing", Method: v1alpha1.BackupObjectStore,
+		CapturedBy: v1alpha1.BackupCapturedByAgent, UploadedBytes: 64 << 20, ObjectStore: &v1alpha1.BackupObjectStatus{Key: objectstore.OwnKey(b)}}
+	c := fakeClient(append(objs, b)...)
+	r := backupReconciler(c, optest.NewMemoryStore(), newFakeAgents())
+	r.Stores = func(context.Context, *v1alpha1.MinecraftBackupLocation) (Bucket, error) {
+		return nil, errors.New("the store is away")
+	}
+	if err := c.Delete(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reconcile(t.Context(), reconcile.Request{NamespacedName: optest.Key(b.Name)}); err == nil {
+		t.Fatal("the cleanup went through without its store")
+	}
+	if got := optest.GetBackupFrom(t, c, optest.Key(b.Name)).Status; got.Phase != v1alpha1.OperationFailed || got.UploadedBytes != 0 {
+		t.Errorf("ended %s with %d bytes uploaded, want Failed with none", got.Phase, got.UploadedBytes)
+	}
+}
+
 // Users and GitOps tools can clear a running backup's annotations: the
 // operator then records its run state in a new map, by a patch of the
 // annotations alone, instead of failing every pass and holding the queue.

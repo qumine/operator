@@ -12,6 +12,9 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 Update the CRDs before the controller. Existing worlds need no migration.
 
 - A completed backup can be held with `spec.holdUntil`, up to seven days past its expiry, for example while something still restores from it. The hold counts once `status.heldUntil` is set for the current generation. [Details](docs/schedules.md#hold-a-backup). An older Operator ignores the field and deletes the backup at its expiry, so let holds end before you go back.
+Update the CRDs before the controller. Existing worlds need no migration.
+
+- `status.uploadedBytes` of a MinecraftBackup says how much of a running server's archive is uploaded so far. It grows by whole parts, of 64 MiB for most servers, and goes once the backup ends. The final size isn't known before that, so it gives no percentage. Backups of stopped volumes don't have it.
 
 ## 0.13.0 · 2026-12-29
 
