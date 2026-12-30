@@ -17,6 +17,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,6 +32,7 @@ import (
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/objectstore"
 	"github.com/qumine/operator/sandbox"
+	"github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -341,6 +343,18 @@ func (r *Reconciler) startOnAgent(ctx context.Context, b *v1alpha1.MinecraftBack
 // controller keeps the server stopped while the Job runs.
 func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBackup, srv *v1alpha1.MinecraftServer,
 	class *v1alpha1.MinecraftServerClass, vol workload.Volume, pod *corev1.Pod, u stagedUpload) (*v1alpha1.CapturedArchive, error) {
+	// The policy was there when b began, but can be deleted since.
+	protected := func() (bool, error) {
+		has, err := server.HasPolicy(ctx, r.APIReader, srv, "job")
+		if err != nil {
+			return false, err
+		}
+		msg := "capturing through the stopped volume"
+		if !has {
+			msg = waitsForPolicy
+		}
+		return has, r.capturing(ctx, b, msg)
+	}
 	name := CaptureJobName(b)
 	started, err := kube.Get(ctx, r.Client, types.NamespacedName{Namespace: b.Namespace, Name: name}, &batchv1.Job{})
 	if err != nil {
@@ -357,6 +371,9 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 			return nil, nil // the server stops before the Job starts
 		}
 		if alone, err := r.volumeAlone(ctx, srv); err != nil || !alone {
+			return nil, err
+		}
+		if ok, err := protected(); err != nil || !ok {
 			return nil, err
 		}
 		if err := r.createCaptureRequest(ctx, b, srv, name, u); err != nil {
@@ -377,7 +394,7 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		Name:      "QUMINE_BACKUP_ORIGIN",
 		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: name, Key: originKey}},
 	})
-	state, msg, err := job.Ensure(ctx, r.Client, r.APIReader, captureJob, time.Now())
+	state, msg, err := job.EnsureIf(ctx, r.Client, r.APIReader, captureJob, time.Now(), protected)
 	if err != nil || state == job.Running {
 		return nil, err
 	}
@@ -393,6 +410,15 @@ func (r *Reconciler) captureStopped(ctx context.Context, b *v1alpha1.MinecraftBa
 		return nil, r.failCapture(ctx, b, u, "the backup Job reported no archive")
 	}
 	return capturedBy(*res.Backup), nil
+}
+
+// capturing says in the condition of a running b what it does now.
+func (r *Reconciler) capturing(ctx context.Context, b *v1alpha1.MinecraftBackup, msg string) error {
+	if c := meta.FindStatusCondition(b.Status.Conditions, v1alpha1.BackupConditionSucceeded); c != nil && c.Message == msg {
+		return nil
+	}
+	kube.SetCondition(&b.Status.Conditions, b.Generation, v1alpha1.BackupConditionSucceeded, metav1.ConditionUnknown, "Running", msg)
+	return r.Status().Update(ctx, b)
 }
 
 // createCaptureRequest signs the part URLs once, for the capture Job's

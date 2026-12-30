@@ -35,6 +35,7 @@ import (
 
 	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/optest"
+	servers "github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -97,6 +98,11 @@ func setup(t *testing.T, objs ...client.Object) (*httptest.Server, *recordingAge
 
 func setupWith(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) (*httptest.Server, *recordingAgent, client.Client) {
 	t.Helper()
+	for _, o := range objs {
+		if srv, ok := o.(*v1alpha1.MinecraftServer); ok {
+			objs = append(objs, servers.FilesNetworkPolicy(srv, optest.Network))
+		}
+	}
 	c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build()
 	ts, ag := serve(t, c, c)
 	return ts, ag, c
@@ -513,6 +519,26 @@ func TestFilesPodStart(t *testing.T) {
 			!reflect.DeepEqual(pod.Spec.Tolerations, sts.Spec.Template.Spec.Tolerations) ||
 			!reflect.DeepEqual(pod.Spec.Affinity, sts.Spec.Template.Spec.Affinity) {
 			t.Errorf("the files Pod is placed by %v, %v, %v, not like the server", pod.Spec.NodeSelector, pod.Spec.Tolerations, pod.Spec.Affinity)
+		}
+	})
+
+	t.Run("not before its NetworkPolicy", func(t *testing.T) {
+		others := servers.FilesNetworkPolicy(srv, optest.Network)
+		others.Name, others.Spec.PodSelector.MatchLabels = "cold-files", map[string]string{v1alpha1.LabelServerUID: "another"}
+		c := fake.NewClientBuilder().WithScheme(optest.Scheme).WithObjects(srv, sts, others).WithInterceptorFuncs(started).Build()
+		ts, _ := serve(t, c, c)
+		files := ts.URL + "/v1/namespaces/t/servers/cold/files/world"
+		if resp := do(t, http.MethodGet, files, ""); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("files without a policy: %s", resp.Status)
+		}
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "t", Name: "cold-files"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+			t.Errorf("the files Pod started without a policy: %v", err)
+		}
+		if err := c.Create(t.Context(), servers.FilesNetworkPolicy(srv, optest.Network)); err != nil {
+			t.Fatal(err)
+		}
+		if resp := do(t, http.MethodGet, files, ""); resp.StatusCode != http.StatusOK {
+			t.Errorf("files with a policy: %s", resp.Status)
 		}
 	})
 

@@ -64,6 +64,7 @@ import (
 	"github.com/qumine/operator/agent"
 	"github.com/qumine/operator/kube"
 	"github.com/qumine/operator/queue"
+	servers "github.com/qumine/operator/server"
 	"github.com/qumine/operator/workload"
 )
 
@@ -434,6 +435,11 @@ func (s *Server) filesPod(ctx context.Context, srv *v1alpha1.MinecraftServer) (*
 			return nil, err
 		}
 		if !found {
+			if has, err := servers.HasPolicy(ctx, s.APIReader, srv, "files"); err != nil {
+				return nil, err
+			} else if !has {
+				return nil, &httpError{http.StatusServiceUnavailable, "the NetworkPolicy of the server's file manager is not there yet; retry shortly"}
+			}
 			err := s.Client.Create(ctx, workload.FilesPod(srv, claim, &sts.Spec.Template.Spec))
 			switch {
 			// The namespace's quota, LimitRange or Pod Security refused it: the

@@ -265,8 +265,8 @@ func (r *Reconciler) reconcileSupporting(ctx context.Context, p *pass) error {
 	if err := r.ensureToken(ctx, p); err != nil {
 		return fmt.Errorf("applying the agent token Secret: %w", err)
 	}
-	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
-		return fmt.Errorf("applying NetworkPolicy: %w", err)
+	if p.unprotected != nil && !p.stopsOnly {
+		return p.unprotected
 	}
 	if obs.svcNameTaken, err = r.ensureService(ctx, srv, obs.svc, func(live *corev1.Service, keepOnly bool) *corev1.Service {
 		return Service(srv, obs.class, live, keepOnly)

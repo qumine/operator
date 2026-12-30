@@ -79,7 +79,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	return kube.RequeueOnConflict(res, err)
 }
 
-func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
+func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (res ctrl.Result, err error) {
 	var srv v1alpha1.MinecraftServer
 	if err := r.Get(ctx, req.NamespacedName, &srv); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -147,6 +147,12 @@ func (r *Reconciler) reconcile(ctx context.Context, req reconcile.Request) (ctrl
 	}
 	if r.poller != nil {
 		r.poller.release(req.NamespacedName)
+	}
+	if obs.pvc != nil {
+		// Whatever this pass ends with: the volume can be backed up and its
+		// files opened, which wait for these policies.
+		policies := errors.Join(r.applyJobPolicy(ctx, &srv, ""), r.ensurePolicy(ctx, &srv, FilesNetworkPolicy(&srv, r.Network)))
+		defer func() { err = errors.Join(policies, err) }()
 	}
 	if req := srv.Spec.Recovery; req != nil && !recoveryComplete(req, srv.Status.Recovery) {
 		return r.recoverSelection(ctx, &srv, obs, st, input)

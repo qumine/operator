@@ -190,6 +190,26 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 		return ctrl.Result{}, err
 	}
 	running := workload.Ready(pod)
+	if !running && loc.Spec.Method == v1alpha1.BackupObjectStore {
+		if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
+			// The cache can lag behind a new volume, or one that a restore put
+			// in the place of another.
+			if vol, err = workload.Volumes(ctx, r.APIReader, srv); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		if vol.PVC == nil && time.Since(srv.CreationTimestamp.Time) < volumeWait {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, r.pending(ctx, b, "waiting for the server's volume")
+		}
+		if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
+			return ctrl.Result{}, r.fail(ctx, b, v1alpha1.BackupReasonUploadFailed, fmt.Sprintf("the server's volume %q does not exist", vol.Claim))
+		}
+		if has, err := server.HasPolicy(ctx, r.APIReader, srv, "job"); err != nil {
+			return ctrl.Result{}, err
+		} else if !has {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, r.pending(ctx, b, waitsForPolicy)
+		}
+	}
 	capturedBy, through := v1alpha1.BackupCapturedByOperator, "stopped volume"
 	if running {
 		capturedBy, through = v1alpha1.BackupCapturedByAgent, "server's agent"
@@ -245,6 +265,12 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 	}
 	return ctrl.Result{RequeueAfter: time.Second}, nil
 }
+
+// volumeWait is how long after a server's creation a backup waits for its
+// volume. A restore that creates the first one waits behind the backup.
+const volumeWait = 2 * time.Minute
+
+const waitsForPolicy = "waiting for the NetworkPolicy of the server's Jobs, which the operator applies. If this stays, its log says why it can't"
 
 // captureWait says why srv cannot be captured yet, "" when it can, and when
 // to look again.

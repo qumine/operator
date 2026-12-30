@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
+
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/qumine/operator/api/qumine/v1alpha1"
@@ -147,6 +152,26 @@ func olderPolicyName(srv *v1alpha1.MinecraftServer, component string) string {
 		return srv.Name + "-files"
 	}
 	return srv.Name
+}
+
+// HasPolicy reports whether a policy of srv's selects its Pods of component,
+// job or files, and no others. Whoever starts one checks this first, uncached:
+// without a policy, such a Pod can reach and be reached by everything. It only
+// checks: the server controller, which also records restores on the policy,
+// applies it.
+func HasPolicy(ctx context.Context, c client.Reader, srv *v1alpha1.MinecraftServer, component string) (bool, error) {
+	pods := metav1.LabelSelector{MatchLabels: map[string]string{v1alpha1.LabelServerUID: string(srv.UID), kube.LabelComponent: component}}
+	for _, name := range []string{PolicyName(srv, component), olderPolicyName(srv, component)} {
+		np := &networkingv1.NetworkPolicy{}
+		found, err := kube.Get(ctx, c, types.NamespacedName{Namespace: srv.Namespace, Name: name}, np)
+		if err != nil {
+			return false, err
+		}
+		if found && np.DeletionTimestamp.IsZero() && equality.Semantic.DeepEqual(np.Spec.PodSelector, pods) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // JobNetworkPolicy gives Job Pods public egress: restores download archives.

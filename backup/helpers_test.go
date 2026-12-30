@@ -35,7 +35,7 @@ func newFakeAgents() *optest.Agents { return optest.NewAgents(optest.NewMemorySt
 func backupObjects() (*v1alpha1.MinecraftBackup, []client.Object) {
 	b, objs := optest.BackupObjects()
 	srv := objs[0].(*v1alpha1.MinecraftServer)
-	objs = append(objs, server.AgentTokenSecret(srv, optest.Keyring.Token(srv)))
+	objs = append(objs, server.AgentTokenSecret(srv, optest.Keyring.Token(srv)), server.JobNetworkPolicy(srv, optest.Network))
 	b.Finalizers = []string{Finalizer}
 	return b, objs
 }
