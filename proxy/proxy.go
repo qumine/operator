@@ -354,6 +354,8 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, ep agent.Endpoi
 		return
 	}
 	rc := http.NewResponseController(w)
+	// The headers now: a quiet server may not print a line for hours.
+	_ = rc.Flush()
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)

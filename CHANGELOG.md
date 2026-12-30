@@ -4,6 +4,8 @@ Changes are grouped by release, newest first. Upgrade notes call out steps for e
 
 ## Unreleased
 
+- The [management proxy](docs/proxy.md#endpoint-reference) answers a request that follows the logs at once, also while the server prints nothing. Before, the answer came with the server's next line, so a client that waits only so long for it gave up on a quiet server.
+
 ## 0.15.0 · 2026-12-30
 
 Existing worlds need no migration, the CRDs are unchanged and upgrading Operator restarts no running server.
