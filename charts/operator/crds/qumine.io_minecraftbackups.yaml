@@ -87,6 +87,20 @@ spec:
           spec:
             description: spec describes the backup to take.
             properties:
+              holdUntil:
+                description: |-
+                  holdUntil asks the operator to keep a completed backup until this time,
+                  even past status.expirationTime, for example while something still
+                  restores from it. A hold lasts at most seven days longer than
+                  expirationTime was when the operator confirmed it; a retention of the
+                  class shortened later doesn't shorten it. It takes effect once
+                  status.heldUntil is set while status.observedGeneration equals
+                  metadata.generation. It does not prevent deleting the backup or its
+                  namespace. RFC 3339 in UTC or with an offset, with an upper-case T and Z,
+                  as typed clients require.
+                format: date-time
+                pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$
+                type: string
               retainUntil:
                 description: |-
                   retainUntil asks the operator to delete the backup at this time. It may
@@ -235,6 +249,13 @@ spec:
                   pruned by backups.keep.
                 format: date-time
                 type: string
+              heldUntil:
+                description: |-
+                  heldUntil is how long the operator holds the backup for spec.holdUntil:
+                  it neither expires nor is pruned before. It can be earlier than
+                  spec.holdUntil, which is bounded. Unset without a hold that lasts.
+                format: date-time
+                type: string
               locationName:
                 description: |-
                   locationName is the MinecraftBackupLocation the backup is stored in,
@@ -252,6 +273,33 @@ spec:
               objectStore:
                 description: objectStore is the archive, for method ObjectStore.
                 properties:
+                  captured:
+                    description: |-
+                      captured is the archive that the server's agent or the backup Job says it
+                      uploaded, recorded before the upload was completed. The backup completes
+                      only if the verified archive is the same. It is gone once the backup is
+                      completed.
+                    properties:
+                      parts:
+                        description: parts is how many parts it was uploaded in.
+                        format: int32
+                        maximum: 10000
+                        minimum: 1
+                        type: integer
+                      sha256:
+                        description: sha256 of the archive.
+                        pattern: ^[a-f0-9]{64}$
+                        type: string
+                      sizeBytes:
+                        description: sizeBytes is the archive's size.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                    required:
+                    - parts
+                    - sha256
+                    - sizeBytes
+                    type: object
                   checksum:
                     description: |-
                       checksum of the archive as verified by the operator before it marked

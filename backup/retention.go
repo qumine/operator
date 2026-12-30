@@ -57,12 +57,17 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !exp.Equal(b.Status.ExpirationTime) || b.Status.ObservedGeneration != b.Generation {
-		b.Status.ExpirationTime = exp
+	held := HeldUntil(b, exp, time.Now())
+	if !exp.Equal(b.Status.ExpirationTime) || !held.Equal(b.Status.HeldUntil) || b.Status.ObservedGeneration != b.Generation {
+		b.Status.ExpirationTime, b.Status.HeldUntil = exp, held
 		b.Status.ObservedGeneration = b.Generation
 		if err := r.Status().Update(ctx, b); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	if held != nil {
+		// Then its expiry decides again.
+		return ctrl.Result{RequeueAfter: max(time.Until(held.Time), time.Second)}, nil
 	}
 	if exp == nil {
 		return ctrl.Result{}, nil
@@ -71,7 +76,37 @@ func (r *Reconciler) retain(ctx context.Context, b *v1alpha1.MinecraftBackup) (c
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
 	logf.FromContext(ctx).Info("deleting expired backup")
-	return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, b))
+	// Only as it was read: a hold the cache doesn't show yet makes this conflict,
+	// and the backup is looked at again.
+	return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}))
+}
+
+// maxHold is how much longer than its expiry a hold can keep a backup.
+const maxHold = 7 * 24 * time.Hour
+
+// HeldUntil is how long b, which expires at exp, is held at now for
+// spec.holdUntil, or nil if it isn't. Only spec.holdUntil shortens a hold that
+// status.heldUntil confirms.
+func HeldUntil(b *v1alpha1.MinecraftBackup, exp *metav1.Time, now time.Time) *metav1.Time {
+	if b.Spec.HoldUntil == nil || b.Status.Phase != v1alpha1.OperationCompleted {
+		return nil
+	}
+	until := b.Spec.HoldUntil.Time
+	if exp != nil {
+		most := exp.Add(maxHold)
+		// A hold once confirmed isn't shortened by an expiry that moved since, as
+		// after a change of the class.
+		if c := b.Status.HeldUntil; c != nil && c.After(most) {
+			most = c.Time
+		}
+		if most.Before(until) {
+			until = most
+		}
+	}
+	if !until.After(now) {
+		return nil
+	}
+	return new(metav1.NewTime(until.UTC().Truncate(time.Second)))
 }
 
 func (r *Reconciler) retryPublicationCleanup(ctx context.Context, b *v1alpha1.MinecraftBackup) error {

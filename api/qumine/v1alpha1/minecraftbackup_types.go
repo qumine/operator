@@ -117,6 +117,21 @@ type MinecraftBackupSpec struct {
 	// +kubebuilder:validation:Format=date-time
 	// +kubebuilder:validation:Pattern=`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`
 	RetainUntil *metav1.Time `json:"retainUntil,omitempty"`
+
+	// holdUntil asks the operator to keep a completed backup until this time,
+	// even past status.expirationTime, for example while something still
+	// restores from it. A hold lasts at most seven days longer than
+	// expirationTime was when the operator confirmed it; a retention of the
+	// class shortened later doesn't shorten it. It takes effect once
+	// status.heldUntil is set while status.observedGeneration equals
+	// metadata.generation. It does not prevent deleting the backup or its
+	// namespace. RFC 3339 in UTC or with an offset, with an upper-case T and Z,
+	// as typed clients require.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Format=date-time
+	// +kubebuilder:validation:Pattern=`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`
+	HoldUntil *metav1.Time `json:"holdUntil,omitempty"`
 }
 
 // Condition types and reasons of a MinecraftBackup.
@@ -176,6 +191,12 @@ type MinecraftBackupStatus struct {
 	// pruned by backups.keep.
 	// +optional
 	ExpirationTime *metav1.Time `json:"expirationTime,omitempty"`
+
+	// heldUntil is how long the operator holds the backup for spec.holdUntil:
+	// it neither expires nor is pruned before. It can be earlier than
+	// spec.holdUntil, which is bounded. Unset without a hold that lasts.
+	// +optional
+	HeldUntil *metav1.Time `json:"heldUntil,omitempty"`
 
 	// capturedBy records who captured the data: the agent of the running server
 	// (Agent), or the operator from the stopped volume (Operator). Only Operator
@@ -258,10 +279,36 @@ type BackupObjectStatus struct {
 	// +kubebuilder:validation:XValidation:rule=`!self.split('/').exists(s, s == '.' || s == '..')`,message="key must not contain . or .. segments"
 	Key string `json:"key"`
 
+	// captured is the archive that the server's agent or the backup Job says it
+	// uploaded, recorded before the upload was completed. The backup completes
+	// only if the verified archive is the same. It is gone once the backup is
+	// completed.
+	// +optional
+	Captured *CapturedArchive `json:"captured,omitempty"`
+
 	// checksum of the archive as verified by the operator before it marked
 	// the backup Completed. Restores verify it again before replacing data.
 	// +optional
 	Checksum Checksum `json:"checksum,omitempty"`
+}
+
+// CapturedArchive describes an uploaded archive.
+type CapturedArchive struct {
+	// sha256 of the archive.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	SHA256 string `json:"sha256"`
+
+	// sizeBytes is the archive's size.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	SizeBytes int64 `json:"sizeBytes"`
+
+	// parts is how many parts it was uploaded in.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10000
+	Parts int32 `json:"parts"`
 }
 
 // MinecraftBackupList is a list of MinecraftBackup.
