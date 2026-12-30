@@ -284,11 +284,16 @@ func TestBackupWithoutAVolumeFails(t *testing.T) {
 	}
 }
 
-// noVolumes is a cache that doesn't show the server's volume yet.
-type noVolumes struct{ client.Client }
+// noVolumes is a cache that doesn't show the server's volume yet, or still
+// shows the one that a restore replaced.
+type noVolumes struct {
+	client.Client
+	replaced []corev1.PersistentVolumeClaim
+}
 
 func (n noVolumes) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+	if l, ok := list.(*corev1.PersistentVolumeClaimList); ok {
+		l.Items = n.replaced
 		return nil
 	}
 	return n.Client.List(ctx, list, opts...)
@@ -296,19 +301,28 @@ func (n noVolumes) List(ctx context.Context, list client.ObjectList, opts ...cli
 
 // A volume that only the cache lacks is no reason to fail a backup.
 func TestBackupFindsAVolumeTheCacheLacks(t *testing.T) {
-	b, objs := backupObjects()
-	srv := objs[0].(*v1alpha1.MinecraftServer)
-	srv.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
-	c := fakeClient(append(withoutPod(objs), b, workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil))...)
-	mem := optest.NewMemoryStore()
-	r := backupReconciler(noVolumes{c}, mem, optest.NewAgents(mem))
-	r.APIReader = c
-	runPass(t, r, b)
-	if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
-		t.Fatal(err)
-	}
-	if b.Status.Phase != v1alpha1.OperationRunning {
-		t.Errorf("the backup is %s: %+v", b.Status.Phase, b.Status.Conditions)
+	for _, replaced := range []bool{false, true} {
+		b, objs := backupObjects()
+		srv := objs[0].(*v1alpha1.MinecraftServer)
+		srv.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		volume := workload.PersistentVolumeClaim(srv, resource.MustParse("10Gi"), nil)
+		c := fakeClient(append(withoutPod(objs), b, volume)...)
+		mem := optest.NewMemoryStore()
+		cache := noVolumes{Client: c}
+		if replaced {
+			old := volume.DeepCopy()
+			old.DeletionTimestamp = new(metav1.Now())
+			cache.replaced = []corev1.PersistentVolumeClaim{*old}
+		}
+		r := backupReconciler(cache, mem, optest.NewAgents(mem))
+		r.APIReader = c
+		runPass(t, r, b)
+		if err := c.Get(t.Context(), optest.Key(b.Name), b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Status.Phase != v1alpha1.OperationRunning {
+			t.Errorf("replaced %t: the backup is %s: %+v", replaced, b.Status.Phase, b.Status.Conditions)
+		}
 	}
 }
 

@@ -158,10 +158,19 @@ func TestStopNeedsNoPolicy(t *testing.T) {
 	c.MustDelete(&networkingv1.NetworkPolicy{Namespace: "games", Name: PolicyName(c.Server("stops"), "files")})
 	n.broken = true
 	template := c.StatefulSet("stops").Spec.Template
+	// A Pod of an earlier template that never became ready: replacing it is a
+	// start too.
+	stuck := &corev1.Pod{Name: workload.PodName(c.Server("stops")), Namespace: "games", Labels: template.Labels,
+		Annotations: map[string]string{AnnotationConfigHash: "earlier"}}
+	c.MustCreate(stuck)
 	optest.Edit(c, c.Server("stops"), func(s *v1alpha1.MinecraftServer) {
 		s.Spec.RunStrategy, s.Spec.SleepRequest, s.Spec.RestartRequest = v1alpha1.RunOnDemand, "now", "now"
 	})
 	passes(true)
+	if !c.Exists(client.ObjectKeyFromObject(stuck), stuck) {
+		t.Error("the drain replaced the Pod")
+	}
+	c.MustDelete(stuck)
 	sts := c.StatefulSet("stops")
 	if !equality.Semantic.DeepEqual(sts.Spec.Template, template) {
 		t.Error("the drain changed the Pod template")

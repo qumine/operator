@@ -191,8 +191,10 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 	if annotations[annSleepRequest] != annotation(obs.sts, annSleepRequest) {
 		r.sleepEvent(srv, *run)
 	}
-	if err := r.unstickPod(ctx, obs.pod, tmpl); err != nil {
-		return ctrl.Result{}, err
+	if !p.stopsOnly {
+		if err := r.unstickPod(ctx, obs.pod, tmpl); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if err := r.collectConfigMaps(ctx, srv, tmpl.hash, plan.desiredHash, obs.pod); err != nil {
 		return ctrl.Result{}, err

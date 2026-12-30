@@ -191,7 +191,7 @@ func (r *Reconciler) start(ctx context.Context, b *v1alpha1.MinecraftBackup, srv
 	}
 	running := workload.Ready(pod)
 	if !running && loc.Spec.Method == v1alpha1.BackupObjectStore {
-		if vol.PVC == nil {
+		if vol.PVC == nil || !vol.PVC.DeletionTimestamp.IsZero() {
 			// The cache can lag behind a new volume, or one that a restore put
 			// in the place of another.
 			if vol, err = workload.Volumes(ctx, r.APIReader, srv); err != nil {
