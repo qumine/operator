@@ -76,8 +76,7 @@ func (r *Reconciler) converge(ctx context.Context, p *pass) (ctrl.Result, error)
 		return ctrl.Result{RequeueAfter: time.Second}, r.writeStatus(ctx, srv, st)
 	}
 
-	r.updateCachePolicy(ctx, srv, plan.desired)
-	if err := r.ensurePolicies(ctx, srv, obs.class); err != nil {
+	if err := r.protect(ctx, srv, obs.class, plan.desired); err != nil {
 		p.unprotected = fmt.Errorf("applying NetworkPolicy: %w", err)
 		// No Pod starts without its policies, neither by scaling up nor by a
 		// new template.

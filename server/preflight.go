@@ -86,10 +86,6 @@ func (r *Reconciler) checkContent(ctx context.Context, srv *v1alpha1.MinecraftSe
 	if err := r.applyJobPolicy(ctx, srv, ""); err != nil {
 		return err
 	}
-	// A recovery checks before the server's policies are applied.
-	if p.desired.Pod.DownloadCache != "" {
-		r.openCache(ctx, srv)
-	}
 	// A different spec generation (including a fresh restart request) can
 	// retry a failed download. Never reuse a result from an older server.
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%s", srv.UID, srv.Generation, p.desiredHash))

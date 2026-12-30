@@ -422,15 +422,24 @@ func (r *Reconciler) ensurePolicies(ctx context.Context, srv *v1alpha1.Minecraft
 	return nil
 }
 
-// updateCachePolicy opens the way to the download cache for a server that is to
-// use it, and closes it otherwise. It is no condition for a start: a Pod that has
-// the cache's address without the policy goes on without the cache.
-func (r *Reconciler) updateCachePolicy(ctx context.Context, srv *v1alpha1.MinecraftServer, desired *resolve.Applied) {
-	if desired.Pod.DownloadCache != "" {
+// protect applies the policies a server needs before it starts, and then opens
+// the way to the download cache if it is to use that, or closes it. That way is
+// no condition for a start: a Pod that has the cache's address without it goes on
+// without the cache. So it comes last, and takes no place in a quota that a
+// policy of the server needs.
+func (r *Reconciler) protect(ctx context.Context, srv *v1alpha1.MinecraftServer, class *v1alpha1.MinecraftServerClass, desired *resolve.Applied) error {
+	err := r.ensurePolicies(ctx, srv, class)
+	if desired.Pod.DownloadCache != "" && err == nil {
 		r.openCache(ctx, srv)
-	} else if err := r.closeCache(ctx, srv); err != nil {
-		logf.FromContext(ctx).Error(err, "closing the way to the download cache")
+		return nil
 	}
+	// A quota refuses with Forbidden. The next pass finds the place free.
+	if desired.Pod.DownloadCache == "" || apierrors.IsForbidden(err) {
+		if err := r.closeCache(ctx, srv); err != nil {
+			logf.FromContext(ctx).Error(err, "closing the way to the download cache")
+		}
+	}
+	return err
 }
 
 // classUsesCache reports whether servers of the class may use the download
